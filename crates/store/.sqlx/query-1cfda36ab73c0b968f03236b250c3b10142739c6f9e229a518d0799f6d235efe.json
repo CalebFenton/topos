@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select n.username as written, m.id as \"id: UserId\"\n           from usernames n join members m on m.id = n.user_id\n           where n.username = any($1) and m.removed_at is null",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "written",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usernames",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "id: UserId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "members",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "1cfda36ab73c0b968f03236b250c3b10142739c6f9e229a518d0799f6d235efe"
+}

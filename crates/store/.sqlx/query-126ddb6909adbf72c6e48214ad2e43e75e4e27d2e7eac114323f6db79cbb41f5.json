@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select n.team_id as \"team_id: TeamId\", n.number\n           from unnest($1::uuid[], $2::int4[]) as asked(team_id, number)\n           cross join lateral (\n             select * from issue_numbers\n             where team_id = asked.team_id and number = asked.number offset 0) n limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "team_id: TeamId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "issue_numbers",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "issue_numbers",
+            "name": "number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "126ddb6909adbf72c6e48214ad2e43e75e4e27d2e7eac114323f6db79cbb41f5"
+}

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select issue_id as \"id: IssueId\" from issue_labels where label_id = $1 order by 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: IssueId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "issue_labels",
+            "name": "issue_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5ddab6d6396cd13c66b9ea4999acc8f060d1dcf9c20a8e039fc79b64c08c526e"
+}

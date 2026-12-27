@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id as \"id!: WorkspaceId\", slug as \"slug!\" from every_workspace()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!: WorkspaceId",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "slug!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "58965522f028188a88f0d64cc8daad871e091f48d60a071bb93debd13bc56a78"
+}

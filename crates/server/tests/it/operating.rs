@@ -1,0 +1,375 @@
+use std::io::{BufRead as _, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tokio_util::sync::CancellationToken;
+use topos_api::{Code, Problem};
+use topos_server::{Disk, Mail, Most};
+
+use crate::world::{self, Mood, Server};
+
+#[tokio::test]
+async fn without_a_database_only_health_answers() {
+    let nowhere = "postgres://nobody@127.0.0.1:1/none".parse().unwrap();
+    let store = topos_store::Store::new(nowhere, 16, "https://topos.test", Duration::from_secs(1));
+    let web = std::path::Path::new("/nonexistent");
+    let mail = Mail::new(
+        "log",
+        "topos@topos.test".parse().unwrap(),
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    let app = topos_server::router(
+        store,
+        world::model(),
+        mail,
+        Disk::new(
+            "/nonexistent".into(),
+            Most {
+                of_file: 1,
+                of_workspace: 1,
+            },
+        ),
+        topos_server::Limits::default(),
+        web,
+        CancellationToken::new(),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(axum::serve(listener, app).into_future());
+
+    let http = reqwest::Client::new();
+    let alive = http.get(format!("{url}/healthz")).send().await.unwrap();
+    assert_eq!(alive.status(), 200);
+    for path in ["/readyz", "/api/v1/labels"] {
+        let answer = http
+            .get(format!("{url}{path}"))
+            .bearer_auth("t")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), 503, "{path}");
+        let problem: Problem = answer.json().await.unwrap();
+        assert_eq!(problem.code, Code::Unavailable);
+    }
+}
+
+#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+async fn what_no_handler_answers_is_a_problem_too(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let http = reqwest::Client::new();
+    let wrong_method = http
+        .delete(format!("{}/api/v1/labels", server.url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_method.status(), 405);
+    assert!(
+        wrong_method.headers()["allow"]
+            .to_str()
+            .unwrap()
+            .contains("POST")
+    );
+    assert_eq!(
+        wrong_method.json::<Problem>().await.unwrap().code,
+        Code::MethodNotAllowed
+    );
+    for path in [
+        "/api/v1/nothing",
+        "/api",
+        "/api/v2/labels",
+        "/assets/old.wasm",
+    ] {
+        let unknown = http
+            .get(format!("{}{path}", server.url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unknown.status(), 404, "{path}");
+        assert_eq!(
+            unknown.json::<Problem>().await.unwrap().code,
+            Code::NotFound
+        );
+    }
+    let mut tries = world::TRIES;
+    loop {
+        let ready = http
+            .get(format!("{}/readyz", server.url))
+            .send()
+            .await
+            .unwrap();
+        if ready.status() == 200 {
+            break;
+        }
+        tries -= 1;
+        assert!(tries > 0, "{}", ready.text().await.unwrap());
+        tokio::time::sleep(world::LOOK).await;
+    }
+}
+
+fn serve(
+    owner: &PgPool,
+    seeded: &Server,
+) -> (Child, impl Iterator<Item = std::io::Result<String>>, String) {
+    let database = owner.connect_options().get_database().unwrap().to_owned();
+    let login = std::env::var("DATABASE_URL").unwrap();
+    let host = login
+        .rsplit_once('@')
+        .unwrap()
+        .1
+        .rsplit_once('/')
+        .unwrap()
+        .0
+        .to_owned();
+    let mut process = Command::new(std::env::var("CARGO_BIN_EXE_topos-server").unwrap())
+        .arg("serve")
+        .env(
+            "TOPOS_DATABASE_URL",
+            format!("postgres://topos_app:topos@{host}/{database}"),
+        )
+        .env("TOPOS_LISTEN", "127.0.0.1:0")
+        .env("TOPOS_PUBLIC_URL", "https://topos.test")
+        .env("TOPOS_WEB_DIR", "/nonexistent")
+        .env("TOPOS_MODEL_DIR", "../../.model")
+        .env("TOPOS_FILES_DIR", &seeded.files.0)
+        .env("TOPOS_MAIL_URL", &seeded.mails.url)
+        .env("TOPOS_MAIL_DELAY", "1")
+        .env("TOPOS_MAIL_FROM", "topos@topos.test")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut log = BufReader::new(process.stdout.take().unwrap()).lines();
+    // Skip any startup log lines emitted before the listening address.
+    let address = log.find_map(|line| {
+        let line: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        line["fields"]["address"].as_str().map(str::to_owned)
+    });
+    let url = format!("http://{}", address.unwrap());
+    (process, log, url)
+}
+
+#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+async fn sigterm_ends_waits_and_finishes_writes(owner: PgPool) {
+    let seeded = Server::start(owner.clone()).await;
+    let agent = seeded.acme().await;
+    let (mut process, log, url) = serve(&owner, &seeded);
+
+    let mut lock = owner.begin().await.unwrap();
+    sqlx::query("select from workspaces for update")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let http = reqwest::Client::new();
+    let send =
+        |request: reqwest::RequestBuilder| tokio::spawn(request.bearer_auth(&agent.token).send());
+    let head = agent.head().await;
+    let wait = send(http.get(format!("{url}/api/v1/changes?after={head}&wait=30")));
+    let stream = send(http.get(format!("{url}/api/v1/sync/stream?after={head}")));
+    let label = json!({ "name": "written while stopping" });
+    let write = send(http.post(format!("{url}/api/v1/labels")).json(&label));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let stopped = Instant::now();
+    let id = process.id().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", &id])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let waited = wait.await.unwrap().unwrap();
+    assert_eq!(waited.status(), 200);
+    assert_eq!(waited.json::<Value>().await.unwrap()["items"], json!([]));
+    let stream = stream.await.unwrap().unwrap().text().await.unwrap();
+    assert_eq!(stream.lines().count(), 1);
+    // Bound against wait=30 rather than a speed guess to prove SIGTERM ended the wait.
+    assert!(
+        stopped.elapsed() < Duration::from_secs(30),
+        "the wait ran to its end"
+    );
+    assert!(!write.is_finished());
+    lock.rollback().await.unwrap();
+    assert_eq!(write.await.unwrap().unwrap().status(), 201);
+    assert!(process.wait().unwrap().success());
+    agent
+        .patch(
+            "/labels/written%20while%20stopping",
+            json!({ "color": "#000000" }),
+        )
+        .await
+        .unwrap();
+
+    let lines: Vec<_> = log.map(Result::unwrap).collect();
+    let line = lines
+        .iter()
+        .find(|line| line.contains("\"method\":\"POST\""))
+        .unwrap();
+    assert!(line.contains("\"status\":201") && line.contains("\"route\":\"/api/v1/labels\""));
+    let all = lines.join("\n");
+    assert!(!all.contains(&agent.token) && !all.contains("written while") && !all.contains('@'));
+}
+
+#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+async fn a_server_that_stops_mails_nothing_twice(owner: PgPool) {
+    let seeded = Server::start(owner.clone()).await;
+    let agent = seeded.acme().await;
+    agent.issues(["Which one?"]).await;
+    let ask = json!({ "body": "@caleb, which one?" });
+    agent.post("/issues/ENG-1/comments", ask).await;
+    seeded.mails.is(Mood::Slow);
+    let (mut process, _log, _) = serve(&owner, &seeded);
+    assert!(
+        seeded
+            .mail_to("caleb@acme.test")
+            .await
+            .contains("which one?")
+    );
+    let id = process.id().to_string();
+    let killed = Command::new("kill").args(["-TERM", &id]).status();
+    assert!(killed.unwrap().success());
+    // Give an uncoordinated shutdown time to exit prematurely before releasing SMTP.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    seeded.mails.is(Mood::Answers);
+    // Wait off-thread because the test SMTP server runs on this tokio thread.
+    let ended = tokio::task::spawn_blocking(move || process.wait().unwrap());
+    assert!(ended.await.unwrap().success());
+    let noted = sqlx::query_scalar::<_, bool>("select mail_done from notifications");
+    assert!(noted.fetch_one(&owner).await.unwrap(), "it comes again");
+}
+
+#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+async fn a_server_closes_a_cycle_that_is_over(owner: PgPool) {
+    let seeded = Server::start(owner.clone()).await;
+    let agent = seeded.acme().await;
+    let today = jiff::Timestamp::now()
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .date();
+    let cycles = json!({ "weeks": 1, "starts_on": today, "time_zone": "UTC" });
+    agent
+        .patch("/teams/ENG", json!({ "cycles": cycles }))
+        .await
+        .unwrap();
+    // Bypass triggers to backdate cycle dates directly.
+    let mut tx = owner.begin().await.unwrap();
+    for sql in [
+        "set local session_replication_role = replica",
+        "update cycles set starts_on = starts_on - 8, ends_on = ends_on - 8",
+    ] {
+        sqlx::query(sql).execute(&mut *tx).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+
+    let head = agent.head().await;
+    let (mut process, _log, _) = serve(&owner, &seeded);
+    let changes = agent.changes_after(head).await;
+    process.kill().unwrap();
+    process.wait().unwrap();
+    assert_eq!(changes["items"][0]["object"], "cycle");
+    assert_eq!(changes["items"][0]["changed"]["state"]["to"], "completed");
+}
+
+#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+async fn a_server_that_runs_empties_the_trash(owner: PgPool) {
+    let seeded = Server::start(owner.clone()).await;
+    let agent = seeded.acme().await;
+    let [old, new] = agent.issues(["old", "new"]).await;
+    for key in [&old, &new] {
+        agent.delete(&format!("/issues/{key}")).await.unwrap();
+    }
+    sqlx::raw_sql(
+        "begin; set local session_replication_role = replica;
+         update issues set trashed_at = now() - interval '30 days' where number = 1; commit",
+    )
+    .execute(&owner)
+    .await
+    .unwrap();
+    let head = agent.head().await;
+    let (mut process, _log, _) = serve(&owner, &seeded);
+    let gone = agent.changes_after(head).await;
+    process.kill().unwrap();
+    process.wait().unwrap();
+    assert_eq!(gone["items"][0]["handle"], json!(old));
+    assert_eq!(gone["items"][0]["op"], "delete");
+    let left = agent.get("/issues?filter=trashed:yes").await;
+    assert_eq!(left["items"].as_array().unwrap().len(), 1);
+}
+
+#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+async fn after_a_restore_every_follower_is_told_to_read_again(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let agent = server.acme().await;
+    let [key] = agent.issues(["Kept"]).await;
+    let head = agent.head().await;
+    topos_store::workspace::after_restore(&server.owner)
+        .await
+        .unwrap();
+    for follows in ["", "&team=ENG", &format!("&issue={key}")] {
+        for lost in [0, 1, 900_000] {
+            let path = format!("/changes?after={}{follows}", head + lost);
+            let page = agent.get(&path).await;
+            let changes = page["items"].as_array().unwrap();
+            assert_eq!(changes.len(), 1, "{path}");
+            assert_eq!(changes[0]["op"], "reset");
+            assert_eq!(page["next_after"], changes[0]["seq"]);
+        }
+    }
+    // `after_restore` advances issue numbers by 1,000 to avoid reusing post-backup keys.
+    assert_eq!(agent.issues(["New"]).await, ["ENG-1002"]);
+}
+
+#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+async fn operator_mints_tokens_and_refuses_duplicates_or_strangers(owner: PgPool) {
+    use topos_api::{Name, TokenKind};
+    use topos_store::workspace::{OperatorToken, create_token};
+
+    let server = Server::start(owner).await;
+    let _ = server.acme().await;
+    let make = |workspace: &str, user: &str, name: &str, kind| OperatorToken {
+        workspace: workspace.to_owned(),
+        user: user.to_owned(),
+        name: Name::try_from(name.to_owned()).unwrap(),
+        kind,
+    };
+    let secret = create_token(
+        &server.owner,
+        make("acme", "caleb@acme.test", "cutover", TokenKind::Person),
+    )
+    .await
+    .unwrap();
+    let http = reqwest::Client::new();
+    let me: Value = http
+        .get(format!("{}/api/v1/me", server.url))
+        .bearer_auth(&secret)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(me["user"], "caleb");
+    assert_eq!(me["token"]["name"], "cutover");
+    assert_eq!(me["token"]["kind"], "person");
+
+    let dup = create_token(
+        &server.owner,
+        make("acme", "caleb", "CUTOVER", TokenKind::Agent),
+    )
+    .await
+    .unwrap_err()
+    .into_problem();
+    assert_eq!(dup.code, Code::Conflict);
+
+    for (workspace, user) in [("missing", "caleb"), ("acme", "nobody")] {
+        let err = create_token(
+            &server.owner,
+            make(workspace, user, "fresh", TokenKind::Agent),
+        )
+        .await
+        .unwrap_err()
+        .into_problem();
+        assert_eq!(err.code, Code::NotFound);
+    }
+}

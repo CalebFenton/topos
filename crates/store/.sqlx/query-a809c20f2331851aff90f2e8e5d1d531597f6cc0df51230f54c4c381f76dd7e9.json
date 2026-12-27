@@ -1,0 +1,79 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select token_id as \"token_id!: TokenId\", token_name as \"token_name!\",\n                      token_kind as \"token_kind!: TokenKind\", expires_at,\n                      user_id as \"user_id!: UserId\", active as \"active!\",\n                      workspace_id as \"workspace_id!: WorkspaceId\",\n                      workspace_slug as \"workspace_slug!\",\n                      role as \"role!: Role\"\n               from token_holder($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "token_id!: TokenId",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "token_name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "token_kind!: TokenKind",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "user_id!: UserId",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "active!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "workspace_id!: WorkspaceId",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "workspace_slug!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "role!: Role",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "a809c20f2331851aff90f2e8e5d1d531597f6cc0df51230f54c4c381f76dd7e9"
+}

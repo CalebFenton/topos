@@ -1,0 +1,9 @@
+[global]
+disable = [
+  # Line length: prose is one line per paragraph.
+  "MD013",
+]
+
+[MD033]
+# README.md shows an SVG for the light theme and another for the dark one.
+allowed-elements = ["h1", "picture", "source", "img"]

@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select case when view_id is not null then 'view' when project_id is not null then 'project'\n                    else 'issue' end as \"object!: ObjectKind\",\n                  object as \"id!\"\n           from favorites where user_id = $1 order by created_at, object",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "object!: ObjectKind",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "favorites",
+            "name": "object"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      false
+    ]
+  },
+  "hash": "59925fc9f5e0858e0756fc3a918381029a6a74979e41811495b4cfccb44e7e78"
+}

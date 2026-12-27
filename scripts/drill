@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+# Proves on this machine what `scripts/production` promises, with the real
+# images: a deploy and a rollback under load lose no request, an upload that a
+# restart cuts leaves no half file, and a backup brings the data and the files
+# back after the disk is gone. Prints the time of each step. An image is made
+# only for a commit that has none, and before the load starts. When it fails,
+# it keeps the logs and says where.
+#   scripts/drill deploy [COMMIT]  a deploy and a rollback under load. COMMIT is
+#                             the version that runs first. When left out, the
+#                             newest of the last 30 states of origin/master
+#                             that has an image and is not the checked-out
+#                             commit, or the newest of all when none has one.
+#                             Never a commit inside a branch, which nobody
+#                             deploys.
+#                             Run it on a quiet host: Caddy holds a request for
+#                             30 s, and a starved server takes longer to start.
+#   scripts/drill restore     the cut upload, the backup and the restore
+#   scripts/drill             both
+# TOPOS_PORT is the port that it uses, TOPOS_DRILL_ISSUES the size of the data.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+part=${1:-both}
+case $part in deploy | restore | both) ;; *)
+  sed -n '2,/^# TOPOS_PORT/s/^# \{0,1\}//p' "$0" >&2
+  exit 2
+  ;;
+esac
+before_head() {
+  local commit commits
+  mapfile -t commits < <(git rev-list --first-parent --max-count=30 origin/master | grep -vxF "$(git rev-parse HEAD)" || true)
+  for commit in "${commits[@]}"; do
+    docker --context default image inspect "topos:$(git rev-parse --short=12 "$commit")" &>/dev/null || continue
+    echo "$commit"
+    return
+  done
+  echo "${commits[0]:-HEAD}"
+}
+old=$(git rev-parse "${2:-$(before_head)}")
+# `migrate` refuses a database with a migration that the build does not have.
+git merge-base --is-ancestor "$old" HEAD || {
+  echo "$(git rev-parse --short=12 "$old") is not in the history of this commit: merge origin/master first, or name a commit." >&2
+  exit 1
+}
+# Scope project name to the port so parallel drills in other checkouts do not collide.
+project=topos-drill-${TOPOS_PORT:-7310}
+dir=$(mktemp -d "${TOPOS_CACHE_DIR:-/mnt/cache/$USER/topos}/drill.XXXXXX") # check-private: allow a generic mount point
+url=http://127.0.0.1:${TOPOS_PORT:-7310}
+export TOPOS_PRODUCTION=$dir/production.env
+mkdir "$dir/backups"
+cat >"$TOPOS_PRODUCTION" <<END
+DOCKER_CONTEXT=default
+COMPOSE_PROJECT_NAME=$project
+TOPOS_PUBLIC_URL=$url
+TOPOS_HTTP_PORT=${TOPOS_PORT:-7310}
+TOPOS_MAIL_URL=log
+TOPOS_MAIL_FROM=topos@localhost
+TOPOS_DATA_DIR=$dir/data
+TOPOS_BACKUP_DIR=$dir/backups
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+TOPOS_APP_PASSWORD=$(openssl rand -hex 24)
+END
+
+production() { scripts/production "$@" >>"$dir/log" 2>&1; }
+psql() { scripts/production compose exec -T postgres psql -qtAU postgres -v ON_ERROR_STOP=1 topos "$@"; }
+build() { curl -fsS "$url/healthz" | jq -r .build; }
+# Remove container-owned files via a container because host user lacks permissions.
+lose_the_disk() {
+  production compose --profile operator down
+  docker run --rm --volume "$dir:/drill" --entrypoint rm "$(docker compose config --images)" -rf /drill/data
+}
+finish() {
+  local status=$? names
+  touch "$dir/stop"
+  wait
+  if [[ $status != 0 ]]; then
+    tail -n 60 "$dir/log" >&2
+    scripts/production compose logs --timestamps >"$dir/containers.log" 2>&1 || true
+  fi
+  lose_the_disk || true
+  # Remove only this drill's tags; other checkouts share the commit-tagged images.
+  names=$(docker image ls --format '{{.Repository}}:{{.Tag}}' "$project")
+  xargs -r docker image rm >/dev/null <<<"$names" || true
+  git worktree remove --force "$dir/old" 2>/dev/null || true
+  docker run --rm --volume "$dir:/drill" --entrypoint rm "$(docker compose config --images)" -rf /drill/backups
+  if [[ $status == 0 ]]; then
+    rm -r "$dir"
+  else
+    rm -f "$TOPOS_PRODUCTION" "$dir"/{trace,uploaded,restored,after,cut,stop}
+    echo "The logs, and the answer to each request under load: $dir" >&2
+  fi
+  exit "$status"
+}
+trap finish EXIT
+
+step() {
+  local started=$EPOCHREALTIME
+  "${@:2}"
+  printf '%-52s %6.1f s  load %s\n' "$1" "$(bc <<<"$EPOCHREALTIME - $started")" "$(cut -d' ' -f1 /proc/loadavg)"
+}
+check() {
+  [[ $2 == "$3" ]] || {
+    echo "FAILED: $1: $2, not $3" >&2
+    exit 1
+  }
+  echo "  $1: $2"
+}
+api() { # TOKEN METHOD PATH [JSON]
+  curl -fsS --request "$2" --header "Authorization: Bearer $1" --header 'Content-Type: application/json' \
+    --header "Idempotency-Key: $(uuidgen)" ${4:+--data "$4"} "$url/api/v1$3"
+}
+
+# Serial read/write load below the per-token rate limit; no client-side retries.
+send() { # NAME CURL-ARGS...
+  curl -s --max-time 60 --output /dev/null --write-out "$1 %{http_code} %{time_total}\n" "${@:2}" || true
+}
+load() { # TOKEN
+  local n=0
+  until [[ -e $dir/stop ]]; do
+    n=$((n + 1))
+    send write --header "Authorization: Bearer $1" --header 'Content-Type: application/json' \
+      --header "Idempotency-Key: $n" --data "{\"name\": \"Label $n\"}" "$url/api/v1/labels"
+    send read --header "Authorization: Bearer $1" "$url/api/v1/changes?after=0&limit=1"
+    sleep 0.15
+  done
+}
+follow() { # TOKEN HEAD
+  until [[ -e $dir/stop ]]; do
+    send wait --header "Authorization: Bearer $1" "$url/api/v1/changes?after=$2&wait=5" &
+    send stream --max-time 5 --header "Authorization: Bearer $1" "$url/api/v1/sync/stream?after=$2"
+    wait
+  done
+}
+
+workspace() { # SLUG
+  scripts/production operator create-workspace --slug "$1" --name Drill \
+    --email "$1@example.com" --username drill 2>>"$dir/log"
+}
+
+step "the image of $(git rev-parse --short=12 HEAD), if there is none" production build
+if [[ $part != restore ]]; then
+  echo "The version $(git rev-parse --short=12 "$old") on an empty machine"
+  git worktree add --quiet --detach "$dir/old" "$old"
+  tokens=()
+  # By its own scripts, as production did it.
+  first() { (cd "$dir/old" && scripts/setup >>"$dir/log" 2>&1 && production deploy); }
+  step 'first deploy, with its image if there is none' first
+  for n in 1 2 3 4 5 6; do tokens+=("$(workspace "drill-$n")"); done
+  echo "A deploy of $(git rev-parse --short=12 HEAD) and a rollback under load"
+  idle=${tokens[5]}
+  follow "$idle" "$(api "$idle" GET '/changes?after=0' | jq .head)" >>"$dir/answers" &
+  for each in "${tokens[@]:0:5}"; do load "$each" >>"$dir/answers" & done
+  before=$(build)
+  step 'deploy' production deploy
+  check 'build that serves' "$(build)" "$(git rev-parse --short=12 HEAD)"
+  sleep 3
+  step 'rollback' production rollback
+  check 'build that serves' "$(build)" "$before"
+  sleep 3
+  touch "$dir/stop"
+  wait
+  cut -d' ' -f1-2 "$dir/answers" | sort | uniq -c
+  echo "  longest time of a write or a read: $(grep -E '^(write|read)' "$dir/answers" | cut -d' ' -f3 | sort -n | tail -n1) s"
+  check 'requests without a good answer' "$(grep -vcE '^(write 201|(read|wait|stream) 200) ' "$dir/answers" || true)" 0
+  check 'labels in the database' "$(psql -c 'select count(*) from labels')" "$(grep -c write "$dir/answers")"
+fi
+[[ $part != deploy ]] || {
+  echo "The drill passed: $part."
+  exit
+}
+
+echo "A restore of ${TOPOS_DRILL_ISSUES:=11000} issues after the disk is lost"
+step 'the deploy' production deploy
+token=$(workspace restore)
+api "$token" POST /teams '{"key": "ENG", "name": "Engineering"}' >/dev/null
+seed() { psql --single-transaction >/dev/null; }
+step 'the issues, straight into the database' seed <<END
+select set_config('topos.workspace_id', id::text, true) from workspaces where slug = 'restore';
+insert into issues (id, team_id, number, title, description, status_id, priority,
+                    created_by_agent, created_by_client, created_at, updated_at)
+select uuidv7(), t.id, n, 'Issue ' || n, (select string_agg(md5(n || '-' || word), ' ') from generate_series(1, 30) word), t.default_status_id, (enum_range(null::priority))[1 + n % 5], true, 'drill', now(), now()
+from teams t, generate_series(1, $TOPOS_DRILL_ISSUES) n where t.workspace_id = current_workspace();
+insert into issue_numbers (team_id, number, issue_id)
+select team_id, number, id from issues where workspace_id = current_workspace();
+insert into changes (seq, at, agent, client, object, object_id, team_id, issue_id, op, changed)
+select w.seq + i.number, now(), true, 'drill', 'issue', i.id, i.team_id, i.id, 'create', '{}'
+from issues i join workspaces w on w.id = i.workspace_id where w.id = current_workspace();
+update workspaces set seq = seq + $TOPOS_DRILL_ISSUES where id = current_workspace();
+update teams set last_issue_number = $TOPOS_DRILL_ISSUES where workspace_id = current_workspace();
+END
+
+echo 'An upload of 20 MB that a restart of the server cuts, and the same one again'
+head -c 20000000 /dev/urandom >"$dir/trace"
+upload() { # RATE
+  curl -s --max-time 120 --limit-rate "$1" --output "$dir/uploaded" --write-out '%{http_code}' \
+    --header "Authorization: Bearer $token" --header 'Content-Type: application/octet-stream' \
+    --header 'Idempotency-Key: trace' --data-binary "@$dir/trace" "$url/api/v1/files?name=trace" || true
+}
+# Slow enough (20 MB at 300 KB/s) to outlast the server's 10 s DRAIN period.
+upload 300K >"$dir/cut" &
+# Wait past Caddy's 4 MiB request_buffers so Caddy cannot transparently replay the upload.
+until [[ $(scripts/production compose exec -T server find /files -type f -size +4M) ]]; do sleep 1; done
+production compose restart server
+wait
+check 'first digit of the answer to the cut upload' "$(cut -c1 "$dir/cut")" 5
+check 'files in the database' "$(psql -c 'select count(*) from files')" 0
+check 'answer to the same upload again' "$(upload 1G)" 201
+file=$(jq -r .id "$dir/uploaded")
+api "$token" POST /issues/ENG-1/comments "$(jq '{body: .markdown}' "$dir/uploaded")" >/dev/null
+step 'backup' production backup
+# Take the newest dump in case the scheduled daily backup ran during a slow deploy.
+dumps=("$dir"/backups/topos-*.dump)
+dump=${dumps[-1]##*/}
+echo "  $(du -h "$dir/backups/$dump")"
+check 'files in the backup' "$(scripts/production compose exec -T backup sh -c 'find /backups/files -type f | wc -l')" 1
+lost=$(api "$token" POST /issues '{"team": "ENG", "title": "Written after the backup"}' | jq -r .key)
+follower=$(api "$token" GET '/changes?after=0&limit=1' | jq .head)
+lose_the_disk
+
+step 'an empty machine: the deploy' production deploy
+step 'the restore' production restore "$dump"
+answer=$(api "$token" GET "/changes?after=$follower")
+check 'first row for a client that was ahead of the dump' "$(jq -r '.items[0].op' <<<"$answer")" reset
+check 'first line for an open page' "$(curl -sN --max-time 5 --header "Authorization: Bearer $token" \
+  "$url/api/v1/sync/stream?after=$follower" | head -n 1)" '"reset"'
+check 'issues' "$(psql -c 'select count(*) from issues')" "$TOPOS_DRILL_ISSUES"
+api "$token" GET "/files/$file/content" >"$dir/restored"
+check 'bytes of the file, by their hash' "$(sha256sum <"$dir/restored")" "$(sha256sum <"$dir/trace")"
+check 'file of the comment' "$(api "$token" GET /issues/ENG-1/context | jq -r '.files[].id')" "$file"
+next=$(api "$token" POST /issues '{"team": "ENG", "title": "Written after the restore"}' | jq -r .key)
+[[ $next != "$lost" ]] || check 'key of the next issue' "$next" "another than $lost"
+echo "  key of the next issue: $next (the lost one was $lost)"
+api "$token" GET "/changes?after=$(jq .next_after <<<"$answer")" >"$dir/after"
+check 'rows after the reset' "$(jq -r '.items[].op' "$dir/after")" create
+echo "The drill passed: $part."

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select sign_out($1, $2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sign_out",
+        "type_info": "Void",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e85377ef0b932ee9268fbf5c8c58d2404abae479cb77c0beb2b2b01bbcc50f46"
+}

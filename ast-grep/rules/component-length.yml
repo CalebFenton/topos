@@ -1,0 +1,16 @@
+# Clippy skips functions under Dioxus #[component] because the macro rewrites
+# them. The limit is 100 and not clippy's 80 because this counts the signature,
+# blank lines, comments and multiline rsx!.
+id: component-length
+language: rust
+severity: error
+message: This component is over 100 lines.
+note: |
+  The limit makes a component that does several jobs visible. Give the second
+  job a component or a function of its own, named for what it does. Do not cut
+  one job into parts that pass every signal around. If it truly is one job, put
+  a comment with the reason and `// ast-grep-ignore: component-length` directly
+  above its `fn` line.
+rule:
+  matches: dioxus-component
+  regex: '(?s)^([^\n]*\n){100}'

@@ -1,0 +1,269 @@
+use base64::Engine as _;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use hmac::{Hmac, KeyInit as _};
+use jiff::Timestamp;
+use sha2::{Digest as _, Sha256};
+use topos_api::{Code, Problem, Role, TokenId, TokenKind, UserId, WorkspaceId};
+use uuid::Uuid;
+
+use crate::tx::WriteTx;
+use crate::{Error, Store};
+
+#[derive(Clone, Debug)]
+pub struct Caller {
+    pub(crate) workspace: WorkspaceId,
+    pub(crate) workspace_slug: String,
+    /// `None` for system (`topos`) and external program (GitHub) callers.
+    pub(crate) user: Option<UserId>,
+    /// `None` for browser sessions and internal `topos` writes; external programs use `TokenKind::Agent`.
+    pub(crate) token: Option<TokenKind>,
+    /// True only for human admins (browser session or `TokenKind::Person`), never `TokenKind::Agent`.
+    pub(crate) admin: bool,
+    pub(crate) client: String,
+    /// Token or session ID; scopes idempotency keys and rate limits.
+    pub(crate) credential: Uuid,
+}
+
+impl Caller {
+    /// Internal system caller for background tasks.
+    pub(crate) fn topos(workspace: WorkspaceId, workspace_slug: String) -> Self {
+        Self {
+            workspace,
+            workspace_slug,
+            user: None,
+            token: None,
+            admin: true,
+            client: "topos".to_owned(),
+            credential: Uuid::nil(),
+        }
+    }
+
+    pub(crate) fn program(workspace: WorkspaceId, workspace_slug: String, client: String) -> Self {
+        Self {
+            token: Some(TokenKind::Agent),
+            admin: false,
+            client,
+            ..Self::topos(workspace, workspace_slug)
+        }
+    }
+
+    pub fn workspace(&self) -> WorkspaceId {
+        self.workspace
+    }
+
+    pub fn workspace_slug(&self) -> &str {
+        &self.workspace_slug
+    }
+
+    pub fn credential(&self) -> Uuid {
+        self.credential
+    }
+
+    /// Checks write permission early, before reading the request body.
+    pub fn may_write(&self) -> Result<(), Problem> {
+        if self.token == Some(TokenKind::ReadOnly) {
+            let detail = "This token only reads. Use one of kind `agent`.";
+            return Err(Problem::new(Code::Forbidden, detail));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn agent(&self) -> bool {
+        self.token == Some(TokenKind::Agent)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Session {
+    pub(crate) id: Uuid,
+    pub(crate) user: UserId,
+    pub(crate) email: String,
+}
+
+impl Session {
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+}
+
+type Place = (WorkspaceId, String, Role);
+
+pub(crate) const BROWSER: &str = "web";
+
+/// Looks up credentials on every request so revocations and removals take effect immediately.
+impl Store {
+    pub async fn every_workspace(&self) -> Result<Vec<Caller>, Error> {
+        let workspaces = sqlx::query!(
+            r#"select id as "id!: WorkspaceId", slug as "slug!" from every_workspace()"#
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let topos = workspaces.into_iter();
+        let topos = topos.map(|workspace| Caller::topos(workspace.id, workspace.slug));
+        Ok(topos.collect())
+    }
+
+    pub async fn token_holder(&self, secret: &str) -> Result<Caller, Error> {
+        let refused = |detail: &str| {
+            let detail = format!("{detail} Make another in Topos and run `toposctl auth login`.");
+            Problem::new(Code::Unauthenticated, detail)
+        };
+        let hash = secret_hash(secret);
+        let holder = sqlx::query!(
+            r#"select token_id as "token_id!: TokenId", token_name as "token_name!",
+                      token_kind as "token_kind!: TokenKind", expires_at,
+                      user_id as "user_id!: UserId", active as "active!",
+                      workspace_id as "workspace_id!: WorkspaceId",
+                      workspace_slug as "workspace_slug!",
+                      role as "role!: Role"
+               from token_holder($1)"#,
+            hash.as_slice(),
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or_else(|| {
+            refused("Topos does not know this token: it is wrong, it was revoked, or its user left the workspace.")
+        })?;
+        if !holder.active {
+            return Err(refused("This token's user left the workspace.").into());
+        }
+        if holder
+            .expires_at
+            .is_some_and(|at| at.to_jiff() <= Timestamp::now())
+        {
+            return Err(refused("This token has expired.").into());
+        }
+        Ok(Caller {
+            workspace: holder.workspace_id,
+            workspace_slug: holder.workspace_slug,
+            user: Some(holder.user_id),
+            token: Some(holder.token_kind),
+            admin: holder.role == Role::Admin && holder.token_kind == TokenKind::Person,
+            client: holder.token_name,
+            credential: holder.token_id.0,
+        })
+    }
+
+    pub async fn session_holder(&self, secret: &str) -> Result<Session, Error> {
+        Ok(self.session(secret, None).await?.0)
+    }
+
+    /// Returns the same error whether the workspace is missing or the user is not a member.
+    pub async fn session_in(&self, secret: &str, workspace: &str) -> Result<Caller, Error> {
+        let (session, place) = self.session(secret, Some(workspace)).await?;
+        let (workspace, workspace_slug, role) = place.ok_or_else(|| {
+            let detail = format!("You are not in a workspace \"{workspace}\".");
+            Problem::new(Code::Forbidden, detail)
+        })?;
+        Ok(session.caller(workspace, workspace_slug, role == Role::Admin))
+    }
+
+    async fn session(
+        &self,
+        secret: &str,
+        workspace: Option<&str>,
+    ) -> Result<(Session, Option<Place>), Error> {
+        let hash = secret_hash(secret);
+        let holder = sqlx::query!(
+            r#"select session_id as "session_id!", user_id as "user_id!: UserId", email as "email!",
+                      workspace_id as "workspace_id?: WorkspaceId", workspace_slug,
+                      role as "role: Role"
+               from session_holder($1, $2)"#,
+            hash.as_slice(),
+            workspace,
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or_else(|| Problem::new(Code::Unauthenticated, "You are signed out. Sign in again."))?;
+        let session = Session {
+            id: holder.session_id,
+            user: holder.user_id,
+            email: holder.email,
+        };
+        let place = holder.workspace_id.zip(holder.workspace_slug);
+        let place = place.zip(holder.role);
+        Ok((session, place.map(|((id, slug), role)| (id, slug, role))))
+    }
+}
+
+impl Session {
+    pub(crate) fn caller(
+        &self,
+        workspace: WorkspaceId,
+        workspace_slug: String,
+        admin: bool,
+    ) -> Caller {
+        Caller {
+            workspace,
+            workspace_slug,
+            user: Some(self.user),
+            token: None,
+            admin,
+            client: BROWSER.to_owned(),
+            credential: self.id,
+        }
+    }
+}
+
+/// Type-level proof of a human workspace member (not an agent), required by
+/// account and workspace mutations.
+#[derive(Debug)]
+pub struct Person {
+    pub(crate) id: UserId,
+    admin: bool,
+}
+
+#[derive(Debug)]
+pub struct Admin(());
+
+impl WriteTx {
+    pub fn person(&self) -> Result<Person, Problem> {
+        let forbidden = |detail| Err(Problem::new(Code::Forbidden, detail));
+        if self.caller.agent() {
+            return forbidden(
+                "This is for a person, and a token of kind `agent` is not one. Ask your person to do \
+                 it in Topos.",
+            );
+        }
+        match self.caller.user.filter(|_| self.member) {
+            Some(id) => Ok(Person {
+                id,
+                admin: self.caller.admin,
+            }),
+            None => forbidden("You are no longer in this workspace."),
+        }
+    }
+
+    pub fn admin(&self) -> Result<Admin, Problem> {
+        self.person()?.admin()
+    }
+}
+
+impl Person {
+    pub(crate) fn admin(&self) -> Result<Admin, Problem> {
+        if self.admin {
+            return Ok(Admin(()));
+        }
+        let detail = "Only an admin can do this. The list of users says who is one.";
+        Err(Problem::new(Code::Forbidden, detail))
+    }
+}
+
+pub(crate) fn new_secret(prefix: &str) -> String {
+    format!("{prefix}{}", BASE64_URL_SAFE_NO_PAD.encode(random::<32>()))
+}
+
+pub(crate) fn random<const N: usize>() -> [u8; N] {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).expect("the operating system has random bytes");
+    bytes
+}
+
+/// SHA-256 without key stretching is sufficient because secrets have 256 bits of entropy.
+pub(crate) fn secret_hash(secret: &str) -> [u8; 32] {
+    Sha256::digest(secret).into()
+}
+
+pub(crate) fn signer(key: &[u8]) -> Hmac<Sha256> {
+    Hmac::new_from_slice(key).expect("a key of any length is one")
+}

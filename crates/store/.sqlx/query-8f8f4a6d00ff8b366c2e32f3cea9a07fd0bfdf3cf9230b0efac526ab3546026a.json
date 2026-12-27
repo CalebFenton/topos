@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into favorites (user_id, view_id, project_id, issue_id) values ($1, $2, $3, $4)\n         on conflict do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8f8f4a6d00ff8b366c2e32f3cea9a07fd0bfdf3cf9230b0efac526ab3546026a"
+}

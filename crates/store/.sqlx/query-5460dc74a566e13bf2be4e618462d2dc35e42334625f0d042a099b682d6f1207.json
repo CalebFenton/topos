@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update labels set name = $2, color = $3 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5460dc74a566e13bf2be4e618462d2dc35e42334625f0d042a099b682d6f1207"
+}

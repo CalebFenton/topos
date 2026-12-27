@@ -1,0 +1,24 @@
+[package]
+name = "topos-replica"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures-channel.workspace = true
+futures-timer.workspace = true
+futures-util.workspace = true
+jiff.workspace = true
+reqwest.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+topos-api = { workspace = true, features = ["client"] }
+uuid.workspace = true
+
+[dev-dependencies]
+percent-encoding = "2.3.2"
+
+[lints]
+workspace = true

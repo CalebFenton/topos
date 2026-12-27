@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with kept as (\n           insert into usernames (username, user_id) values ($2, $1) on conflict do nothing\n         )\n         insert into members (id, username, name, role, removed_at, mail)\n         values ($1, $2, $3, $4, case when not $5 then now() end, $6)\n         on conflict (workspace_id, id) do update\n           set username = excluded.username, name = excluded.name, role = excluded.role,\n               removed_at = excluded.removed_at, mail = excluded.mail",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3a34ee76ba81b85fc34cf1af6aeab86d5a8a1c9306adfe42236df2104da0a822"
+}

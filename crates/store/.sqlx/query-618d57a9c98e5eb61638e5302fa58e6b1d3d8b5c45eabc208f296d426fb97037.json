@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select distinct case object when 'issue' then object_id else issue_id end\n                 as \"issue: IssueId\"\n               from changes where seq > $1 and (object <> 'file' or issue_id is not null)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "issue: IssueId",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "618d57a9c98e5eb61638e5302fa58e6b1d3d8b5c45eabc208f296d426fb97037"
+}

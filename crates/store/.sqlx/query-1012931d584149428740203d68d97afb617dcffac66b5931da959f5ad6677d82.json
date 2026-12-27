@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update notifications set mail_done = true where id = any($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1012931d584149428740203d68d97afb617dcffac66b5931da959f5ad6677d82"
+}

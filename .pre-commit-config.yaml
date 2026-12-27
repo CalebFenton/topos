@@ -1,0 +1,241 @@
+# Fixers get distinct low priorities so parallel hooks do not edit the same file.
+# At commit: what needs only the files and passes on unfinished work. At push:
+# what compiles, and the size limits. scripts/build runs both stages before it
+# makes an image, so nothing deploys that skipped them. Hooks whose upstream
+# manifest includes pre-push are pinned to pre-commit to avoid running twice.
+default_stages: [pre-commit]
+default_install_hook_types: [pre-commit, pre-push]
+
+repos:
+  - repo: builtin
+    hooks:
+      - id: mixed-line-ending
+        args: ["--fix=lf"]
+        priority: 0
+      - id: trailing-whitespace
+        stages: [pre-commit]
+        priority: 1
+      - id: end-of-file-fixer
+        stages: [pre-commit]
+        priority: 2
+      - id: check-added-large-files
+        args: ["--maxkb=500", "--enforce-all"]
+        stages: [pre-commit]
+        priority: 10
+      - id: check-case-conflict
+        priority: 10
+      - id: check-illegal-windows-names
+        priority: 10
+      # A stash pop or cherry-pick leaves markers outside a merge.
+      - id: check-merge-conflict
+        args: ["--assume-in-merge"]
+        priority: 10
+      - id: deny-filename-pattern
+        name: OS junk files
+        args: ["--ignore-case", '(^|/)(\.DS_Store|Thumbs\.db|desktop\.ini)$']
+        priority: 10
+      - id: check-executables-have-shebangs
+        stages: [pre-commit]
+        priority: 10
+      - id: check-shebang-scripts-are-executable
+        stages: [pre-commit]
+        priority: 10
+      - id: check-json
+        priority: 10
+      - id: check-toml
+        priority: 10
+      - id: check-yaml
+        priority: 10
+
+  - repo: https://github.com/betterleaks/betterleaks
+    rev: v1.10.1
+    hooks:
+      # Use `dir` (not `git --staged`) so `--all-files` scans the whole tree;
+      # prek stashes unstaged edits on commit.
+      - id: betterleaks
+        name: Secret scan
+        entry: betterleaks dir --no-banner --redact --verbose --config .betterleaks.toml
+        pass_filenames: true
+        types: [file]
+        priority: 10
+
+  - repo: local
+    hooks:
+      - id: check-private
+        name: Private text
+        entry: scripts/check-private
+        language: script
+        types: [text]
+        priority: 10
+
+      - id: no-binary-files
+        name: Binary files
+        entry: >-
+          This repository tracks no binary files, because history keeps each version forever.
+          Draw a picture as SVG, download a model or a font in a script as scripts/model does,
+          and write the bytes that a test needs in its source.
+        language: fail
+        types: [binary]
+        priority: 10
+
+  - repo: https://github.com/crate-ci/typos
+    rev: v1.53.0
+    hooks:
+      # Report, never rewrite: a "typo" can be an identifier another file uses.
+      - id: typos
+        args: ["--force-exclude"]
+        stages: [pre-commit]
+        priority: 10
+
+  - repo: https://github.com/rvben/rumdl-pre-commit
+    rev: v0.3.11
+    hooks:
+      # `fmt` exits 0 on what it cannot fix; `rumdl-check` reports that.
+      - id: rumdl-fmt
+        priority: 3
+      - id: rumdl-check
+        priority: 10
+
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.38.0
+    hooks:
+      - id: yamllint
+        args: ["--strict"]
+        priority: 10
+
+  # `language: mise` where the packaged hook repository lags the tool's release.
+  - repo: local
+    hooks:
+      # Format only: check-toml covers syntax, and taplo's lint fetches a
+      # schema catalog over the network on every run.
+      - id: taplo-format
+        name: taplo format
+        entry: taplo format
+        language: mise
+        additional_dependencies: ["taplo@0.10.0"]
+        types: [toml]
+        priority: 3
+
+      - id: shellcheck
+        name: shellcheck
+        entry: shellcheck
+        language: mise
+        additional_dependencies: ["shellcheck@0.12.0"]
+        types: [shell]
+        # Lets shellcheck follow `source` between the files it was given.
+        require_serial: true
+        priority: 10
+
+      - id: hadolint
+        name: Dockerfile lint
+        entry: hadolint
+        language: mise
+        additional_dependencies: ["hadolint@2.17.0"]
+        types: [dockerfile]
+        priority: 10
+
+      # Lint all migrations on any change; .squawk.toml may exclude every one of them.
+      - id: squawk
+        name: SQL migration lint
+        entry: squawk --no-error-on-unmatched-pattern 'crates/store/migrations/*.sql'
+        language: mise
+        additional_dependencies: ["github:sbdchd/squawk@2.74.0"]
+        files: '^(crates/store/migrations/.*\.sql|\.squawk\.toml)$'
+        pass_filenames: false
+        priority: 10
+
+      # Unset RUSTUP_TOOLCHAIN so agent shells respect rust-toolchain.toml.
+      - id: cargo-fmt
+        name: cargo fmt
+        entry: env -u RUSTUP_TOOLCHAIN cargo fmt --all
+        language: system
+        types: [rust]
+        pass_filenames: false
+        require_serial: true
+        priority: 3
+
+      - id: cargo-machete
+        name: Unused Rust dependencies
+        entry: cargo-machete
+        language: mise
+        additional_dependencies: ["github:bnjbvr/cargo-machete@0.10.1"]
+        files: '(\.rs|(^|/)Cargo\.toml)$'
+        pass_filenames: false
+        priority: 10
+
+      # Clippy enforces the limits on functions (clippy.toml).
+      - id: clippy
+        name: clippy
+        entry: scripts/clippy
+        language: script
+        files: '(\.rs|(^|/)Cargo\.(toml|lock)|^(clippy|rust-toolchain)\.toml|^crates/store/(\.sqlx|migrations)/.*|^scripts/clippy)$'
+        pass_filenames: false
+        require_serial: true
+        stages: [pre-push]
+        priority: 30
+
+      # Always runs: a row for a deleted file has to go too.
+      - id: file-length
+        name: File length
+        entry: scripts/check-file-length
+        language: script
+        always_run: true
+        pass_filenames: false
+        stages: [pre-push]
+        priority: 20
+
+      # e2e/install fetches node_modules when a worktree has none. Each hook has a
+      # priority of its own, so that two do not install at once.
+      - id: e2e-lock
+        name: e2e lock file
+        entry: mise exec -- e2e/check lock
+        language: system
+        files: '^e2e/package(-lock)?\.json$'
+        pass_filenames: false
+        priority: 10
+
+      - id: e2e-format
+        name: e2e format
+        entry: mise exec -- e2e/check format
+        language: system
+        files: '^e2e/.*\.(ts|jsonc?)$'
+        pass_filenames: false
+        priority: 4
+
+      - id: e2e-types
+        name: e2e types
+        entry: mise exec -- e2e/check types
+        language: system
+        files: '^e2e/(.*\.(ts|jsonc?)|check|install)$'
+        pass_filenames: false
+        stages: [pre-push]
+        priority: 21
+
+      - id: e2e-lint
+        name: e2e lint
+        entry: mise exec -- e2e/check lint
+        language: system
+        files: '^e2e/(.*\.(ts|jsonc?)|check|install)$'
+        pass_filenames: false
+        stages: [pre-push]
+        priority: 22
+
+      # Shapes that clippy cannot express (ast-grep/rules/).
+      - id: ast-grep
+        name: ast-grep rules
+        entry: ast-grep scan crates
+        language: mise
+        additional_dependencies: ["ast-grep@0.51.3"]
+        files: '(\.rs|^sgconfig\.yml|^ast-grep/.*)$'
+        pass_filenames: false
+        stages: [pre-push]
+        priority: 20
+
+      - id: ast-grep-test
+        name: ast-grep rule tests
+        entry: ast-grep test --skip-snapshot-tests
+        language: mise
+        additional_dependencies: ["ast-grep@0.51.3"]
+        files: '^(sgconfig\.yml|ast-grep/.*)$'
+        pass_filenames: false
+        priority: 10

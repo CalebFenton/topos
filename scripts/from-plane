@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Export one Plane project via `planectl` (read-only) to DIR/topos.jsonl for `toposctl import`.
+set -euo pipefail
+
+[[ $# -eq 2 ]] || {
+  echo "scripts/from-plane DIR PROJECT
+  DIR      takes the text of every work item
+  PROJECT  the identifier, such as ENG
+What Topos cannot hold is named on the error stream." >&2
+  exit 2
+}
+dir=$1
+mkdir -p "$dir"
+project=$(planectl project list --json | jq -ce --arg key "$2" '.[] | select(.identifier == $key)')
+echo "$project" >"$dir/project.json"
+path=workspaces/:workspace/projects/$(jq -r .id <<<"$project")
+
+# fetch NAME PATH: every page of one list, as DIR/NAME.jsonl.
+fetch() {
+  local page cursor=
+  : >"$dir/$1.jsonl"
+  while :; do
+    page=$(planectl api GET "$2/?per_page=100${cursor:+&cursor=$cursor}")
+    jq -c '.results[]' <<<"$page" >>"$dir/$1.jsonl"
+    [[ $(jq .next_page_results <<<"$page") == true ]] || break
+    cursor=$(jq -r .next_cursor <<<"$page")
+  done
+}
+
+planectl api GET workspaces/:workspace/members/ >"$dir/members.json"
+planectl state list --project "$2" --json >"$dir/states.json"
+planectl label list --project "$2" --json >"$dir/labels.json"
+fetch modules "$path/modules"
+fetch cycles "$path/cycles"
+fetch items "$path/issues"
+# The API gives the text as HTML. planectl turns it into Markdown.
+: >"$dir/texts.jsonl"
+: >"$dir/moves.jsonl"
+: >"$dir/links.jsonl"
+: >"$dir/files.jsonl"
+while read -r id number; do
+  planectl issue get "$2-$number" --comments --json </dev/null |
+    jq -c '{ id, description, comments }' >>"$dir/texts.jsonl"
+  fetch links-of-one "$path/issues/$id/links"
+  jq -c --argjson number "$number" '{ $number, id, url, title, created_by, created_at }' \
+    "$dir/links-of-one.jsonl" >>"$dir/links.jsonl"
+  fetch moves-of-one "$path/issues/$id/activities"
+  jq -c --arg id "$id" 'select(.field == "state") | { id: $id, to: .new_value, at: .created_at }' \
+    "$dir/moves-of-one.jsonl" >>"$dir/moves.jsonl"
+  planectl api GET "$path/issues/$id/issue-attachments/" </dev/null |
+    jq -c --argjson number "$number" '{ $number, files: length }' >>"$dir/files.jsonl"
+done < <(jq -r '"\(.id) \(.sequence_id)"' "$dir/items.jsonl")
+
+# shellcheck disable=SC2016 # The dollars are jq's.
+jq -nc --argjson project "$project" --slurpfile members "$dir/members.json" \
+  --slurpfile states "$dir/states.json" --slurpfile labels "$dir/labels.json" \
+  --slurpfile modules "$dir/modules.jsonl" --slurpfile cycles "$dir/cycles.jsonl" --slurpfile links "$dir/links.jsonl" --slurpfile items "$dir/items.jsonl" \
+  --slurpfile texts "$dir/texts.jsonl" --slurpfile moves "$dir/moves.jsonl" \
+  --slurpfile files "$dir/files.jsonl" '
+  # The id of a thing in Topos: the time it was made, then what is random in
+  # its id in Plane. So the same thing gets the same id each time.
+  def topos_id($made):
+    def hex($digits): if $digits == 0 then "" else (. / 16 | floor | hex($digits - 1))
+      + ("0123456789abcdef"[. % 16:][:1]) end;
+    ($made | .[:19] + "Z" | fromdate * 1000 | hex(12)) as $time
+    | "\($time[:8])-\($time[8:])-7\(.[15:])";
+  def note: . + "\n" | stderr | empty;
+  def author: { user: ., client: "plane" } | with_entries(select(.value != null));
+  # Work there waits for a person, which a tracker says only by the name.
+  def is_review: .group == "started" and (.name | test("review"; "i"));
+  def category: { cancelled: "canceled", triage: "backlog" }[.] // .;
+
+  ($members[0] | INDEX(.id)) as $members
+  | ($states[0] | map(.group |= category)) as $states
+  | ($states | INDEX(.id)) as $state
+  | (any($states[]; is_review) | not) as $no_review
+  | ($states | INDEX(.name)) as $named
+  | ($labels[0] | INDEX(.id) | map_values(.name)) as $label
+  | ($texts | INDEX(.id)) as $texts
+  | ($items | INDEX(.id)) as $item
+  # Plane keeps no time for a start and for a cancellation. Its history has them.
+  | (reduce ($moves | sort_by(.at)[]) as $move ({}; $named[$move.to].group as $group
+      | if $group == "started" then .[$move.id].started //= $move.at
+        elif $group == "canceled" then .[$move.id].canceled = $move.at
+        elif $group == "completed" or $group == null then .
+        else .[$move.id].started = null end)) as $times
+
+  | ($members[] | { users: [{ email, name: ("\(.first_name) \(.last_name)" | ltrimstr(" ") | rtrimstr(" ")
+      | if . == "" then "-" else . end) }] }),
+    { teams: [{
+      key: $project.identifier, name: $project.name,
+      default_status: ($states[] | select(.default) | .name),
+      last_number: ($items | map(.sequence_id) | max // 0),
+      # As a new team of Topos has it, after the others of its category.
+      statuses: ($states | map({ name, category: .group, color: (.color | ascii_downcase), review: is_review })
+        | (map(.category) | rindex("started")) as $last
+        | if $no_review then .[:$last + 1] + [{ name: "In Review", category: "started", color: "#8b5cf6", review: true }]
+            + .[$last + 1:] else . end)
+    }] },
+    ($labels[0][] | { labels: [{ name } + if (.color // "") | test("^#[0-9a-fA-F]{6}$")
+      then { color: (.color | ascii_downcase) } else {} end] }),
+    ($items | sort_by(.sort_order, .sequence_id) | to_entries[] | .key as $place | .value
+      | $state[.state].group as $category | { issues: [({
+      issue: ({
+        id: (.created_at as $made | .id | topos_id($made)), team: $project.identifier,
+        title: .name, description: $texts[.id].description, status: $state[.state].name,
+        priority, assignee: $members[.assignees[0] // ""].email, due_date: .target_date,
+        labels: [.labels[] | $label[.] // empty], parent: ($item[.parent // ""] | if . then "\($project.identifier)-\(.sequence_id)" else null end)
+      } | with_entries(select(.value != null))),
+      number: .sequence_id, rank: (($place + 1) * 4294967296), created_at, updated_at,
+      author: ($members[.created_by].email | author),
+      started_at: (if $category == "started" then $times[.id].started // .created_at
+        elif $category == "completed" or $category == "canceled" then $times[.id].started else null end),
+      completed_at: (if $category == "completed" then .completed_at else null end),
+      canceled_at: (if $category == "canceled" then $times[.id].canceled // .updated_at else null end)
+    } | with_entries(select(.value != null)))] }),
+    ($links[] | select(.url | test("^https?://")) | { links: [{
+      id: (.created_at as $made | .id | topos_id($made)), issue: "\($project.identifier)-\(.number)",
+      link: { url, title: (.title // "" | gsub("[[:cntrl:]]+"; " ") | .[:255] | if test("[^ ]") then . else null end) },
+      author: ($members[.created_by].email | author), created_at }] }),
+    ($items[] | "\($project.identifier)-\(.sequence_id)" as $key | $texts[.id].comments[]?
+      | select(.body | test("[^[:space:]]")) | { comments: [{
+        issue: $key, comment: { id: (.created_at as $made | .id | topos_id($made)), body },
+        author: (.author.email | author), created_at }] }),
+    ($links[] | select(.url | test("^https?://") | not)
+      | "\($project.identifier)-\(.number): its link \(.url) is no web address, so it is left out." | note),
+    ($items | map(.sequence_id) | [range(1; max // 0)] - . | select(. != [])
+      | "Plane shows no work item with the number \(map(tostring) | join(", ")): each is deleted or archived." | note),
+    ($items[] | select(.estimate_point)
+      | "\($project.identifier)-\(.sequence_id): its estimate is left out, because the API gives no number." | note),
+    ({ modules: $modules, cycles: $cycles } | to_entries[] | select(.value != [])
+      | "\(.value | length) \(.key) are left out." | note),
+    ($files[] | select(.files > 0)
+      | "\($project.identifier)-\(.number): its \(.files) files are left out. Attach them by hand." | note),
+    ($items[] | select([$texts[.id] | .description, .comments[].body | strings | test("<image-component|<img ")] | any)
+      | "\($project.identifier)-\(.sequence_id): a picture in its text is left out. Attach it by hand." | note),
+    (select($no_review) | "\($project.identifier): it had no status for work that waits for a person, so it gets In Review." | note),
+    ("The API of Plane does not show relations between work items, so none come along." | note),
+    ($items[] | "\($project.identifier)-\(.sequence_id)" as $key
+      | (select(.assignees | length > 1) | "\($key): it has several assignees and keeps the first."),
+        (select($members[.created_by] | not) | "\($key): its author is no member of Plane now, so it has none.")
+      | note)
+' >"$dir/topos.jsonl"

@@ -1,0 +1,160 @@
+# Direct-use tools only; prek installs hook tools from .pre-commit-config.yaml.
+[tools]
+prek = "0.6.0"
+# Runs e2e/.
+node = "24.16.0"
+# Keep pinned to the `dioxus` version in Cargo.toml.
+"github:DioxusLabs/dioxus" = "0.7.10"
+# Keep pinned to the `sqlx` version in Cargo.toml (reads/writes crates/store/.sqlx/).
+"cargo:sqlx-cli" = { version = "0.9.1", default-features = false, features = "postgres,sqlx-toml" }
+sccache = "0.22.0"
+
+# One after the other: clippy (in the push stage) and the tests both wait for the lock of target/.
+[tasks.check]
+description = "What a change passes before it lands: both hook stages (clippy is in the second) and every test"
+run = """
+scripts/timed check \
+  'prek run --all-files --show-diff-on-failure' \
+  'prek run --stage pre-push --all-files --show-diff-on-failure' \
+  'mise run test'
+"""
+
+# Unset RUSTUP_TOOLCHAIN so agent shells respect rust-toolchain.toml.
+# Host debug builds use --workspace (not -p) to avoid feature-set churn and
+# duplicate compilation against test targets.
+
+[tasks.db]
+description = "Start this checkout's Postgres (compose.yaml); `docker compose down` stops it"
+run = """
+docker compose up -d --wait postgres
+docker compose exec -T postgres psql -qU postgres -c "do \\$\\$ begin
+  create role topos_app login password 'topos'; exception when duplicate_object then null;
+end \\$\\$"
+"""
+
+[tasks.dev]
+description = "The app with hot reload of the browser code on http://127.0.0.1:${TOPOS_PORT:-7310}"
+depends = ["db"]
+run = """
+set -eu
+port=${TOPOS_PORT:-7310}
+api=$((port + 10000))
+{ cat Dioxus.toml; printf '\n[[web.proxy]]\nbackend = "http://127.0.0.1:%s/api"\n' "$api"; } > crates/web/Dioxus.toml
+export TOPOS_DATABASE_URL=postgres://topos_app:topos@127.0.0.1:${TOPOS_POSTGRES_PORT:-54390}/topos
+export TOPOS_MAIL_URL=log TOPOS_MAIL_FROM=topos@localhost
+export TOPOS_LISTEN=127.0.0.1:$api TOPOS_FILES_DIR=target/files TOPOS_MODEL_DIR=.model RAYON_NUM_THREADS=1 TOPOS_WEB_DIR=target/dx/topos-web/debug/web/public TOPOS_PUBLIC_URL=http://127.0.0.1:${TOPOS_PORT:-7310}
+env -u RUSTUP_TOOLCHAIN cargo build --locked --workspace --bin topos-server
+TOPOS_OWNER_DATABASE_URL=postgres://postgres:topos@127.0.0.1:${TOPOS_POSTGRES_PORT:-54390}/topos target/debug/topos-server migrate
+target/debug/topos-server serve &
+trap 'kill $!' EXIT
+env -u RUSTUP_TOOLCHAIN dx serve --package topos-web --web --open false --addr 127.0.0.1 --port "$port"
+"""
+
+[tasks.build]
+description = "Release builds in target/, and of a commit with no change on top the image topos:COMMIT (scripts/build)"
+run = "scripts/build"
+
+[tasks.serve]
+description = "Run the release server from `mise run build` on http://127.0.0.1:${TOPOS_PORT:-7310}"
+depends = ["db"]
+run = """
+set -eu
+export TOPOS_DATABASE_URL=postgres://topos_app:topos@127.0.0.1:${TOPOS_POSTGRES_PORT:-54390}/topos
+export TOPOS_MAIL_URL=log TOPOS_MAIL_FROM=topos@localhost
+export TOPOS_LISTEN=127.0.0.1:${TOPOS_PORT:-7310} TOPOS_FILES_DIR=target/files TOPOS_MODEL_DIR=.model RAYON_NUM_THREADS=1 TOPOS_WEB_DIR=target/dx/topos-web/release/web/public TOPOS_PUBLIC_URL=http://127.0.0.1:${TOPOS_PORT:-7310}
+TOPOS_OWNER_DATABASE_URL=postgres://postgres:topos@127.0.0.1:${TOPOS_POSTGRES_PORT:-54390}/topos target/release/topos-server migrate
+target/release/topos-server serve
+"""
+
+[tasks.install]
+description = "Put a release build of the CLI at ~/.local/bin/toposctl"
+run = """
+env -u RUSTUP_TOOLCHAIN cargo build --locked --release -p topos-cli
+install -D target/release/toposctl ~/.local/bin/toposctl
+"""
+
+[tasks.workspace]
+description = "Make a workspace named `dev` in this checkout's database and print a token for TOPOS_TOKEN"
+depends = ["db"]
+run = """
+export TOPOS_OWNER_DATABASE_URL=postgres://postgres:topos@127.0.0.1:${TOPOS_POSTGRES_PORT:-54390}/topos
+env -u RUSTUP_TOOLCHAIN cargo run --locked -q --bin topos-server -- migrate
+env -u RUSTUP_TOOLCHAIN cargo run --locked -q --bin topos-server -- create-workspace --slug dev --name Dev --email dev@example.com --username dev
+"""
+
+[tasks.test]
+description = "Every test, or those that the arguments of `cargo test` choose: `mise run test --test it team::`"
+depends = ["db"]
+# SQLX_OFFLINE prevents query macros from checking against the unmigrated DATABASE_URL.
+# --include-ignored ensures #[ignore] cannot silently skip tests.
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+export SQLX_OFFLINE=true DATABASE_URL=postgres://postgres:topos@127.0.0.1:${TOPOS_POSTGRES_PORT:-54390}/topos
+env -u RUSTUP_TOOLCHAIN cargo test --locked --workspace "$@" -- --include-ignored
+"""
+
+[tasks.e2e]
+description = "The checks in a real browser (e2e/), on a quick build and a database of their own: `mise run e2e people.spec.ts`"
+depends = ["db"]
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+unset RUSTUP_TOOLCHAIN
+rm -rf target/dx/topos-web/release/web/public
+dx build --package topos-web --web --release --profile e2e --debug-symbols false --locked
+cargo build --locked --workspace --bin topos-server --bin toposctl
+e2e/run "$@"
+"""
+
+[tasks.e2e-many]
+description = "Measures the list with 100,000 issues in a real browser, on the release build"
+depends = ["db", "build"]
+run = "TOPOS_BIN=target/release e2e/run many"
+
+[tasks.size]
+description = "Requests to a workspace of 100,000 issues: fails for a statement that reads the workspace where a lookup would do (scripts/check-size)"
+depends = ["db"]
+run = [
+  "env -u RUSTUP_TOOLCHAIN cargo build --locked --workspace --bin topos-server",
+  "scripts/check-size",
+]
+
+[tasks.release-check]
+description = "What a release passes after `check`: the .sqlx/ cache, then the browser checks and the requests at size on the release build"
+depends = ["db"]
+run = """
+scripts/timed release-check \
+  'mise run sqlx-prepare -- --check' \
+  'mise run build' \
+  scripts/check-release
+"""
+
+[tasks.drill]
+description = "Deploy, rollback and restore with the real images: `mise run drill`, `mise run drill restore` (scripts/drill)"
+run = """
+#!/usr/bin/env bash
+exec scripts/timed "drill ${1:-both}" "scripts/drill $*"
+"""
+
+[tasks.clippy]
+description = "Clippy over every crate, for the host and for the browser"
+run = "scripts/clippy"
+
+# Extra args pass to `cargo sqlx prepare` (e.g. `mise run sqlx-prepare -- --check`).
+[tasks.sqlx-prepare]
+description = "Rewrite crates/store/.sqlx/, the query cache topos-store compiles against, from its queries and migrations"
+depends = ["db"]
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+export DATABASE_URL=postgres://postgres:topos@127.0.0.1:${TOPOS_POSTGRES_PORT:-54390}/sqlx_prepare
+unset RUSTUP_TOOLCHAIN
+cd crates/store
+cargo sqlx database reset -y --force
+# Restore file mtimes that `cargo sqlx prepare` touches and isolate target dir
+# so the main target/ stays warm unless .sqlx/ changed.
+trap "$(stat -c 'touch -d "%y" %n' build.rs src/lib.rs tests/*.rs)" EXIT
+export CARGO_TARGET_DIR=$PWD/../../target/sqlx-prepare
+cargo sqlx prepare "$@"
+"""

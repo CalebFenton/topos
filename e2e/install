@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Installs node_modules when it is missing or older than the lock file.
+set -euo pipefail
+cd "$(dirname "$0")"
+# npm writes this file last.
+[[ node_modules/.package-lock.json -nt package-lock.json ]] || npm ci --ignore-scripts --silent || {
+  echo "e2e/install: \`npm ci\` failed. Run it in e2e/ and read its error." >&2
+  exit 1
+}

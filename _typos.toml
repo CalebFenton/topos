@@ -1,0 +1,7 @@
+[default.extend-words]
+# Linear's "not in" filter comparator.
+nin = "nin"
+# Operational transformation, the sync technique.
+OT = "OT"
+# The Knots issue tracker's command name.
+kno = "kno"

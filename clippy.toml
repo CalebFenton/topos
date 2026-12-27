@@ -1,0 +1,13 @@
+# Thresholds for [workspace.lints.clippy] (too-many-arguments stays at clippy's default of 7).
+too-many-lines-threshold = 80
+# Counts what macros expand to, so it reads high: `serve` in crates/server/src/main.rs
+# has no branch of its own and scores 27 from `select!` and four `tracing` calls.
+cognitive-complexity-threshold = 30
+doc-valid-idents = ["OpenAPI", ".."]
+# A `Problem` is an error on a cold path; boxing it at every call site costs
+# more to read than the copy costs to run.
+large-error-threshold = 320
+disallowed-methods = [
+  { path = "axum::Router::route", reason = "`OpenApiRouter::routes` also puts the operation in the document" },
+  { path = "utoipa_axum::router::OpenApiRouter::route", reason = "`routes` also puts the operation in the document" },
+]

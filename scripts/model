@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Download the 91 MB embedding model into DIRECTORY (pinned commit and SHA-256;
+# skips verified files). Keep in sync with `Model::NAME` in crates/server/src/model.rs.
+set -euo pipefail
+cd "${1:?usage: scripts/model DIRECTORY}"
+source=https://huggingface.co/MongoDB/mdbr-leaf-mt/resolve/1ed41b22ce166d66c24f88ebfc340e1f03adb20f
+
+while read -r sum name path; do
+  if ! sha256sum --check --status <<<"$sum  $name" &>/dev/null; then
+    part=$(mktemp "$name.XXXXXX")
+    curl -fsSL --retry 3 -o "$part" "$source/$path"
+    sha256sum --check --quiet <<<"$sum  $part"
+    chmod 644 "$part"
+    mv "$part" "$name"
+  fi
+done <<'FILES'
+258407cfa27c7e1e502a9c312abebb4f5241bf226972ffc366287f370a3567f1 config.json config.json
+da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0 tokenizer.json tokenizer.json
+08a4fce05c16baee8b6ca143d1ae11535ababb05412f506e7a89a8b56916a6a5 model.safetensors model.safetensors
+dfe95933b75110ca0c1650dc0a78f06d0a05a028892ac74ffc5aa3644283f16f dense.safetensors 2_Dense/model.safetensors
+FILES

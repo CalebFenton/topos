@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from pull_requests where url = $1 and id <> $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b240e6fdb6334180d96e870ac832209a5a5332c8a9b8f488feb740488c1e2ac5"
+}

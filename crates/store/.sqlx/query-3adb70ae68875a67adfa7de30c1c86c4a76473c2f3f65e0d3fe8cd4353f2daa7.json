@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select to_json(i) as \"row!: Json<IssueRow>\",\n                  others.numbers as \"others!: Json<Vec<(IssueId, TeamId, i32)>>\",\n                  sub.total as \"total!\", sub.closed as \"closed!\"\n           from unnest($1::uuid[]) with ordinality as asked(id, place)\n           cross join lateral (select * from issues where id = asked.id offset 0) i\n           cross join lateral (\n             select coalesce(jsonb_agg(jsonb_build_array(o.id, o.team_id, o.number)), '[]') as numbers\n             from (select i.parent_id as id\n                   union select r.other_id from relations r where r.issue_id = i.id\n                   union select r.issue_id from relations r where r.other_id = i.id) named\n             join issues o on o.id = named.id\n           ) others\n           cross join lateral (\n             select count(*) as total,\n                    count(*) filter (where s.category in ('completed', 'canceled')) as closed\n             from issues child join statuses s on s.id = child.status_id\n             where child.parent_id = i.id and child.trashed_at is null\n           ) sub\n           order by asked.place",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!: Json<IssueRow>",
+        "type_info": "Json",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "others!: Json<Vec<(IssueId, TeamId, i32)>>",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "closed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "3adb70ae68875a67adfa7de30c1c86c4a76473c2f3f65e0d3fe8cd4353f2daa7"
+}

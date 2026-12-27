@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into subscriptions (issue_id, user_id, follows)\n         select issue_id, $2, true from unnest($1::uuid[]) as taken(issue_id) on conflict do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e68eda0aaad83e6da7535b9ed05571a546280a0da110baee21c27ba308e2df23"
+}

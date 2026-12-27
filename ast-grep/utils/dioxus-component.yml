@@ -1,0 +1,14 @@
+# A function under #[component], with other attributes or comments between.
+id: dioxus-component
+language: rust
+rule:
+  kind: function_item
+  follows:
+    kind: attribute_item
+    regex: '^#\[component\b'
+    stopBy:
+      not:
+        any:
+          - kind: attribute_item
+          - kind: line_comment
+          - kind: block_comment

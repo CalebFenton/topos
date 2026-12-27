@@ -1,0 +1,5 @@
+# Query macros do not support jiff types directly, so map date/time columns to
+# jiff_sqlx wrappers.
+[macros.type-overrides]
+'TIMESTAMPTZ' = "jiff_sqlx::Timestamp"
+'DATE' = "jiff_sqlx::Date"

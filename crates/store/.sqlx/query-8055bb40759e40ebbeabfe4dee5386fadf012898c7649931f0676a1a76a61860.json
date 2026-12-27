@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from relations where issue_id = $1 or other_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8055bb40759e40ebbeabfe4dee5386fadf012898c7649931f0676a1a76a61860"
+}

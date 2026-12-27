@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Run check steps sequentially (stop on first failure), print per-step durations
+# alongside recent passes from check-times.tsv (shared across checkouts), and log the run.
+#   scripts/timed NAME COMMAND...
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit
+name=$1
+shift
+# Resolve the shared cache directory via the .model symlink created by scripts/setup.
+log=$(dirname "$(realpath .model)")/check-times.tsv
+load() { cut -d' ' -f1 /proc/loadavg; }
+
+SECONDS=0
+before=$(load)
+result=passed
+status=0
+steps=()
+for command; do
+  began=$SECONDS
+  bash -c "$command" || status=$?
+  steps+=("$((SECONDS - began))")
+  ((status == 0)) || result=failed
+  ((status == 0)) || break
+done
+
+echo
+echo "$name $result in $SECONDS s. Load $before at the start, $(load) at the end, $(nproc) processors."
+for n in "${!steps[@]}"; do printf '%6d s  %s\n' "${steps[n]}" "${@:n+1:1}"; done
+echo "The last runs that passed ($log):"
+awk -F '\t' -v name="$name" '$2 == name && $3 == "passed" { print $4 " s, load " $6 ", " $1 }' "$log" 2>/dev/null |
+  tail -n 5 | sed 's/^/  /'
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%FT%T%z)" "$name" "$result" "$SECONDS" "${steps[*]}" \
+  "$(load)" "$(git describe --always --dirty --abbrev=12 --exclude='*')" "$(git branch --show-current)" >>"$log"
+exit "$status"

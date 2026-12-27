@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with twice as (\n           delete from links l where l.url = $1\n             and exists (select from links o where o.issue_id = l.issue_id and o.url = $2)\n           returning l.id\n         )\n         update links set url = $2, site = $3 where url = $1 and id not in (select id from twice)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8bc7541c2c0c75b7a4db2d32e73fdf9eeef0224200cdd6e3d71fddc37eff6eb9"
+}

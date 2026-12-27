@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select retry_after, invited as \"invited!\" from request_code($1, $2, $3)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "retry_after",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "invited!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "a624c335b3ab33d1bacf810245d826cabd110e5f936bd7056243ec64d90c7787"
+}

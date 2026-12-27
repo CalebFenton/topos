@@ -1,0 +1,14 @@
+{
+  "options": { "typeAware": true },
+  "categories": { "correctness": "error" },
+  "rules": {
+    // A forgotten `await` makes a browser check pass before it looked.
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    // The same limits as clippy.toml and scripts/check-file-length.
+    "eslint/max-lines": ["error", { "max": 600 }],
+    "eslint/max-lines-per-function": ["error", { "max": 80 }],
+    "eslint/complexity": ["error", 12],
+    "eslint/max-params": ["error", 7],
+  },
+}

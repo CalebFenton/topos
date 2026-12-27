@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update notifications n set mail_tried_at = $2\n           where n.user_id = $1 and not n.mail_done and n.created_at >= $3 and exists (\n             select from issues i where i.id = n.issue_id\n               and (i.trashed_at is null or n.created_at >= i.trashed_at))\n           returning n.id as \"id: Uuid\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: Uuid",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7c59fe1e5db021f526c43cc221de99b3d8da842b681393db40fe80ba5d6f711a"
+}

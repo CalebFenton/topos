@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select t.key || '-' || i.number as \"key!\"\n           from unnest($1::uuid[]) with ordinality as p(id, place)\n           join issues i on i.id = p.id join teams t on t.id = i.team_id\n           order by p.place",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4f5b3430ccbd10be29921f5f2cac265f2815f12d6a69be171a71c86386b9de83"
+}

@@ -1,0 +1,37 @@
+Read and change issues in a Topos workspace.
+
+Usage: toposctl COMMAND [ARGS] [-j]
+
+If one of these fits, run it. It needs no --help.
+  toposctl search "login fails after a reset" --team ENG    # before you create
+  toposctl issue list --team ENG --status "In Review" -r urgent,high --assignee me --open -link:github.com --all
+  toposctl issue get ENG-12
+  toposctl issue create --team ENG -t "Login fails" -d TEXT --label bug -r high --parent ENG-9 --blocked-by ENG-11
+  toposctl issue claim ENG-12    # start work; the assignee is the person it waits for
+  toposctl issue update ENG-12 --status "In Review" --project Login --milestone Beta --replace OLD NEW
+  toposctl comment create ENG-12 -b TEXT --attach shot.png --attach run.log
+  toposctl link create ENG-12 URL
+  toposctl relation create ENG-12 duplicate_of ENG-9
+  toposctl milestone create Login Beta --target 2027-03-01
+
+All commands:
+  issue      list get create update claim delete restore merge similar versions activity follow unfollow create-many
+  search     QUERY
+  comment    list create get update delete restore versions
+  link       list create delete
+  relation   create delete: blocks blocked_by duplicate_of duplicated_by related
+  file       upload get delete restore
+  project    list get create update delete versions
+  team       list get create update: get shows its statuses
+  status, label, view, milestone  list create update delete
+  cycle      list get
+  user       list get update remove
+  inbox      list read
+  token      list delete
+  auth       login status logout
+  changes, export, import, mcp, skill
+  call       any API operation: call --list
+
+Names and URLs work as ids; none clears a field; -d and -b read stdin for -. Everywhere: -j JSON, errors too;
+--fields key,title; --dry-run checks a write; --idempotency-key KEY.
+Exit codes: 0 done; 1 no answer, retry; 2 wrong command; 3 not found; 4 not allowed; 5 conflict.

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Says what the size limits are for. The checks print it beside a failure.
+cat <<'END'
+
+Why there is a limit: a file or function that does several jobs costs every
+reader its whole length, and parallel branches collide in it. Find the second
+job and give it a module or a type of its own, named for what it does. Do not
+cut one job into helpers that pass ten values around, and do not join lines.
+If it truly is one job, say so where it stands, for a reviewer to judge:
+  Rust function    #[expect(clippy::too_many_lines, reason = "...")]
+  Dioxus component // ast-grep-ignore: component-length  (above `fn`, with the reason in a comment)
+  TypeScript       // oxlint-disable-next-line max-lines-per-function -- reason
+  .rs or .css file a comment with `file-length: allow REASON`
+END

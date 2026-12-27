@@ -1,0 +1,548 @@
+/* Overlays, popovers, dialogs, pickers, toasts, and writing controls. */
+
+:is(.popover, dialog) {
+  border: 0;
+  border-radius: 12px;
+  background: var(--raised);
+  color: inherit;
+  box-shadow: var(--above);
+
+  &::backdrop {
+    background: var(--shade);
+  }
+}
+
+.popover {
+  position: fixed;
+  width: 300px;
+  max-height: calc(100dvh - 56px);
+  overflow: auto;
+  padding: 14px;
+  border-radius: 10px;
+
+  &::backdrop {
+    background: none;
+  }
+
+  &:popover-open {
+    display: grid;
+    gap: 14px;
+  }
+}
+
+/* A group of choices, in a popover and on a page of the settings. */
+fieldset {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+
+  legend {
+    padding: 0 0 4px;
+    color: var(--soft);
+  }
+
+  label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+}
+
+#options {
+  inset: 40px 16px auto auto;
+}
+
+#menu {
+  inset: 40px auto auto 8px;
+  width: 240px;
+  padding: 6px;
+
+  &:popover-open {
+    gap: 6px;
+  }
+
+  nav,
+  div {
+    display: grid;
+  }
+
+  * + :is(nav, div) {
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+  }
+
+  :is(a, button) {
+    display: flex;
+    align-items: center;
+    justify-content: start;
+    min-height: 28px;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 6px;
+    color: inherit;
+    text-decoration: none;
+
+    &:hover {
+      background: var(--hover);
+    }
+  }
+
+  p {
+    padding: 4px 8px;
+    color: var(--soft);
+    overflow-wrap: anywhere;
+  }
+}
+
+.acts {
+  display: grid;
+  gap: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+
+  button {
+    justify-content: start;
+    padding-inline: 8px;
+    margin-inline: -8px;
+    border-color: transparent;
+  }
+}
+
+.picker {
+  position: fixed;
+  inset: min(var(--y), calc(100dvh - 380px)) auto auto min(var(--x), calc(100vw - 332px));
+  width: 320px;
+  padding: 0;
+  border-radius: 10px;
+
+  &::backdrop {
+    background: none;
+  }
+
+  .target {
+    overflow: hidden;
+    padding: 10px 14px 0;
+    color: var(--soft);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  input {
+    width: 100%;
+    padding: 10px 14px;
+    border-width: 0 0 1px;
+    border-color: var(--line);
+    border-radius: 0;
+    outline: none;
+    background: none;
+  }
+
+  ul {
+    max-height: 290px;
+    overflow: auto;
+    padding: 6px;
+    scrollbar-color: var(--faint) transparent;
+  }
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 30px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+
+    &[aria-selected="true"] {
+      background: var(--current);
+    }
+  }
+
+  small {
+    margin-left: auto;
+    color: var(--soft);
+    font-size: inherit;
+  }
+
+  .why {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--soft);
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .none {
+    padding: 0 14px 14px;
+    color: var(--soft);
+  }
+
+  .hints {
+    display: flex;
+    gap: 14px;
+    padding: 8px 14px;
+    border-top: 1px solid var(--line);
+    color: var(--soft);
+    font-size: 12px;
+  }
+
+  .calendar {
+    display: flex;
+    gap: 8px;
+    padding: 10px;
+
+    input {
+      border-width: 1px;
+      border-color: var(--edge);
+      border-radius: 6px;
+      padding: 4px 8px;
+    }
+
+    button {
+      flex: none;
+    }
+  }
+
+  &.middle {
+    inset: 14dvh auto auto 50%;
+    width: min(600px, calc(100vw - 24px));
+    border-radius: 12px;
+    translate: -50%;
+
+    &::backdrop {
+      background: var(--shade);
+    }
+
+    input {
+      padding: 14px 16px;
+      font-size: 15px;
+    }
+
+    .target {
+      padding: 12px 16px 0;
+    }
+
+    ul {
+      max-height: min(420px, 55dvh);
+      padding: 8px;
+    }
+
+    li span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    small {
+      flex: none;
+    }
+  }
+}
+
+dialog.ask {
+  inset: 22vh 0 auto;
+  width: min(420px, calc(100vw - 32px));
+  margin: 0 auto;
+  padding: 16px;
+
+  > * {
+    display: grid;
+    gap: 12px;
+  }
+
+  ul {
+    padding-left: 18px;
+    list-style: disc;
+  }
+
+  .buttons {
+    display: flex;
+    justify-content: end;
+    gap: 8px;
+  }
+}
+
+/* Messages at the foot of the page */
+
+:is(.said, .message, .refusals:not(:empty)) {
+  position: fixed;
+  z-index: 1;
+  bottom: 20px;
+  left: 50%;
+  max-width: calc(100vw - 32px);
+  padding: 9px 16px;
+  border-radius: 8px;
+  background: var(--ink);
+  box-shadow: 0 12px 36px oklch(0% 0 0 / 24%);
+  color: var(--page);
+  translate: -50%;
+
+  button {
+    flex: none;
+    min-height: 24px;
+    padding: 2px 10px;
+    border-color: color-mix(in oklch, var(--page) 35%, transparent);
+
+    &:hover {
+      background: color-mix(in oklch, var(--page) 16%, transparent);
+    }
+  }
+
+  a {
+    color: inherit;
+    font-weight: 600;
+  }
+
+  :focus-visible {
+    outline-color: currentcolor;
+  }
+}
+
+.said {
+  bottom: 72px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: max-content;
+  animation: leave 0.2s 6s ease-out both;
+
+  &:has(button) {
+    padding-right: 9px;
+  }
+
+  &:is(:hover, :focus-within) {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes leave {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+.refusals:not(:empty) {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  width: min(460px, calc(100vw - 32px));
+  padding: 14px 16px;
+  border-radius: 10px;
+}
+
+/* What comes above the page rises into its place. The cursor of a list never moves like this. */
+@media (prefers-reduced-motion: no-preference) {
+  :is(.popover, dialog, .said, .message) {
+    transition:
+      opacity var(--fast) var(--ease),
+      transform var(--fast) var(--ease),
+      display var(--fast) allow-discrete,
+      overlay var(--fast) allow-discrete;
+  }
+
+  .popover:not(:popover-open),
+  dialog:not([open]) {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  @starting-style {
+    .popover:popover-open,
+    dialog[open],
+    .said,
+    .message {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+}
+
+/* Writing */
+
+.text-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+
+  textarea {
+    display: block;
+    width: 100%;
+    min-height: 110px;
+    max-height: 70dvh;
+    padding: 8px 12px;
+    font-size: 14px;
+    line-height: 1.55;
+    resize: vertical;
+    field-sizing: content;
+  }
+}
+
+/* One line until a person writes in it */
+.comment-box {
+  /* Room to grow in: it comes into view when it opens, before it has its height. */
+  scroll-margin-bottom: 96px;
+
+  textarea {
+    border-radius: 8px;
+    transition: min-height var(--fast) var(--ease);
+  }
+
+  &.collapsed {
+    textarea {
+      min-height: 40px;
+      resize: none;
+    }
+
+    .actions {
+      display: none;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .comment-box textarea {
+    transition: none;
+  }
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+
+  > .main {
+    margin-left: auto;
+  }
+
+  > .quiet:not(:first-child) + .main {
+    margin-left: 0;
+  }
+
+  > .quiet:not(:first-child):has(+ .main) {
+    margin-left: auto;
+  }
+}
+
+.conflict {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  margin-bottom: 16px;
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+}
+
+.theirs {
+  max-height: 40dvh;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--bar);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+
+  .new {
+    background: color-mix(in oklch, var(--warn) 20%, transparent);
+  }
+}
+
+/* Dialogs that make something */
+
+:is(.create, .sheet) {
+  max-height: calc(100dvh - 48px);
+}
+
+.create {
+  width: min(720px, calc(100vw - 24px));
+  padding: 16px;
+  margin: 10dvh auto auto;
+
+  &[open] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .target {
+    color: var(--soft);
+  }
+
+  .close {
+    padding: 5px;
+    margin: -4px -4px -4px auto;
+  }
+
+  .title {
+    padding: 8px 12px;
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  /* The chips are among the actions of the text box, and stand above them. */
+  .actions > .chips {
+    flex-basis: 100%;
+    order: -1;
+  }
+
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    color: var(--soft);
+
+    ~ :is(.main, .quiet) {
+      margin-left: 0;
+    }
+  }
+}
+
+.sheet {
+  max-width: calc(100vw - 24px);
+  padding: 20px 24px;
+  margin: auto;
+
+  > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 20px 48px;
+  }
+
+  h2 {
+    padding-bottom: 8px;
+  }
+
+  dl {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 6px 14px;
+  }
+
+  dd {
+    color: var(--soft);
+  }
+
+  p {
+    flex-basis: 100%;
+    text-align: right;
+  }
+}

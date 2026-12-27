@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id as \"id!: topos_api::WorkspaceId\", slug as \"slug!\"\n               from workspaces_with_unread_text()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!: topos_api::WorkspaceId",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "slug!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "03723267d28753a076814ac6a1c23c9e7c89ed12d8c32e88c8f6ff54c0a6ea49"
+}

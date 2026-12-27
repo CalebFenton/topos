@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into links (id, issue_id, url, site, title,\n                            created_by, created_by_agent, created_by_client, created_at)\n         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n         on conflict (workspace_id, issue_id, url) do update\n           set title = case when $10 then excluded.title else links.title end",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid",
+        "Bool",
+        "Text",
+        "Timestamptz",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3c1c8071a5bb6df1cf64306aad6e07cfafed21a447ff943ecae1c667a67ad086"
+}

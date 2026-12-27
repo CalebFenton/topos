@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+# Diff a Topos workspace against raw source data saved by scripts/from-* (`<`
+# source, `>` Topos). Links omit URLs (Topos normalizes them); Linear text
+# omits rewritten URLs and issue keys.
+set -euo pipefail
+
+[[ $# -ge 2 && ($1 == plane || $1 == linear) ]] || {
+  echo "scripts/check-import linear|plane DIR [OLD=NEW...]
+  DIR       as scripts/from-linear or scripts/from-plane wrote it
+  OLD=NEW   both addresses of each person that \`toposctl import --as\` named
+What scripts/from-* said that it leaves out or puts elsewhere differs here too.
+TOPOS_URL and TOPOS_TOKEN name the workspace; TOPOS another build of toposctl." >&2
+  exit 2
+}
+
+# shellcheck disable=SC2016 # The dollars are jq's.
+lines='
+  def at: if . == null then null elif test("[.]") then sub("[.]?0+Z$"; "Z") else . end;
+  def row($kind; $columns): [$kind] + ($columns | map(. // "" | tostring)) | @tsv;
+  def one_line: gsub("[[:cntrl:]]+"; " ") | sub("^ +"; "") | sub(" +$"; "");
+  # Without what a quotation changes. `gsub` takes minutes for this.
+  def without(part): split(part) | join("");
+  def bare: without(" ") | without("\n") | without(">");
+  # And without what is no longer true when the Linear workspace is gone.
+  def words: if . == null then null else
+      if contains("](") then gsub("\\]\\([^)\\n]*\\)"; "]") else . end
+      | if contains("https://linear.app/") then gsub("https://linear\\.app/[^/ )>]+/issue/[^][ )>`\"\\s]*"; "") else . end
+      | if contains(", too large for Topos)") then gsub(" \\([^()]*, too large for Topos\\)"; "") else . end
+      | without("[") | without("]") | without("!") | without("<")
+      | gsub("\\b[A-Z]+-[0-9]+\\b"; "") | without("(") | without(")") | bare end;
+  # An object with these keys. To set each one in a `reduce` takes minutes.
+  def set(keys): [keys | { (.): true }] | add // {};
+  def status: row("status"; [.team, .name]);
+  def project: row("project"; [.name, .status, .lead, .author, .start, .target, (.created | at),
+    (.updated | at)]);
+  def milestone: row("milestone"; [.project, .place, .name, .target]);
+  def cycle: row("cycle"; [.team, .number, .starts, .ends, .issues, .completed]);
+  def issue: row("issue"; [.key, .title, .status, .priority, .assignee, .author, .parent, .due,
+    .project, .milestone, .cycle, .estimate, (.labels | map(ascii_downcase) | unique | join(",")), (.created | at), (.updated | at),
+    (.started | at), (.completed | at), (.canceled | at), .text]);
+  def comment: row("comment"; [.issue, .author, (.created | at), .text]);
+  def link: row("link"; [.issue, .author, (.created | at), .title]);
+  def relation: row("relation"; [.issue, .type, .other]);'
+
+there_linear() {
+  # Shift +/-2 h inward so DST transitions near midnight stay on the intended date.
+  while read -r zone; do
+    # shellcheck disable=SC2016
+    TZ=$zone jq -c --arg zone "$zone" 'select(.team.timezone == $zone)
+      | def day($hours): .[:19] + "Z" | fromdate + $hours * 3600 | localtime | strftime("%Y-%m-%d");
+        { id, team: .team.key, number: (.name // "\(.number)" | [scan("[0-9]+")][0]),
+          starts: (.startsAt | day(2)), ends: ([(.startsAt | day(2)), (.endsAt | day(-2))] | max) }
+        + if .completedAt then { issues: (.issueCountHistory[-1] // 0), completed: (.completedIssueCountHistory[-1] // 0) }
+          else {} end' "$1/cycles.jsonl"
+  done < <(jq -r .timezone "$1/teams.jsonl" | sort -u) >"$work/cycles"
+  # shellcheck disable=SC2016
+  jq -nr --slurpfile cycles "$work/cycles" --slurpfile teams "$1/teams.jsonl" --slurpfile issues "$1/issues.jsonl" \
+    --slurpfile labels "$1/issueLabels.jsonl" --slurpfile relations "$1/issueRelations.jsonl" \
+    --slurpfile projects "$1/projects.jsonl" --slurpfile milestones "$1/projectMilestones.jsonl" \
+    --slurpfile links "$1/attachments.jsonl" --slurpfile comments "$1/comments.jsonl" \
+    --slurpfile documents "$1/documents.jsonl" "$lines"'
+    def email: select(.app | not) // {} | .email;
+    ([$projects[] | select(.trashed | not)] | INDEX(.id) | map_values(.name |= one_line)) as $project
+    | ($milestones | INDEX(.id) | map_values(.name |= one_line)) as $milestone |
+    ($labels | INDEX(.id)) as $label
+    | set($issues[] | "\(.team.key)-\(.number)") as $here
+    | set($issues[].team.key) as $taken
+    | ($cycles | INDEX(.id)) as $cycle
+    | ($teams[] | select($taken[.key]) | .key as $team | .states.nodes[] | { $team, name } | status),
+      ($cycles[] | select($taken[.team]) | cycle),
+      ($project[] | select(any(.teams.nodes[]; $taken[.key])) | { name, status: .status.type,
+        lead: (.lead | email), author: (.creator | email), start: .startDate, target: .targetDate,
+        created: .createdAt, updated: .updatedAt } | project),
+      ([$milestone[] | select($project[.project.id] | . and any(.teams.nodes[]; $taken[.key]))]
+        | group_by(.project.id)[] | sort_by(.sortOrder, .createdAt) | to_entries[]
+        | .value + { place: .key, project: $project[.value.project.id].name }
+        | { project, place, name, target: .targetDate } | milestone),
+      ($issues[] | { key: "\(.team.key)-\(.number)", title, status: .state.name,
+        project: $project[.project.id // ""].name, milestone: $milestone[.projectMilestone.id // ""].name,
+        cycle: $cycle[.cycle.id // ""].number,
+        priority: ["none", "urgent", "high", "medium", "low"][.priority], assignee: (.assignee | email),
+        author: (.creator | email), parent: .parent.identifier, due: .dueDate, estimate,
+        labels: [.labelIds[] | $label[.] | select(.isGroup | not) | .name | one_line],
+        created: .createdAt, updated: .updatedAt, started: .startedAt, completed: .completedAt,
+        canceled: .canceledAt, text: (.description | words) } | issue),
+      ($documents | INDEX(.id) | map_values(.issue)) as $of | ($comments[] | .issue //= (.documentContent.issue // $of[.documentContent.document.id // ""])
+        | select($here[.issue.identifier // ""] and (.body | bare) != "")
+        | { issue: .issue.identifier, author: (.user | email), created: .createdAt,
+          text: ((.quotedText // "") + .body | words) } | comment),
+      ($links[] | select(.url | test("^https://(uploads[.])?linear[.]app/") | not) | { issue: .issue.identifier, author: (.creator | email), created: .createdAt,
+        title: (.title // "" | one_line | .[:255]) } | select($here[.issue // ""]) | link),
+      ($relations[] | { issue: .issue.identifier, other: .relatedIssue.identifier,
+          type: { blocks: "blocks", duplicate: "duplicate_of", related: "related" }[.type] }
+        | select($here[.issue] and $here[.other] and .type)
+        | if .type == "related" then . + ([.issue, .other] | sort | { issue: .[0], other: .[1] }) else . end | relation)'
+}
+
+there_plane() {
+  # Plane item records omit started_at and canceled_at (from-plane derives them from activities); skip them here.
+  # shellcheck disable=SC2016
+  jq -nr --slurpfile project "$1/project.json" --slurpfile members "$1/members.json" \
+    --slurpfile states "$1/states.json" --slurpfile labels "$1/labels.json" \
+    --slurpfile items "$1/items.jsonl" --slurpfile texts "$1/texts.jsonl" \
+    --slurpfile links "$1/links.jsonl" "$lines"'
+    $project[0].identifier as $team
+    | ($members[0] | INDEX(.id)) as $member
+    | ($states[0] | INDEX(.id)) as $state
+    | ($labels[0] | INDEX(.id)) as $label
+    | ($items | INDEX(.id)) as $item
+    | ($texts | INDEX(.id)) as $texts
+    # scripts/from-plane adds a status for review to a project that has none.
+    | ($states[0] | map(.name) + if any(.[]; .group == "started" and (.name | test("review"; "i")))
+        then [] else ["In Review"] end | .[] | { $team, name: . } | status),
+      ($items[] | "\($team)-\(.sequence_id)" as $key
+        | ({ $key, title: .name, status: $state[.state].name, priority,
+            assignee: $member[.assignees[0] // ""].email, author: $member[.created_by].email,
+            parent: ($item[.parent // ""] | if . then "\($team)-\(.sequence_id)" else null end),
+            due: .target_date, labels: [.labels[] | $label[.].name], created: .created_at,
+            updated: .updated_at, completed: .completed_at, text: $texts[.id].description } | issue),
+          ($texts[.id].comments[]? | { issue: $key, author: .author.email, created: .created_at,
+            text: (.body | bare) } | select(.text != "") | comment)),
+      ($links[] | { issue: "\($team)-\(.number)", author: $member[.created_by].email,
+        created: .created_at, title: (.title // "" | one_line | .[:255]) } | link)'
+}
+
+# Verify Linear content relocated into project descriptions, files, or comments.
+missing_linear() {
+  find "$1/files/topos" -type f -exec cat {} + >"$work/ours"
+  # shellcheck disable=SC2016
+  jq -nr --slurpfile projects "$1/projects.jsonl" --slurpfile milestones "$1/projectMilestones.jsonl" \
+    --slurpfile documents "$1/documents.jsonl" --slurpfile updates "$1/projectUpdates.jsonl" \
+    --slurpfile comments "$1/comments.jsonl" --slurpfile attachments "$1/attachments.jsonl" \
+    --slurpfile uploaded "$uploaded" --rawfile ours "$work/ours" "$lines"'
+    [inputs] as $all
+    | set($documents[].issue // empty | .identifier) as $longer
+    | ([$ours, ($all[] | (.projects[]?.project.description // empty),
+        (.issues[]? | select($longer["\(.issue.team)-\(.number)"]) | .issue.description),
+        (.comments[]?.comment.body | select(startswith("> "))))] | map(words)) as $there
+    | ($uploaded | add) as $id
+    | [$attachments[] | select(.url | test("^https://(uploads[.])?linear[.]app/"))] as $attachments
+    | set($attachments[].issue.identifier) as $wanted
+    | ([$all[] | (.issues[]? | { key: "\(.issue.team)-\(.number)", text: (.issue.description // "") }),
+          (.comments[]? | { key: .issue, text: (.comment.id[15:] + .comment.body) }) | select($wanted[.key])]
+        | group_by(.key) | INDEX(.[0].key) | map_values(map(.text))) as $texts
+    | (($projects[] | select(.trashed | not) | { what: "the text of the project \(.name)", text: (.description, .content) }),
+      ($milestones[] | { what: "the text of the milestone \(.name)", text: .description }),
+      ($documents[] | { what: "the document \(.title)", text: .content }),
+      ($updates[] | { what: "an update of \(.createdAt)", text: .body }),
+      ($comments[] | select(.issue // .documentContent.issue | not) | { what: "a comment of \(.createdAt)", text: .body })
+      | select(.text // "" | words | . as $text | any($there[]; contains($text)) | not) | "Missing: \(.what)"),
+      ($attachments[] | . as $one
+        | $id[.url | sub("^https://[^/]*/"; "") | sub("[?].*"; "")] as $file
+        | select(any($texts[$one.issue.identifier][]; startswith($one.id[15:]) or ($file != null and contains("/files/\($file)"))) | not)
+        | "Missing: the attachment \(.title) of \(.issue.identifier)")' "$work/export"
+}
+
+# Verify every uploaded file downloads identically and is referenced in export text.
+files_linear() {
+  local place id wait count=0 bad=0
+  grep -oE '/files/[0-9a-f-]{36}' "$work/export" | sort -u >"$work/named"
+  while read -r place id; do
+    count=$((count + 1))
+    # Retry on per-token rate limiting (50 req/s).
+    for wait in 1 2 4 0; do
+      "${TOPOS:-toposctl}" file get "$id" -o "$work/file" &>"$work/refused" && break
+      sleep "$wait"
+    done
+    cmp -s "$work/file" "$1/files/$place"/* &&
+      grep -qx "/files/$id" "$work/named" && continue
+    bad=$((bad + 1))
+    echo "Not whole, or in no text: $place $(<"$work/refused")"
+  done < <(jq -r 'to_entries[] | "\(.key) \(.value)"' "$uploaded")
+  echo "$count files, $bad of them bad"
+  [[ $bad == 0 ]]
+}
+
+here() {
+  grep '^{"projects"' "$work/export" >"$work/projects" || true
+  # Strip deduplication suffixes (" (2)") added when two Linear projects share a name.
+  # shellcheck disable=SC2016
+  jq -nr --arg from "$1" --slurpfile projects "$work/projects" --slurpfile attachments "$2" "$lines"'
+    def plain: sub(" [(][0-9]+[)]$"; "");
+    # An attachment that became a comment has its id.
+    set($attachments[] | .id[15:]) as $attached |
+    def text: if $from == "linear" then words else . end;
+    (reduce $projects[].projects[] as $one ({}; .[$one.project.id] = ($one.project.name | plain)
+      | reduce $one.milestones[]? as $stage (.; .[$stage.id] = $stage.name))) as $name | inputs |
+    (.teams[]? | .key as $team | .statuses[] | { $team, name } | status),
+    (.teams[]? | .key as $team | .cycles[]? | { $team, number, starts: .starts_on, ends: .ends_on,
+      issues: (.progress | if . then .backlog + .unstarted + .started + .completed else null end),
+      completed: .progress.completed } | cycle),
+    (.projects[]? | . + .project | { name: (.name | plain), status, lead, author: .author.user,
+      start: .start_date, target: .target_date, created: .created_at, updated: .updated_at } | project),
+    (.projects[]? | $name[.project.id] as $project | .milestones // [] | to_entries[]
+      | { $project, place: .key, name: .value.name, target: .value.target_date } | milestone),
+    (.issues[]? | . + .issue | { key: "\(.team)-\(.number)", title, status, priority, assignee,
+        project: $name[.project // ""], milestone: $name[.milestone // ""], cycle,
+        author: .author.user, parent, due: .due_date, estimate, labels, created: .created_at,
+        updated: .updated_at, started: .started_at, completed: .completed_at, canceled: .canceled_at,
+        text: (.description | text) }
+      | if $from == "plane" then del(.started, .canceled) else . end | issue),
+    (.comments[]? | select($attached[.comment.id[15:]] | not) | { issue, author: .author.user, created: .created_at,
+      text: (.comment.body | text | bare) } | comment),
+    (.links[]? | { issue, author: .author.user, created: .created_at, title: .link.title } | link),
+    (.relations[]? | relation)' "$work/export"
+}
+
+# Beside the extraction, which is as large, and not in a small /tmp.
+work=$(mktemp -d -p "${TMPDIR:-$2}")
+trap 'rm -rf "$work"' EXIT
+# Buffer export to disk first so slow downstream pipes do not time out the server.
+"${TOPOS:-toposctl}" export >"$work/export"
+people=()
+for pair in "${@:3}"; do
+  # Twice, because two columns side by side share a tab.
+  one="s/\t${pair%%=*}\t/\t${pair#*=}\t/g"
+  people+=(-e "$one" -e "$one")
+done
+"there_$1" "$2" | sed -e '' "${people[@]}" | sort -u >"$work/there"
+links=/dev/null
+[[ $1 == plane ]] || links=$2/attachments.jsonl
+# Ignore teams in Topos that are not part of the source export.
+here "$1" "$links" | awk -F '\t' '
+  { team = $2; sub(/-[0-9]+$/, "", team) }
+  NR == FNR { if ($1 == "status") from[$2] = 1; next }
+  $1 == "project" || $1 == "milestone" || team in from' "$work/there" - | sort -u >"$work/here"
+cut -f 1 "$work/there" | sort | uniq -c
+wrong=0
+diff "$work/there" "$work/here" || wrong=1
+if [[ $1 == linear ]]; then
+  uploaded=$2/uploaded-$("${TOPOS:-toposctl}" call get_workspace | jq -r .id).jsonl
+  missing_linear "$2" >"$work/missing"
+  cat "$work/missing"
+  [[ ! -s $work/missing ]] || wrong=1
+  files_linear "$2" || wrong=1
+fi
+[[ $wrong == 0 ]] || exit 1
+echo "No difference"

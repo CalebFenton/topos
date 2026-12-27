@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Set up a clone or worktree: pinned tools, git settings, hook shims.
+# Idempotent; run it again after a change to .mise.toml or the hook stages.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+# Trust by explicit path: git hooks in linked worktrees fail if mise relies on the main checkout's trust.
+mise trust --quiet "$PWD/.mise.toml"
+mise install --yes
+
+# Generate the .cargo/sccache wrapper used by .cargo/config.toml to share one
+# cache across checkouts on this host. Uses an explicit `mise which` path
+# because cargo invokes it from dependency dirs where mise shims fail. Named
+# `sccache` because the `cc` crate (aws-lc-sys) only accepts that wrapper name.
+# BASEDIRS lets checkouts share cache hits; cache lives off $HOME when possible.
+cache=${TOPOS_CACHE_DIR:-/mnt/cache/$USER/topos} # check-private: allow a generic mount point
+mkdir -p "$cache" 2>/dev/null || cache=${XDG_CACHE_HOME:-$HOME/.cache}/topos
+mkdir -p "$cache/sccache"
+cat >.cargo/sccache <<EOF
+#!/bin/sh
+# \`dx\` puts itself before rustc for this workspace's crates; sccache takes
+# only a compiler.
+case \$1 in */dx) exec "\$@" ;; esac
+export SCCACHE_DIR='$cache/sccache' SCCACHE_CACHE_SIZE=20G
+export SCCACHE_SERVER_UDS='$cache/sccache.sock' SCCACHE_CLIENT_SIDE=1
+export SCCACHE_BASEDIRS='$PWD' SCCACHE_CACHE_PROC_MACROS=1
+export SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH
+exec '$(mise which sccache)' "\$@"
+EOF
+chmod +x .cargo/sccache
+
+# Share one embedding model download across checkouts on this host.
+mkdir -p "$cache/model"
+scripts/model "$cache/model"
+ln -sfn "$cache/model" .model
+
+git config blame.ignoreRevsFile .git-blame-ignore-revs
+git config fetch.prune true
+# Register git maintenance on the shared common dir so deleting a worktree does not break scheduled runs.
+git -C "$(git rev-parse --path-format=absolute --git-common-dir)" maintenance start
+
+mise exec -- prek install
+mise exec -- prek prepare-hooks
+
+# A stage listed in default_install_hook_types without a shim never runs.
+hooks_dir=$(git rev-parse --path-format=absolute --git-path hooks)
+stages=$(sed -n 's/^default_install_hook_types: *\[\(.*\)\]/\1/p' .pre-commit-config.yaml | tr ',' ' ')
+if [[ -z $stages ]]; then
+  echo "scripts/setup: no 'default_install_hook_types: [...]' line in .pre-commit-config.yaml" >&2
+  exit 1
+fi
+for stage in $stages; do
+  if [[ ! -x "$hooks_dir/$stage" ]]; then
+    echo "scripts/setup: $hooks_dir/$stage is missing; run 'mise exec -- prek install' and read its error" >&2
+    exit 1
+  fi
+done

@@ -1,0 +1,26 @@
+# Dev/test Postgres. Omit `name:` so each checkout gets its own instance
+# (sqlx drops test DBs by test name, so checkouts cannot share a server).
+# Set TOPOS_POSTGRES_PORT in additional checkouts.
+services:
+  postgres:
+    # pgvector Postgres 18 image for embedding search; keep pinned with deploy/compose.yaml.
+    image: pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
+    # Ephemeral test settings (no fsync, 500 connections); pg_stat_statements is used by scripts/check-size.
+    command: >-
+      postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500
+      -c shared_preload_libraries=pg_stat_statements
+    environment:
+      POSTGRES_PASSWORD: topos # betterleaks:allow
+      POSTGRES_DB: topos
+    ports:
+      - 127.0.0.1:${TOPOS_POSTGRES_PORT:-54390}:5432
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d topos"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  postgres:

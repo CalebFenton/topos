@@ -1,0 +1,4 @@
+extends: relaxed
+rules:
+  # Long commands and descriptions read better whole.
+  line-length: disable

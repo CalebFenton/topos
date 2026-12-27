@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update pull_requests set named = array_replace(named, $1, $2) where $1 = any(named)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7a066828073a403fc64c3d8d5919f9c8b2ecdff307e0812bf33c0f12e3b71e52"
+}

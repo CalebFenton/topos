@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select json_build_object(\n             'workspace', (select json_build_object('id', w.id, 'slug', w.slug, 'name', w.name)\n               from workspaces w),\n             'teams', (select coalesce(json_agg(r order by r.key), '[]') from (\n               select t.*, d.name as default_status,\n                 (select json_agg(s order by s.position) from statuses s where s.team_id = t.id)\n                   as statuses\n               from teams t join statuses d on d.id = t.default_status_id) r),\n             'team_keys', (select coalesce(json_agg(json_build_array(k.team_id, k.key)), '[]')\n               from team_keys k),\n             'labels', (select coalesce(json_agg(l order by lower(l.name), l.id), '[]')\n               from labels l),\n             'views', (select coalesce(json_agg(v order by lower(v.name), v.id), '[]')\n               from views v),\n             'projects', (select coalesce(json_agg(r order by lower(r.name), r.id), '[]') from (\n               select p.*, lead.username as lead,\n                 json_build_object('user', creator.username, 'agent', p.agent, 'client', p.client)\n                   as created_by,\n                 (select json_agg(t.key order by t.key)\n                  from project_teams pt join teams t on t.id = pt.team_id\n                  where pt.project_id = p.id) as teams,\n                 (select coalesce(json_agg(r order by r.position), '[]')\n                  from (select m.*, p.name as project from milestones m\n                        where m.project_id = p.id) r) as milestones\n               from projects p left join members lead on lead.id = p.lead_id\n               left join members creator on creator.id = p.user_id) r),\n             'cycles', (select coalesce(json_agg(r order by r.team, r.number), '[]') from (\n               select c.*, t.key as team from cycles c join teams t on t.id = c.team_id) r),\n             'users', (select coalesce(json_agg(r order by lower(r.username), r.id), '[]') from (\n               select m.*, u.email, m.removed_at is null as active\n               from members m join users u on u.id = m.id) r),\n             'usernames', (select coalesce(json_agg(json_build_array(n.user_id, n.username)), '[]')\n               from usernames n)\n           ) as \"names!: Json<Names>\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "names!: Json<Names>",
+        "type_info": "Json",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "98d66ba7bd966fa70d7bc5fe72df0b2be88410b9d32382072647752706137cd5"
+}

@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select i.title, v.model as \"model?\", v.vector::text as \"vector?\"\n           from issues i left join issue_vectors v on v.issue_id = i.id and not v.unread\n           where i.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "issues",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "model?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "issue_vectors",
+            "name": "model"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "vector?",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "9e490c5de17af9a4161eb028f98fe632e19e330fe6b3a1dff9bd194b6a0a4f63"
+}

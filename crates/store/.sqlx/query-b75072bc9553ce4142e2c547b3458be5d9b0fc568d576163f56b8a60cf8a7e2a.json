@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update comments set issue_id = $2 where issue_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b75072bc9553ce4142e2c547b3458be5d9b0fc568d576163f56b8a60cf8a7e2a"
+}

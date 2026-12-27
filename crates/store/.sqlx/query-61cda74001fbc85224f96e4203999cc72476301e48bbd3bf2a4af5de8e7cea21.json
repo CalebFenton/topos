@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select file_id from file_uses where issue_id = $1\n         union\n         select u.file_id from comments c join file_uses u on u.comment_id = c.id\n         where c.issue_id = $1 and c.trashed_at is null",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "file_id",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "61cda74001fbc85224f96e4203999cc72476301e48bbd3bf2a4af5de8e7cea21"
+}

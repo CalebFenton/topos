@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from notifications where read_at < $1 or id in (\n             select id from (\n               select id, row_number() over (\n                 partition by user_id order by read_at is not null, created_at desc, id desc) as place\n               from notifications) placed\n             where place > $2)\n           returning user_id as \"user: UserId\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user: UserId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "51baed9026a128acc2936d3723f916ca6ddabb46871ddb1eb5c3626d16075a50"
+}

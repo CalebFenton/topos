@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="604" height="196" viewBox="0 0 604 196" role="img" aria-label="Browsers and coding agents use one Topos server, which stores issues in PostgreSQL">
+  <g font-family="system-ui, -apple-system, sans-serif">
+  <rect x="1" y="1" width="198" height="86" rx="10" fill="#161a1d" stroke="#353b40" stroke-width="1.5"/>
+  <g transform="translate(14 30)" fill="none" stroke="#4abbdb" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.25" y="3.25" width="25.5" height="21.5" rx="4"/><path d="M1.25 10H26.75"/></g>
+  <text x="50" y="39" font-size="18" font-weight="600" fill="#e5e8ea">Browser</text>
+  <text x="50" y="64" font-size="15" font-weight="400" fill="#98a0a5">live replica</text>
+  <rect x="1" y="109" width="198" height="86" rx="10" fill="#161a1d" stroke="#353b40" stroke-width="1.5"/>
+  <g transform="translate(14 138)" fill="none" stroke="#4abbdb" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.25" y="3.25" width="25.5" height="21.5" rx="4"/><path d="M7.5 10L11.5 14L7.5 18M15 18H20.5"/></g>
+  <text x="50" y="147" font-size="18" font-weight="600" fill="#e5e8ea">Coding agents</text>
+  <text x="50" y="172" font-size="15" font-weight="400" fill="#98a0a5">toposctl, MCP</text>
+  <rect x="235" y="1" width="178" height="194" rx="10" fill="#162d38" stroke="#4abbdb" stroke-width="1.5"/>
+  <g transform="translate(251 27) scale(.875)"><rect width="32" height="32" rx="8" fill="#4abbdb"/>
+  <circle cx="16" cy="16" r="8.5" fill="none" stroke="#101316" stroke-width="3"/>
+  <path d="M16 10.5a5.5 5.5 0 0 1 0 11z" fill="#101316"/></g>
+  <text x="251" y="88" font-size="18" font-weight="600" fill="#e5e8ea">Topos server</text>
+  <text x="251" y="113" font-size="15" font-weight="400" fill="#98a0a5">Rust, one process</text>
+  <text x="251" y="136" font-size="15" font-weight="400" fill="#98a0a5">API, sync, web app</text>
+  <text x="251" y="159" font-size="15" font-weight="400" fill="#98a0a5">local search model</text>
+  <rect x="449" y="1" width="154" height="194" rx="10" fill="#161a1d" stroke="#353b40" stroke-width="1.5"/>
+  <g transform="translate(465 27)" fill="none" stroke="#4abbdb" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="14" cy="6" rx="11.5" ry="4.5"/><path d="M2.5 6V22C2.5 24.5 7.6 26.5 14 26.5S25.5 24.5 25.5 22V6M2.5 14C2.5 16.5 7.6 18.5 14 18.5S25.5 16.5 25.5 14"/></g>
+  <text x="465" y="88" font-size="18" font-weight="600" fill="#e5e8ea">PostgreSQL</text>
+  <text x="465" y="113" font-size="15" font-weight="400" fill="#98a0a5">issues, history</text>
+  <text x="465" y="136" font-size="15" font-weight="400" fill="#98a0a5">full-text search</text>
+  <text x="465" y="159" font-size="15" font-weight="400" fill="#98a0a5">pgvector</text>
+  <path d="M205 44H229" stroke="#4abbdb" stroke-width="2" fill="none"/><path d="M211 39L205 44L211 49M223 39L229 44L223 49" stroke="#4abbdb" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M205 152H229" stroke="#4abbdb" stroke-width="2" fill="none"/><path d="M211 147L205 152L211 157M223 147L229 152L223 157" stroke="#4abbdb" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M419 98H443" stroke="#4abbdb" stroke-width="2" fill="none"/><path d="M425 93L419 98L425 103M437 93L443 98L437 103" stroke="#4abbdb" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

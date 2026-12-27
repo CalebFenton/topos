@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select seq, names_seq from workspaces",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "workspaces",
+            "name": "seq"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "names_seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "workspaces",
+            "name": "names_seq"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "eeb5b8215dcc6d770238e3e0b7199587ae4fe41ae1813cf06bcf5f2f773c26cb"
+}

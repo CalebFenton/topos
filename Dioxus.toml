@@ -1,0 +1,6 @@
+# Base config for crates/web; `mise run dev` writes a copy with an API proxy into crates/web/Dioxus.toml.
+[web]
+pre_compress = true
+
+[web.app]
+title = "Topos"

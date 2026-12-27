@@ -1,0 +1,30 @@
+[package]
+name = "topos-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+dioxus = { workspace = true, features = ["router", "web"] }
+futures-channel.workspace = true
+futures-timer.workspace = true
+futures-util.workspace = true
+jiff.workspace = true
+js-sys.workspace = true
+pulldown-cmark.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+strum.workspace = true
+topos-api.workspace = true
+topos-replica.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys.workspace = true
+
+[dev-dependencies]
+dioxus-ssr = "=0.7.10"
+uuid.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage="scripts/production COMMAND
+  build               make the image of the checked-out commit, if there is none
+  deploy              the same, then put it in place of the running one
+  rollback            go back to the image before the last deploy
+  backup              write a dump now; one is written each day by itself
+  restore [DUMP]      put a dump in place of the database, or list the dumps
+  operator ARGS...    run topos-server, such as: operator create-workspace --help
+  compose ARGS...     run docker compose, such as: compose logs -f server
+Settings: \${TOPOS_PRODUCTION:-~/.config/topos/production.env} (deploy/production.env.example)"
+
+die() {
+  echo "$*" >&2
+  exit 1
+}
+
+cd "$(dirname "$0")/.."
+settings=${TOPOS_PRODUCTION:-~/.config/topos/production.env}
+[[ -r $settings ]] || die "No settings in $settings. Copy deploy/production.env.example."
+set -a
+COMPOSE_PROJECT_NAME=topos
+# shellcheck source=deploy/production.env.example
+source "$settings"
+set +a
+# Commit images (topos:COMMIT) are shared host-wide; each installation tracks its own current/previous tags.
+current=$COMPOSE_PROJECT_NAME:current
+previous=$COMPOSE_PROJECT_NAME:previous
+
+compose() { docker compose -f deploy/compose.yaml "$@"; }
+operator() { compose run --rm --no-TTY operator "$@"; }
+id() { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null; }
+
+start() {
+  # Clear any stopped container left by an aborted deploy before recreating.
+  compose rm --force server
+  compose up --detach --wait --wait-timeout 90 server caddy
+}
+
+rollback() {
+  id "$previous" >/dev/null || die "There is no image before this one."
+  docker tag "$previous" "$current"
+  docker rmi "$previous" >/dev/null
+  start
+}
+
+build() {
+  [[ -z $(git status --porcelain) ]] || die "The checkout has changes that are in no commit."
+  next=topos:$(git rev-parse --short=12 HEAD)
+  docker --context default image inspect "$next" &>/dev/null || mise run build
+}
+
+deploy() {
+  build
+  if [[ $DOCKER_CONTEXT != default ]]; then
+    docker --context default save "$next" | docker load
+  fi
+  # Pre-create /files owned by nobody:nogroup; Docker otherwise creates bind dirs as root.
+  TOPOS_OPERATOR_IMAGE=$next compose run --rm --no-TTY --user root --entrypoint install operator \
+    --directory --owner nobody --group nogroup /files
+  # Run migrations before swapping the container so a failed migration leaves the running server intact.
+  TOPOS_OPERATOR_IMAGE=$next operator migrate
+  if [[ $(id "$current") != "$(id "$next")" ]]; then
+    if id "$current" >/dev/null; then docker tag "$current" "$previous"; fi
+    docker tag "$next" "$current"
+  fi
+  if ! start; then
+    compose logs --tail 50 server >&2
+    rollback
+    die "$next did not start. The version before it runs again."
+  fi
+  # Remote hosts do not run scripts/build; untag the commit image after retagging current.
+  if [[ $DOCKER_CONTEXT != default ]]; then
+    docker rmi "$next" >/dev/null
+    docker image prune --force --filter label=topos >/dev/null
+  fi
+}
+
+# Stage the restored DB (`restoring`) and files (`/files/restoring`) beside live
+# data, then swap atomically. Old data stays as `replaced_*` for recovery; the
+# server ignores non-workspace directories under /files.
+restore() {
+  local dump=${1:-} replaced
+  if [[ -z $dump ]]; then
+    compose exec -T backup ls -lh /backups
+    exit
+  fi
+  compose exec -T backup bash -euc '
+    ls "/backups/$1" >/dev/null
+    dropdb --force --if-exists restoring
+    createdb restoring
+    pg_restore --exit-on-error --dbname restoring "/backups/$1"
+    rm -rf /files/restoring
+    mkdir /files/restoring
+    bash /topos-files "/backups/$1" >/tmp/named
+    while read -r file; do
+      mkdir -p "/files/restoring/${file%/*}"
+      cp "/backups/files/$file" "/files/restoring/$file" || echo "The backup has no bytes of $file." >&2
+    done </tmp/named
+    chown -R --reference=/files /files/restoring
+    psql -qd restoring -c analyze' - "$dump"
+  TOPOS_OPERATOR_DATABASE=restoring operator migrate
+  TOPOS_OPERATOR_DATABASE=restoring operator after-restore
+  replaced=replaced_$(date -u +%Y%m%d%H%M%S)
+  compose stop server
+  compose exec -T postgres psql -qU postgres -v ON_ERROR_STOP=1 --single-transaction \
+    -c "select pg_terminate_backend(pid) from pg_stat_activity where datname = 'topos'" \
+    -c "alter database topos rename to $replaced" \
+    -c "alter database restoring rename to topos" >/dev/null
+  compose exec -T backup bash -euc '
+    mkdir "/files/$1"
+    find /files -mindepth 1 -maxdepth 1 ! -name "replaced_*" ! -name restoring -exec mv -t "/files/$1" {} +
+    find /files/restoring -mindepth 1 -maxdepth 1 -exec mv -t /files {} +
+    rmdir /files/restoring' - "$replaced"
+  start
+  echo "$dump is in place. What was there before it is the database $replaced and \
+$TOPOS_DATA_DIR/files/$replaced; drop both when nobody misses them."
+}
+
+command=${1:-}
+shift || true
+case $command in
+deploy | rollback | restore)
+  "$command" "$@"
+  # Start remaining services (including backup) last so an unmounted backup disk does not block deploy.
+  compose up --detach
+  compose exec -T server curl -fsS http://127.0.0.1:7310/healthz
+  echo
+  ;;
+build | operator | compose) "$command" "$@" ;;
+backup) compose exec -T backup bash /topos-backup ;;
+*) die "$usage" ;;
+esac

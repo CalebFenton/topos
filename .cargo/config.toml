@@ -1,0 +1,10 @@
+# Many checkouts build this workspace on one host at the same time.
+[build]
+jobs = 12
+# Shared host sccache wrapper written by scripts/setup. Disable with CARGO_BUILD_RUSTC_WRAPPER="".
+rustc-wrapper = ".cargo/sccache"
+
+[env]
+RUST_TEST_THREADS = "12"
+# Required by topos-server (crates/server/src/model.rs); inherited by cargo run/test.
+RAYON_NUM_THREADS = "1"

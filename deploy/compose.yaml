@@ -1,0 +1,181 @@
+# Production stack run by `scripts/production` with deploy/production.env.example.
+# Configs stay inline so this file deploys cleanly over a remote Docker context.
+name: topos
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+# Keep pinned to the same image as root compose.yaml (used by tests).
+x-postgres: &postgres
+  <<: *service
+  image: pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
+
+x-topos: &topos
+  <<: *service
+  pull_policy: never
+  read_only: true
+  # Uploaded files directory; scripts/production pre-creates it owned by nobody.
+  volumes: ["${TOPOS_DATA_DIR:?}/files:/files"]
+
+services:
+  # Plain HTTP behind an upstream TLS proxy. Without one, replace `:80` with
+  # the domain, publish 443, and persist /data.
+  caddy:
+    <<: *service
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    ports: ["${TOPOS_HTTP_PORT:?}:80"]
+    configs: [{ source: caddyfile, target: /etc/caddy/Caddyfile }]
+
+  server:
+    <<: *topos
+    image: ${COMPOSE_PROJECT_NAME}:current
+    environment:
+      TOPOS_DATABASE_URL: postgres://topos_app:${TOPOS_APP_PASSWORD:?}@postgres/topos # betterleaks:allow
+      TOPOS_PUBLIC_URL: ${TOPOS_PUBLIC_URL:?}
+      TOPOS_MAIL_URL: ${TOPOS_MAIL_URL:?}
+      TOPOS_MAIL_FROM: ${TOPOS_MAIL_FROM:?}
+      TOPOS_MAIL_DELAY: ${TOPOS_MAIL_DELAY:-1800}
+      TOPOS_FILES_GB: ${TOPOS_FILES_GB:-20}
+    # Must exceed the server's 10 s DRAIN timeout.
+    stop_grace_period: 20s
+    healthcheck:
+      test: [CMD, curl, -fsS, "http://127.0.0.1:7310/readyz"]
+      interval: 15s
+      timeout: 5s
+      start_period: 1m
+      start_interval: 500ms
+
+  operator:
+    <<: *topos
+    image: ${TOPOS_OPERATOR_IMAGE:-${COMPOSE_PROJECT_NAME}:current}
+    profiles: [operator]
+    restart: "no"
+    environment:
+      TOPOS_OWNER_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?}@postgres/${TOPOS_OPERATOR_DATABASE:-topos}
+    depends_on: { postgres: { condition: service_healthy } }
+
+  postgres:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: topos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      TOPOS_APP_PASSWORD: ${TOPOS_APP_PASSWORD:?}
+    volumes: ["${TOPOS_DATA_DIR:?}/postgres:/var/lib/postgresql"]
+    configs: [{ source: roles, target: /docker-entrypoint-initdb.d/roles.sql }]
+    stop_grace_period: 1m
+    # Check over TCP (-h 127.0.0.1) so health passes only after initdb finishes.
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 15s
+      timeout: 5s
+      start_period: 1m
+      start_interval: 500ms
+
+  backup:
+    <<: *postgres
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      PGDATABASE: topos
+    # Fail if the backup mount is absent instead of creating a local directory.
+    volumes:
+      - type: bind
+        source: ${TOPOS_BACKUP_DIR:?}
+        target: /backups
+        bind: { create_host_path: false }
+      - ${TOPOS_DATA_DIR:?}/files:/files
+    configs:
+      - { source: backup, target: /topos-backup }
+      - { source: files, target: /topos-files }
+    init: true
+    entrypoint: [bash, -c]
+    command:
+      - |
+        while :; do
+          find /backups -name 'topos-*.dump' -mmin -1430 | grep -q . || bash /topos-backup
+          sleep 600
+        done
+    healthcheck:
+      test: [CMD-SHELL, "find /backups -name 'topos-*.dump' -mmin -1560 | grep -q ."]
+      interval: 5m
+      start_period: 10m
+
+configs:
+  # Buffer and retry safe/idempotent/GitHub requests across server restarts
+  # (GitHub does not retry failed webhooks and may deliver duplicates).
+  # trusted_proxies_strict extracts the real client IP for sign-in rate limits.
+  caddyfile:
+    content: |
+      {
+        admin off
+        servers {
+          trusted_proxies static private_ranges
+          trusted_proxies_strict
+        }
+      }
+      :80 {
+        encode {
+          match {
+            header Content-Type application/json*
+            header Content-Type application/x-ndjson*
+          }
+        }
+        reverse_proxy server:7310 {
+          header_up X-Real-IP {client_ip}
+          lb_try_duration 30s
+          lb_retry_match method GET
+          lb_retry_match header Idempotency-Key *
+          lb_retry_match path /api/v1/github/*
+          request_buffers 4MiB
+        }
+      }
+
+  # Init script for an empty data dir: creates unprivileged topos_app (migrations grant privileges).
+  roles:
+    content: |
+      \getenv password TOPOS_APP_PASSWORD
+      create role topos_app login password :'password'; -- a variable, betterleaks:allow
+
+  # Verify each dump with pg_restore and retain 14. Skips empty DBs so a fresh
+  # host does not overwrite or mask dumps to restore. Files are deduplicated
+  # across dumps (content is immutable) and garbage-collected when unreferenced.
+  # Retries up to 3 times if a file vanishes mid-backup; persistent loss keeps
+  # the dump and exits non-zero.
+  backup:
+    content: |
+      set -euo pipefail
+      umask 077
+      psql -qtAc 'select 1 from workspaces limit 1' | grep -q 1 || { echo 'topos-backup: no workspace yet'; exit 1; }
+      cd /backups
+      name=topos-$$(date -u +%Y-%m-%dT%H%M%SZ).dump
+      mkdir -p files
+      for try in 1 2 3; do
+        pg_dump --format=custom --file="$$name.partial"
+        pg_restore --file=/dev/null "$$name.partial"
+        bash /topos-files "$$name.partial" >/tmp/named
+        lost=
+        while read -r file; do
+          [[ ! -e files/$$file ]] || continue
+          mkdir -p "files/$${file%/*}"
+          cp "/files/$$file" files/partial && mv files/partial "files/$$file" || lost="$$lost $$file"
+        done </tmp/named
+        [[ $$lost ]] || break
+      done
+      mv "$$name.partial" "$$name"
+      ls topos-*.dump | head -n -14 | xargs -r rm --
+      for dump in topos-*.dump; do bash /topos-files "$$dump"; done | sort -u >/tmp/named
+      (cd files && find . -type f -printf '%P\n') | sort | comm -23 - /tmp/named |
+        while read -r file; do rm "files/$$file"; done
+      echo "topos-backup: $$name, with $$(find files -type f | wc -l) files for all dumps"
+      [[ ! $$lost ]] || { echo "topos-backup: the bytes of these files are lost:$$lost"; exit 1; }
+
+  # Print WORKSPACE/FILE paths referenced in a dump's public.files table.
+  files:
+    content: |
+      set -euo pipefail
+      pg_restore --data-only --table=files --file=- "$$1" |
+        awk -F '\t' '/^COPY public.files / { on = 1; next } /^\\\.$$/ { on = 0 } on { print $$1 "/" $$2 }'

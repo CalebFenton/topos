@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with kept as (\n           insert into team_keys (key, team_id) select key, $1 from unnest($2::text[]) key\n           on conflict do nothing\n         )\n         update teams set last_issue_number = greatest(last_issue_number, $3) where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7b5b37a8bc2849c3bf29ac64e5415573209e6eea3301fcc3d72c190837d6d85f"
+}

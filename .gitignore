@@ -1,0 +1,6 @@
+/target
+# Written by scripts/setup and `mise run dev`.
+/.cargo/sccache
+/crates/web/Dioxus.toml
+/e2e/node_modules
+.model

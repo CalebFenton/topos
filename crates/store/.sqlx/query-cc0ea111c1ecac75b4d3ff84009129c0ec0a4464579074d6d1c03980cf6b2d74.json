@@ -1,0 +1,51 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select issue_id as \"issue!: IssueId\", label_id as \"label?: LabelId\",\n                  null::text as \"url?\", null::text as \"how?: RelationType\",\n                  null::uuid as \"other?: IssueId\"\n           from issue_labels where issue_id = any($1)\n           union all\n           select issue_id, null, url, null, null from links where issue_id = any($1)\n           union all\n           select issue_id, null, null, kind, other_id from relations where issue_id = any($1)\n           union all\n           select other_id, null, null,\n                  case kind when 'blocks' then 'blocked_by'\n                            when 'duplicate_of' then 'duplicated_by' else kind end, issue_id\n           from relations where other_id = any($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "issue!: IssueId",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "label?: LabelId",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "url?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "how?: RelationType",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "other?: IssueId",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "cc0ea111c1ecac75b4d3ff84009129c0ec0a4464579074d6d1c03980cf6b2d74"
+}

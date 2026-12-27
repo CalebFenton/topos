@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with asked as (\n             select a.*, (select min(n.number) from issue_numbers n\n                          where n.issue_id = a.issue_id and n.team_id = a.team_id\n                            and n.merged_from is null) as had\n             from unnest($1::uuid[], $2::uuid[]) with ordinality as a(issue_id, team_id, place)\n           ), fresh as (\n             select issue_id, team_id, place,\n                    row_number() over (partition by team_id order by place)::int as nth\n             from asked where had is null\n           ), counted as (\n             update teams t set last_issue_number = last_issue_number + f.count\n             from (select team_id, count(*)::int as count from fresh group by team_id) f\n             where t.id = f.team_id\n             returning t.id, t.last_issue_number - f.count as before\n           ), given as (\n             insert into issue_numbers (team_id, number, issue_id)\n             select f.team_id, c.before + f.nth, f.issue_id\n             from fresh f join counted c on c.id = f.team_id\n             returning issue_id, number\n           )\n           select coalesce(a.had, g.number) as \"number!\"\n           from asked a left join given g on g.issue_id = a.issue_id order by a.place",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "number!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "cef7cfb849416dbc1e155d0b5ac38d0fe6c354a530481b57b57155c15f6ebd8b"
+}

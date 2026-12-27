@@ -1,0 +1,39 @@
+[package]
+name = "topos-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+jiff.workspace = true
+reqwest = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+strsim = "0.11.1"
+strum.workspace = true
+sqlx = { workspace = true, optional = true }
+# Keep aligned with reqwest's url version; links are stored in its normalized form.
+url = "2.5.7"
+utoipa = { workspace = true, optional = true }
+uuid.workspace = true
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+jiff = { workspace = true, features = ["js"] }
+uuid = { workspace = true, features = ["js"] }
+gloo-timers = { version = "0.3.0", features = ["futures"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { workspace = true, features = ["time"], optional = true }
+
+# Features are strictly additive so any crate combination shares one cargo build.
+[features]
+client = ["dep:gloo-timers", "dep:reqwest", "dep:tokio"]
+# Needed by the CLI for HTTPS; browsers handle TLS natively.
+tls = ["client", "reqwest/rustls"]
+schema = ["dep:utoipa"]
+sqlx = ["dep:sqlx"]
+
+[lints]
+workspace = true

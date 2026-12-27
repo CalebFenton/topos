@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into subscriptions (issue_id, user_id, follows) values ($1, $2, $3)\n         on conflict (workspace_id, issue_id, user_id) do update set follows = excluded.follows",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0322b9157d3ecc11994a6396422a7de287ca8fd64290255e878dc7c6a7b0c932"
+}

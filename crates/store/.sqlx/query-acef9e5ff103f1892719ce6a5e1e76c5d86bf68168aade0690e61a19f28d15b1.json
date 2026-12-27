@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into files (id, name, content_type, size, created_by, created_by_agent,\n                            created_by_client, created_at)\n         values ($1, $2, $3, $4, $5, $6, $7, $8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8",
+        "Uuid",
+        "Bool",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "acef9e5ff103f1892719ce6a5e1e76c5d86bf68168aade0690e61a19f28d15b1"
+}

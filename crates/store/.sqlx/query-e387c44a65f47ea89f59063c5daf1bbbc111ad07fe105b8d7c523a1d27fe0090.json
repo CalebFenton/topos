@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select url, state as \"state: PullRequestState\", changed_at, named from pull_requests\n           where id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "state: PullRequestState",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "changed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "changed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "named",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "named"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e387c44a65f47ea89f59063c5daf1bbbc111ad07fe105b8d7c523a1d27fe0090"
+}

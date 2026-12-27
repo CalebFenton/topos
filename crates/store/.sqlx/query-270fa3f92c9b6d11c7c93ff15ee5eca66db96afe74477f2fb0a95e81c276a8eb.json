@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update views set name = $2, filter = $3, sort = $4, group_by = $5, layout = $6\n         where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "270fa3f92c9b6d11c7c93ff15ee5eca66db96afe74477f2fb0a95e81c276a8eb"
+}

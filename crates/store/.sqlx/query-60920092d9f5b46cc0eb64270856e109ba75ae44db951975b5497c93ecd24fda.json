@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select forget_other_models($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "forget_other_models",
+        "type_info": "Void",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "60920092d9f5b46cc0eb64270856e109ba75ae44db951975b5497c93ecd24fda"
+}

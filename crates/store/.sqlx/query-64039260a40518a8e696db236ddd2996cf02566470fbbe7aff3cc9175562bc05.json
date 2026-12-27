@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into comments (id, issue_id, body, version, created_by, created_by_agent,\n                               created_by_client, created_at, updated_at, mentions)\n         select id, issue_id, body, version, created_by, created_by_agent,\n                created_by_client, created_at, updated_at, mentions\n         from jsonb_populate_recordset(null::comments, $1)\n         on conflict (workspace_id, id) do nothing returning id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "comments",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "64039260a40518a8e696db236ddd2996cf02566470fbbe7aff3cc9175562bc05"
+}

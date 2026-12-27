@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into file_uses (file_id, issue_id)\n         select file_id, $2 from file_uses where issue_id = $1 on conflict do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8901d6ebe40cc3aff634d2016573180b38417b8a0c60379170f360899f0b8283"
+}

@@ -1,0 +1,40 @@
+# Suppress a reviewed false positive with an inline `betterleaks:allow` comment.
+[extend]
+useDefault = true
+
+# crates/store/src/caller.rs, `new_secret`: 32 random bytes in URL-safe base64.
+[[rules]]
+id = "topos-api-token"
+description = "Topos API token"
+regex = '''\b(topos_[A-Za-z0-9_-]{43})(?:[^A-Za-z0-9_-]|$)'''
+secretGroup = 1
+keywords = ["topos_"]
+
+[[rules]]
+id = "topos-session-cookie"
+description = "Topos browser session cookie"
+regex = '''__Host-topos_session=([A-Za-z0-9_-]{43})(?:[^A-Za-z0-9_-]|$)'''
+secretGroup = 1
+keywords = ["__host-topos_session"]
+
+[[rules]]
+id = "plane-api-token"
+description = "Plane API token"
+regex = '''\b(plane_api_[a-fA-F0-9]{32})\b'''
+secretGroup = 1
+keywords = ["plane_api_"]
+
+[[rules]]
+id = "linear-api-key"
+description = "Linear personal API key"
+regex = '''\b(lin_api_[A-Za-z0-9]{32,})\b'''
+secretGroup = 1
+keywords = ["lin_api_"]
+
+[[rules]]
+id = "connection-url-password"
+description = "Password embedded in a PostgreSQL or SMTP connection URL"
+regex = '''\b(?:postgres|postgresql|smtp|smtps)://[^:/@\s]+:([^\s@$'"]{6,})@'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["postgres://", "postgresql://", "smtp://", "smtps://"]

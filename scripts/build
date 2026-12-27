@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Build release web, server, and CLI artifacts; on a clean checkout, package
+# them into `topos:<commit>` so `scripts/production` ships the exact build
+# that `mise run release-check` verifies.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+unset RUSTUP_TOOLCHAIN
+
+commit() { if [[ -z $(git status --porcelain) ]]; then git rev-parse --short=12 HEAD; else echo dev; fi; }
+# Embedded in topos-server at compile time for /healthz.
+TOPOS_BUILD=$(commit)
+export TOPOS_BUILD
+
+# Hooks can be skipped and a cherry-pick runs none, so an image is made only of
+# what passes them. scripts/production deploys nothing but such an image.
+if [[ $TOPOS_BUILD != dev ]]; then
+  prek run --all-files --show-diff-on-failure
+  prek run --stage pre-push --all-files --show-diff-on-failure
+fi
+
+# Remove stale crates/web/Dioxus.toml written by mise run dev (takes precedence over root Dioxus.toml).
+rm -rf crates/web/Dioxus.toml target/dx/topos-web/release/web/public
+# --debug-symbols false lets dx run full wasm-opt (380 kB vs 630 kB compressed).
+dx build --package topos-web --web --release --profile browser --debug-symbols false --locked
+# Use -p here (unlike debug builds) so release binaries compile only their own features.
+cargo build --locked --release -p topos-server -p topos-cli
+
+if [[ $TOPOS_BUILD == dev ]]; then
+  echo "No image: the checkout has changes that are in no commit."
+  exit
+fi
+[[ $(commit) == "$TOPOS_BUILD" ]] || {
+  echo "The checkout changed during the build: no image of $TOPOS_BUILD." >&2
+  exit 1
+}
+docker --context default build --quiet --file deploy/Dockerfile --label topos --tag "topos:$TOPOS_BUILD" .
+# Keep the 10 newest commit tags; running images stay tagged by scripts/production.
+docker --context default image ls --format '{{.Repository}}:{{.Tag}}' topos | grep -E ':[0-9a-f]{12}$' |
+  tail -n +11 | xargs -r docker --context default image rm
+docker --context default image prune --force --filter label=topos

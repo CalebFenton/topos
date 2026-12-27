@@ -1,0 +1,125 @@
+use std::net::IpAddr;
+
+use axum::extract::{FromRequest, Request};
+use axum::http::{HeaderMap, HeaderValue, Method, header};
+use governor::clock::{Clock as _, DefaultClock};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use topos_api::{Code, Problem};
+use topos_store::Session;
+
+use crate::App;
+use crate::outer::Refusal;
+use crate::request::{Reply, input, limited, text_header, too_many};
+
+/// `__Host-` restricts the cookie to HTTPS (or localhost) and this exact host.
+const COOKIE: &str = "__Host-topos_session";
+
+/// Unauthenticated extractor rate-limited by client IP.
+pub struct Stranger<B> {
+    pub input: B,
+    pub app: App,
+    success: u16,
+}
+
+/// Authenticated browser-session extractor outside any workspace.
+pub struct SignedIn<B> {
+    pub input: B,
+    pub session: Session,
+    pub app: App,
+    success: u16,
+}
+
+impl<B> Stranger<B> {
+    pub fn reply(&self, value: &impl Serialize) -> Reply {
+        Reply::outside(self.success, value)
+    }
+}
+
+impl<B> SignedIn<B> {
+    pub fn reply(&self, value: &impl Serialize) -> Reply {
+        Reply::outside(self.success, value)
+    }
+}
+
+impl<B: DeserializeOwned> FromRequest<App> for Stranger<B> {
+    type Rejection = Refusal;
+
+    async fn from_request(request: Request, app: &App) -> Result<Self, Refusal> {
+        let (parts, body) = request.into_parts();
+        // Trust `X-Real-IP` from the reverse proxy; without one, all callers share one bucket.
+        let address = text_header(&parts.headers, "X-Real-IP")?;
+        let address = address.and_then(|text| text.parse::<IpAddr>().ok());
+        app.strangers
+            .check_key(&address)
+            .map_err(|full| too_many(full.wait_time_from(DefaultClock::default().now())))?;
+        let input = input(&parts, body, app).await?;
+        Ok(Self {
+            input: input.value,
+            app: app.clone(),
+            success: input.success,
+        })
+    }
+}
+
+impl<B: DeserializeOwned> FromRequest<App> for SignedIn<B> {
+    type Rejection = Refusal;
+
+    async fn from_request(request: Request, app: &App) -> Result<Self, Refusal> {
+        let (parts, body) = request.into_parts();
+        let secret = match secret(&parts.method, &parts.headers)? {
+            Some(secret) => secret,
+            None if parts.headers.contains_key(header::AUTHORIZATION) => {
+                let detail = "This needs a person in a browser, and no token can do it.";
+                return Err(Problem::new(Code::Forbidden, detail).into());
+            }
+            None => return Err(Problem::new(Code::Unauthenticated, "Sign in first.").into()),
+        };
+        let session = app.store.session_holder(secret).await?;
+        limited(app, session.id())?;
+        let input = input(&parts, body, app).await?;
+        Ok(Self {
+            input: input.value,
+            session,
+            app: app.clone(),
+            success: input.success,
+        })
+    }
+}
+
+/// Extract the session cookie and enforce CSRF via `Sec-Fetch-Site`.
+///
+/// Accepts `same-origin` for all methods and `none` (direct URL, bookmark, or
+/// external link such as a file link) for safe methods only.
+pub fn secret<'a>(method: &Method, headers: &'a HeaderMap) -> Result<Option<&'a str>, Problem> {
+    let cookies = headers.get_all(header::COOKIE).iter();
+    let mut cookies = cookies
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|cookie| cookie.trim().split_once('='));
+    let Some((_, secret)) = cookies.find(|(name, _)| *name == COOKIE) else {
+        return Ok(None);
+    };
+    let counts = match text_header(headers, "Sec-Fetch-Site")? {
+        Some("same-origin") => true,
+        Some("none") => method.is_safe(),
+        _ => false,
+    };
+    if !counts {
+        let detail = "A session counts only for Topos's own page. A program needs a token.";
+        return Err(Problem::new(Code::Forbidden, detail));
+    }
+    Ok(Some(secret))
+}
+
+/// Build a `Set-Cookie` header (clears cookie when `secret` is empty; 400 days is the browser max; server enforces expiry).
+pub fn cookie(secret: &str) -> HeaderValue {
+    let age = if secret.is_empty() {
+        0
+    } else {
+        400 * 24 * 3600
+    };
+    let cookie =
+        format!("{COOKIE}={secret}; Path=/; Max-Age={age}; Secure; HttpOnly; SameSite=Strict");
+    HeaderValue::from_str(&cookie).expect("a secret is ASCII")
+}

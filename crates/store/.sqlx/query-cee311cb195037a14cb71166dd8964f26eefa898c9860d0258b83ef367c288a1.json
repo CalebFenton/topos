@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select to_json(jsonb_populate_record(i, '{\"description\": null}'))\n                    as \"row!: Json<IssueRow>\"\n           from issues i where i.trashed_at is null and i.id = any($1) order by i.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!: Json<IssueRow>",
+        "type_info": "Json",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "cee311cb195037a14cb71166dd8964f26eefa898c9860d0258b83ef367c288a1"
+}

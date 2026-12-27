@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update workspaces set name = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5f42f05118db496278d604811a74da9ab8a14b9a0ff03fdf90f4047c271cb0c2"
+}

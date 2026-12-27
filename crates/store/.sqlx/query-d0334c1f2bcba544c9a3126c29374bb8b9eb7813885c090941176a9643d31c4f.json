@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with recursive walk(at, from_id) as (\n             select $2::uuid, null::uuid\n             union\n             select step.id, walk.at\n             from walk cross join lateral (\n               select r.other_id as id from relations r\n               where r.issue_id = walk.at and r.kind = $3\n               union all\n               select i.parent_id from issues i\n               where i.id = walk.at and i.parent_id is not null and $3 = 'parent'\n             ) step\n             where walk.at <> all($1)\n           )\n           select at as \"at!: IssueId\", from_id as \"from: IssueId\" from walk",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "at!: IssueId",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "from: IssueId",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "d0334c1f2bcba544c9a3126c29374bb8b9eb7813885c090941176a9643d31c4f"
+}

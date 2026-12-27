@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update milestones set name = $2, target_date = $3, position = $4 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Date",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f72013aba247e0411515fccb449960f49b1fc38ca3a18b98cf9ee8b31764bdd6"
+}

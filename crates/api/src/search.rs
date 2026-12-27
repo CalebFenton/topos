@@ -1,0 +1,83 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{Call, Category, CommentId, IssueId, Page, Ref};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Found {
+    pub id: IssueId,
+    pub key: String,
+    pub title: String,
+    pub status: String,
+    pub category: Category,
+    pub matched_in: MatchedIn,
+    /// Comment ID when `matched_in` is `comment`.
+    pub comment: Option<CommentId>,
+    /// Semantic similarity score (1 is identical; `null` for lexical matches). Not a percentage;
+    /// responses fill up to `limit` even with distant matches, so inspect titles.
+    pub similarity: Option<f32>,
+    /// Single-line excerpt from the description or matching comment; `null` if no description.
+    pub snippet: Option<String>,
+}
+
+/// Highest-precedence match source: `key` (exact issue key), `title` (all words in title),
+/// `description` (all words across title and description), `comment` (all words across title and
+/// one comment), or `meaning` (vector similarity fallback).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+#[cfg_attr(
+    feature = "sqlx",
+    derive(sqlx::Type),
+    sqlx(type_name = "text", rename_all = "lowercase")
+)]
+pub enum MatchedIn {
+    Key,
+    Title,
+    Description,
+    Comment,
+    Meaning,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::IntoParams))]
+#[cfg_attr(feature = "schema", into_params(parameter_in = Query))]
+pub struct SearchQuery {
+    /// Keywords or draft text (1 to 2,000 characters). Words match prefixes; `"quoted phrases"`
+    /// match exact sequences. Case-insensitive, English-stemmed, stop words ignored, punctuation
+    /// splits tokens (`tx.rs` matches `crates/store/src/tx.rs`).
+    #[cfg_attr(
+        feature = "schema",
+        param(min_length = 1, max_length = 2000, example = "login \"by email\"")
+    )]
+    pub q: String,
+    /// Issue list filter (such as `team:ENG -category:canceled`); bare words match titles only.
+    pub filter: Option<String>,
+    /// Default: 10 (range 1 to 50).
+    #[cfg_attr(feature = "schema", param(minimum = 1, maximum = 50))]
+    pub limit: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::IntoParams))]
+#[cfg_attr(feature = "schema", into_params(parameter_in = Query))]
+pub struct SimilarQuery {
+    /// Issue list filter (such as `team:ENG -category:canceled`).
+    pub filter: Option<String>,
+    /// Default: 5 (range 1 to 50).
+    #[cfg_attr(feature = "schema", param(minimum = 1, maximum = 50))]
+    pub limit: Option<u32>,
+}
+
+impl Found {
+    /// Max characters accepted in `q`; matches the embedding model's effective input window.
+    pub const LONGEST: usize = 2000;
+
+    pub fn search(query: &SearchQuery) -> Call<Page<Self>> {
+        Call::get(["search"]).query(query)
+    }
+
+    pub fn similar(issue: &Ref, query: &SimilarQuery) -> Call<Page<Self>> {
+        Call::get(["issues", issue.as_str(), "similar"]).query(query)
+    }
+}

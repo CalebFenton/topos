@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from milestones where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "300a32dfbe874735c6e0a48a0ce4e96ec4f1aa3e9d745a782f6de92084ba17b9"
+}

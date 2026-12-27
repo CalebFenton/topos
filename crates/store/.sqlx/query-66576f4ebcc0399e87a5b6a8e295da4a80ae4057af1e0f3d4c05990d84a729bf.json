@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id from comments\n         where issue_id = $1 and trashed_at is null\n           and ($2::timestamptz is null or (created_at, id) > ($2, $3))\n         order by created_at, id limit $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "comments",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "66576f4ebcc0399e87a5b6a8e295da4a80ae4057af1e0f3d4c05990d84a729bf"
+}

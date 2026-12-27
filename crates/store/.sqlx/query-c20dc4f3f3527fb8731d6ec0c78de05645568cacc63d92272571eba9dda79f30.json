@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select min(rank) from issues where ($1::bigint is null or rank > $1) and id <> all($2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "min",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c20dc4f3f3527fb8731d6ec0c78de05645568cacc63d92272571eba9dda79f30"
+}

@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select sign_in($1, $2, $3, $4, $5) as \"right!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "right!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Uuid",
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "99944d703696081dda9d099f9810153dc6bcb562b96e3ab5021b7204180038bf"
+}

@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with log as (\n                 insert into changes (seq, at, user_id, agent, client,\n                                      object, object_id, team_id, issue_id, handle, op, changed)\n                 select $1 + c.place - 1, $2, $3, $4, $5,\n                        c.object, c.object_id, c.team_id, c.issue_id, c.handle, c.op, c.changed\n                 from unnest($6::text[], $7::uuid[], $8::uuid[], $9::uuid[], $10::text[],\n                             $11::text[], $12::json[]) with ordinality\n                   as c(object, object_id, team_id, issue_id, handle, op, changed, place)\n               ), touched as (\n                 -- A change to a part of an issue moves the issue's time. An\n                 -- issue's own change says for itself whether it does.\n                 update issues set updated_at = $2 where id in (\n                   select part.issue_id\n                   from unnest($6::text[], $9::uuid[]) as part(object, issue_id)\n                   where part.object <> 'issue' and not $20)\n               ), kept as (\n                 insert into idempotency_keys\n                   (credential_id, key, request_hash, status, body, seq, created_at)\n                 select $13, $14::text, $15, $16, $17, $18, $2 where $14::text is not null\n               ), own as (\n                 update members set own_seq = $18 where id = any($22)\n               )\n               update workspaces\n               set seq = $18, names_seq = case when $21 then $18 else names_seq end\n               where id = $19\n               returning case when $18 >= $1 then pg_notify('topos', id::text) end as sent",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sent",
+        "type_info": "Void",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz",
+        "Uuid",
+        "Bool",
+        "Text",
+        "TextArray",
+        "UuidArray",
+        "UuidArray",
+        "UuidArray",
+        "TextArray",
+        "TextArray",
+        "JsonArray",
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Int2",
+        "Bytea",
+        "Int8",
+        "Uuid",
+        "Bool",
+        "Bool",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "567fe153ff8105eac21127d1a4b760dfaa9eb10e137eec6980e40596b192d0ae"
+}

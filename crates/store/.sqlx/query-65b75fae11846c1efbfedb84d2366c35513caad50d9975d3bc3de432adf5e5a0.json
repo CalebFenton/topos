@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into cycles (id, team_id, number, state, starts_on, ends_on, progress)\n         values ($1, $2, $3, $4, $5, $6, $7)\n         on conflict (workspace_id, id) do update set state = excluded.state,\n           starts_on = excluded.starts_on, ends_on = excluded.ends_on, progress = excluded.progress",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Date",
+        "Date",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "65b75fae11846c1efbfedb84d2366c35513caad50d9975d3bc3de432adf5e5a0"
+}

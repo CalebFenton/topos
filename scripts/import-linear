@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Upload DIR/files from scripts/from-linear, rewrite file URLs, and run `toposctl import`. Resumable.
+set -euo pipefail
+
+[[ $# -gt 0 ]] || {
+  echo "scripts/import-linear DIR [ARGUMENT...]
+  DIR        as scripts/from-linear wrote it
+  ARGUMENT   of \`toposctl import\`, such as --as ann@old.example=ann
+TOPOS_URL and TOPOS_TOKEN name the workspace; TOPOS another build of toposctl." >&2
+  exit 2
+}
+dir=$1
+shift
+topos=${TOPOS:-toposctl}
+
+uploaded=$dir/uploaded-$("$topos" call get_workspace | jq -r .id).jsonl
+touch "$uploaded"
+declare -A here
+while read -r place; do here[$place]=1; done < <(jq -r 'keys[]' "$uploaded")
+while IFS= read -r -d '' path; do
+  place=${path%/*}
+  [[ -z ${here[$place]:-} ]] || continue
+  file=$("$topos" file upload --json "$dir/files/$path")
+  jq -c --arg place "$place" '{ ($place): .id }' <<<"$file" >>"$uploaded"
+done < <(cd "$dir/files" && find . -type f -size -25000001c -printf '%P\0')
+
+# shellcheck disable=SC2016 # The dollars are jq's.
+jq -nc --slurpfile uploaded "$uploaded" '
+  ($uploaded | add) as $id
+  | def files: if contains("https://uploads.linear.app/") | not then . else
+      gsub("https://uploads\\.linear\\.app/(?<place>[^][ )>\"]+)";
+        if $id[.place] then "/files/\($id[.place])" else "https://uploads.linear.app/\(.place)" end) end;
+  inputs
+  | (.issues[]?.issue, .projects[]?.project | select(.description) | .description) |= files
+  | (.comments[]?.comment.body) |= files' "$dir/topos.jsonl" >"$dir/with-files.jsonl"
+"$topos" import "$dir/with-files.jsonl" "$@"

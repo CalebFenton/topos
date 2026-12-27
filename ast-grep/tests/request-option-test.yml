@@ -1,0 +1,29 @@
+id: request-option
+valid:
+  - |
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct IssuePatch {
+        pub title: Field<String>,
+        pub estimate: Field<Option<u8>>,
+    }
+  # A query has no null.
+  - |
+    #[derive(Deserialize)]
+    pub struct IssueQuery {
+        pub limit: Option<u8>,
+    }
+invalid:
+  - |
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct IssuePatch {
+        pub title: Option<String>,
+    }
+  - |
+    #[serde(deny_unknown_fields)]
+    // A comment between the attribute and the struct.
+    #[derive(Deserialize)]
+    pub struct IssuePatch {
+        pub title: Option<String>,
+    }

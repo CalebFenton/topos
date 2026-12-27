@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Fails when a Rust or CSS file is over 600 lines; oxlint counts TypeScript.
+# Files that were over the limit when it came have a ceiling of their own,
+# which only goes down. Do not add a row or raise one.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+limit=600
+
+declare -A ceilings
+while read -r lines path; do ceilings[$path]=$lines; done <<'END'
+617 crates/server/tests/it/changes.rs
+807 crates/server/tests/it/lifecycle.rs
+1088 crates/web/assets/app.css
+1044 crates/web/assets/issue.css
+END
+
+failed=0 long=0
+fail() {
+  echo "$1" >&2
+  failed=1
+}
+while read -r lines path; do
+  [[ $path != total ]] || continue
+  ceiling=${ceilings[$path]:-}
+  unset "ceilings[$path]"
+  if ((lines <= limit)); then
+    [[ -z $ceiling ]] || fail "$path: $lines lines, under the limit now. Delete its row in scripts/check-file-length."
+  elif [[ -n $ceiling ]]; then
+    ((lines <= ceiling)) || {
+      fail "$path: $lines lines, and its ceiling is $ceiling. It is over $limit already: put what is new in another module."
+      long=1
+    }
+    ((lines >= ceiling)) || fail "$path: $lines lines. Lower its ceiling in scripts/check-file-length from $ceiling to $lines."
+  elif ! grep -qE 'file-length: allow [^ ]+ [^ ]+' "$path"; then
+    fail "$path: $lines lines, and the limit is $limit."
+    long=1
+  fi
+done < <(git ls-files -z --deduplicate -- '*.rs' '*.css' | xargs -0 wc -l)
+for path in "${!ceilings[@]}"; do
+  fail "$path: no such file. Delete its row in scripts/check-file-length."
+done
+((long == 0)) || scripts/size-note >&2
+exit "$failed"

@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update favorites had set issue_id = $2 where issue_id = $1 and not exists\n             (select from favorites has where has.user_id = had.user_id and has.issue_id = $2)\n           returning user_id as \"user: UserId\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user: UserId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "favorites",
+            "name": "user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "47e484ecb42b77dcdf5f42b3fe1801fcae8cd51b1f914e6124a5eddfa41123cc"
+}

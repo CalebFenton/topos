@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update notifications set issue_id = $2 where issue_id = $1\n           returning user_id as \"user: UserId\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user: UserId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9cc464f0c54cab117064e471d47be4a22007111f6e34bfa50a903d164b6acb5b"
+}

@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select n.team_id as \"team: TeamId\", n.number, i.id as \"issue: IssueId\"\n           from issue_numbers n join issues i on i.id = n.issue_id\n           where ($1::uuid[] is null or n.issue_id = any($1))\n             and (i.trashed_at is not null or (i.team_id, i.number) <> (n.team_id, n.number))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "team: TeamId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "issue_numbers",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "issue_numbers",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "issue: IssueId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "issues",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9a2ce12e4c2fbb2f54660ab2e43a24c21fed81d594e684f7c3dc8f08f96d2682"
+}

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with kept as (\n           insert into team_keys (key, team_id) values ($2, $1) on conflict do nothing\n         )\n         update teams set key = $2, name = $3, default_status_id = $4, cycles = $5 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "55136780dcb51c17891b6fd4a2d24ad7432f95fc233667937f94202136b1ab4d"
+}

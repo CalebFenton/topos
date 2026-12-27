@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into subscriptions (issue_id, user_id, follows)\n         select $2, user_id, true from followers_of($1) on conflict do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c3bec82855d6a9f2b287bcb112fb7baeef8eaccf8c9c0daa46b146c676083ef8"
+}

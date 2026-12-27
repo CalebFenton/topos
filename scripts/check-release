@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Release-only checks (run after `mise run build`): bundle size, check-size, and e2e.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+page=$(cat target/dx/topos-web/release/web/public/assets/*.br | wc -c)
+echo "The page is $((page / 1000)) kB with brotli."
+if ((page > 1000000)); then
+  echo "That is over 1 MB. Find what grew: \`twiggy top\` on the .wasm names the largest functions." >&2
+  exit 1
+fi
+
+export TOPOS_BIN=target/release
+scripts/check-size
+e2e/run

@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# Fails when any request against a 100,000-issue workspace touches more
+# Postgres blocks (via pg_stat_statements) than its budget in `requests`.
+# Measures blocks rather than time so host load cannot cause false failures.
+# Runs with TOPOS_DATABASE_CONNECTIONS=2 (1 listener + 1 request connection)
+# across two rounds on distinct objects: round 1 warms Postgres catalog caches
+# and leaves the changes that round 2 reads, round 2 is checked.
+# Uses database `topos_size` on this checkout's Postgres (`mise run db`) and
+# TOPOS_BIN (default target/debug). Add new endpoints to `requests` below.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+bin=$(realpath "${TOPOS_BIN:-target/debug}")
+at=127.0.0.1:${TOPOS_POSTGRES_PORT:-54390}
+port=$((${TOPOS_PORT:-7310} + 20000))
+url=http://127.0.0.1:$port/api/v1
+psql() { docker compose exec -T postgres psql -qtAU postgres -v ON_ERROR_STOP=1 "$@"; }
+sized() { psql -d topos_size -c "$1" </dev/null; }
+
+psql -c 'drop database if exists topos_size with (force)' -c 'create database topos_size'
+sized 'create extension pg_stat_statements'
+export TOPOS_OWNER_DATABASE_URL=postgres://postgres:topos@$at/topos_size
+"$bin/topos-server" migrate
+token=$("$bin/topos-server" create-workspace --slug size --name Size \
+  --email size@example.com --username size)
+
+TOPOS_DATABASE_URL=postgres://topos_app:topos@$at/topos_size TOPOS_LISTEN=127.0.0.1:$port \
+  TOPOS_PUBLIC_URL=http://127.0.0.1:$port TOPOS_WEB_DIR=/nonexistent TOPOS_FILES_DIR=target/size-files TOPOS_MODEL_DIR=.model \
+  TOPOS_MAIL_URL=log TOPOS_MAIL_FROM=topos@localhost RAYON_NUM_THREADS=1 TOPOS_DATABASE_CONNECTIONS=2 \
+  "$bin/topos-server" serve >/dev/null &
+server=$!
+trap 'kill $server; rm -rf target/size-files' EXIT
+until curl -fsS --output /dev/null "http://127.0.0.1:$port/readyz"; do
+  kill -0 $server
+  sleep 0.1
+done
+
+api() { # METHOD PATH [JSON]
+  local signature type=application/json
+  [[ $2 != /files\?* ]] || type=application/octet-stream
+  signature=$(printf %s "${3:-}" | openssl dgst -sha256 -hmac "${secret:-}" -r)
+  # Retry 503 timeouts under host load; a fixed Idempotency-Key makes retries safe.
+  curl -fsS --retry 20 --retry-delay 1 --output /dev/null --request "$1" \
+    --header "Authorization: Bearer $token" --header "Idempotency-Key: $(uuidgen)" \
+    --header "X-Hub-Signature-256: sha256=${signature%% *}" \
+    --header "Content-Type: $type" ${3:+--data "$3"} "$url$2"
+}
+api POST /teams '{"key": "ENG", "name": "Engineering"}'
+api POST /projects '{"name": "Size", "teams": ["ENG"]}'
+api POST /issues '{"team": "ENG", "title": "The model reads it, and says its own name"}'
+# Wait for background embedding generation so its queries do not pollute pg_stat_statements.
+all_read() {
+  until [[ $(sized 'select count(*) from issue_vectors where unread') == 0 ]]; do
+    sleep 0.1
+  done
+}
+all_read
+api PUT /github
+secret=$(sized 'select secret from github')
+psql -d topos_size <e2e/many.sql >/dev/null
+psql -d topos_size >/dev/null <<'END'
+begin;
+select set_config('topos.workspace_id', (select id::text from workspaces), true);
+set local session_replication_role = replica;
+insert into labels (id, name, color)
+  select uuidv7(), 'label ' || n, '#888888' from generate_series(1, 40) n;
+insert into issue_labels (issue_id, label_id)
+  select i.id, l.id from issues i
+  join labels l on l.name = 'label ' || (1 + abs(hashint4(i.number)) % 40) where i.number % 3 = 0;
+insert into comments (id, issue_id, body, created_by, created_by_agent, created_by_client, created_at, updated_at)
+  select uuidv7(), i.id, 'Comment ' || n || ' on ' || i.title, m.id, true, 'seed', i.created_at, i.created_at
+  from issues i, generate_series(1, 3) n, members m where m.username = 'size';
+insert into links (id, issue_id, url, site, created_by_agent, created_by_client, created_at)
+  select uuidv7(), id, 'https://github.com/acme/api/pull/' || number, 'github.com', true, 'seed', created_at
+  from issues where number % 4 = 0;
+insert into relations (kind, issue_id, other_id)
+  select 'blocks', a.id, b.id from issues a
+  join issues b on b.team_id = a.team_id and b.number = a.number + 1 where a.number % 10 = 0;
+insert into files (id, name, content_type, size, created_by_agent, created_by_client, created_at)
+  select id, number || '.log', 'text/plain', 1, true, 'seed', created_at from issues where number % 10 = 0;
+insert into file_uses (file_id, issue_id) select id, id from files;
+insert into changes (seq, at, agent, client, object, object_id, team_id, issue_id, op, changed)
+  select w.seq + row_number() over (order by i.id), i.created_at, true, 'seed', 'issue', i.id,
+         i.team_id, i.id, 'create', '{}'
+  from issues i, workspaces w;
+update workspaces set seq = (select max(seq) from changes), names_seq = (select max(seq) from changes);
+-- What the triggers and the model make of each text. The numbers of a vector
+-- do not matter here.
+insert into issue_words (issue_id, words)
+  select id, words_of(title, '', 'B') from issues on conflict do nothing;
+insert into comment_words (comment_id, words)
+  select c.id, words_of(i.title, c.body, 'C') from comments c join issues i on i.id = c.issue_id;
+with made as materialized (
+  select n, (select array_agg(sin(n * i)) from generate_series(1, 384) i)::vector::halfvec(384) as vector
+  from generate_series(1, 100) n
+)
+insert into issue_vectors (issue_id, made_from, model, vector)
+  select i.id, 1, (select model from issue_vectors limit 1), made.vector
+  from issues i join made on made.n = 1 + i.number % 100
+  on conflict do nothing;
+commit;
+-- Of every row and not of a sample, so that each run has the same plans.
+set default_statistics_target = 1000;
+vacuum analyze;
+END
+# Budget format: BLOCKS METHOD PATH [JSON] (max blocks per statement).
+# Reference scale: ~300 blocks for workspace metadata, ~2,600 for 100,000
+# issues, so 500 distinguishes an indexed lookup from a full-table scan.
+requests() { # ROUND, 1 or 2
+  local key other head file comment
+  # Pick an issue divisible by 60 (has label, link, relation, and file), plus a neighbor.
+  key=$(sized "select t.key || '-' || i.number from issues i join teams t on t.id = i.team_id
+    where i.number % 60 = 0 order by i.number offset $1 limit 1")
+  other=$(sized "select t.key || '-' || i.number from issues i join teams t on t.id = i.team_id
+    where i.number % 60 = 7 order by i.number offset $1 limit 1")
+  head=$(sized 'select seq from workspaces')
+  file=$(sized "select id from files order by id offset $1 limit 1")
+  comment=$(sized "select id from comments order by id offset $1 limit 1")
+  grep -v '^#' <<END
+500 GET /me
+500 GET /teams
+500 GET /labels
+500 GET /users
+500 GET /projects
+500 GET /views
+# A page is 50 issues, each with its parts: about 11 blocks for an issue.
+1500 GET /issues
+1500 GET /issues?sort=updated
+1500 GET /issues?sort=-created
+1500 GET /issues?sort=-rank
+4000 GET /issues?filter=read:yes
+# No index has these orders, and a filter is no index: they read every
+# issue once, by design. The two about blocking read them twice.
+4000 GET /issues?sort=priority
+4000 GET /issues?sort=-due
+4000 GET /issues?filter=assignee:ben+status:Todo
+8000 GET /issues?filter=blocked:no
+8000 GET /issues?filter=blocking:yes
+# A search compares the vector of every issue, by design: 11,000 blocks, and
+# the issues beside them. The first word is in every eighth issue.
+30000 GET /search?q=retry
+20000 GET /search?q=the+login+fails+on+a+slow+network+after+a+deploy
+20000 GET /issues/$key/similar
+500 GET /issues/$key
+500 GET /issues/$key/context
+500 GET /issues/$key/comments
+500 GET /issues/$key/links
+500 GET /issues/$key/description-versions
+500 GET /notifications
+500 PUT /issues/$key/follow
+500 PATCH /notifications {"read": true, "issues": ["$key"]}
+500 GET /changes?after=$((head - 50))
+500 GET /changes?after=$((head - 50))&issue=$key
+500 GET /changes?after=$((head - 50))&team=ENG
+500 POST /issues {"team": "ENG", "title": "Written at size $1", "description": "One text."}
+500 PATCH /issues/$key {"status": "Done", "priority": "high", "add_labels": ["label 1$1"]}
+500 PATCH /issues/$key {"description": "A first text."}
+500 POST /issues/$key/comments {"body": "Seen at size, @size."}
+500 POST /files?name=size.log One line.
+500 POST /issues/$key/comments {"body": "See [it](/files/$file)."}
+500 DELETE /files/$file
+500 POST /files/$file/restore
+500 PATCH /comments/$comment {"body": "Edited at size $1."}
+500 GET /comments/$comment
+500 GET /comments/$comment/versions
+500 DELETE /comments/$comment
+500 POST /comments/$comment/restore
+500 PUT /issues/$key/links {"url": "https://example.com/size"}
+500 POST /github/size {"pull_request": {"id": $1, "html_url": "https://github.com/acme/api/pull/$1", "number": $1, "title": "$key: At size", "state": "open", "updated_at": "2026-12-22T12:00:00Z", "head": {"ref": "size"}, "base": {"ref": "main"}}}
+500 PUT /issues/$key/relations/related/$other
+500 PATCH /issues/batch {"issues": ["$key", "$other"], "set": {"priority": "low"}}
+500 DELETE /issues/$other
+500 POST /issues/$other/restore
+500 POST /labels {"name": "size $1"}
+500 PATCH /labels/size%20$1 {"color": "#000000"}
+# Removes the label from ~833 issues, logging a change row for each.
+20000 DELETE /labels/label%20$1
+# The first page of the browser's first load.
+1500 GET /sync/rows
+END
+}
+
+failed=0
+for round in 1 2; do
+  all_read
+  while read -r limit method path body; do
+    ((round == 1)) || sized 'select pg_stat_statements_reset()' >/dev/null
+    api "$method" "$path" "$body" || {
+      echo "FAILED: $method $path was refused" >&2
+      failed=1
+      continue
+    }
+    ((round == 2)) || continue
+    worst=$(sized "
+      select ((shared_blks_hit + shared_blks_read) / calls)::int || ' ' || left(regexp_replace(query, '\s+', ' ', 'g'), 150)
+      from pg_stat_statements s join pg_database d on d.oid = s.dbid
+      where d.datname = 'topos_size' and query !~ 'pg_stat_statements'
+      order by (shared_blks_hit + shared_blks_read) / calls desc limit 1")
+    blocks=${worst%% *}
+    # Background jobs touch <50 blocks too, so mask counts under 50 to avoid noise.
+    ((blocks >= 50)) || blocks='<50'
+    printf '%6s of %5s blocks  %s %s\n' "$blocks" "$limit" "$method" "$path"
+    if ((${worst%% *} > limit)); then
+      echo "FAILED: more than $limit blocks in one statement: ${worst#* }" >&2
+      failed=1
+    fi
+    [[ $method == GET ]] || all_read
+  done < <(requests $round)
+done
+psql -c 'drop database topos_size with (force)'
+exit $failed

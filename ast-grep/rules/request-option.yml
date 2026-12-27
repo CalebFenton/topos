@@ -1,0 +1,24 @@
+# Request bodies use Field<T> (rejects null) or Field<Option<T>> (null clears)
+# so omitted fields and explicit nulls never conflate. Matches structs with
+# deny_unknown_fields (query param structs have no null and omit that attr).
+id: request-option
+language: rust
+severity: error
+message: An optional field of a request is `Field<T>`, or `Field<Option<T>>` when null clears it.
+files: ["crates/api/src/**"]
+rule:
+  kind: field_declaration
+  has:
+    field: type
+    regex: '^Option<'
+  inside:
+    stopBy: end
+    kind: struct_item
+    follows:
+      kind: attribute_item
+      regex: 'deny_unknown_fields'
+      stopBy:
+        not:
+          any:
+            - kind: attribute_item
+            - kind: line_comment

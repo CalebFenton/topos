@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id from files f\n         where trashed_at <= $1 or (trashed_at is null and created_at <= $1\n           and not exists (select from file_uses u where u.file_id = f.id))\n         order by trashed_at, id limit $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "files",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e3e6ed45d4f9ab5c170d64ebec8e0e33d0217ef216252aec89e62c168b6c15ed"
+}

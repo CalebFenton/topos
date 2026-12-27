@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# The static checks of this package, which the hooks run.
+#   e2e/check format|lint|types|lock
+set -euo pipefail
+cd "$(dirname "$0")"
+if [[ ${1:-} == lock ]]; then
+  wrong=$(npm ci --dry-run --ignore-scripts --offline 2>&1) || {
+    grep -E 'Invalid|Missing' <<<"$wrong" >&2 || echo "$wrong" >&2
+    echo "e2e/package.json and e2e/package-lock.json disagree. Run \`npm install\` in e2e/ and commit both." >&2
+    exit 1
+  }
+  exit
+fi
+./install
+case ${1:-} in
+format) node_modules/.bin/oxfmt . ;;
+types) node_modules/.bin/tsc ;;
+lint)
+  found=$(node_modules/.bin/oxlint --max-warnings=0 . 2>&1) || {
+    echo "$found" >&2
+    ! grep -qE 'max-lines|complexity|max-params' <<<"$found" || ../scripts/size-note >&2
+    exit 1
+  }
+  ;;
+*)
+  sed -n '2,/^set/{/^set/d;s/^# \{0,1\}//;p}' "$0" >&2
+  exit 2
+  ;;
+esac

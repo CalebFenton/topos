@@ -1,0 +1,111 @@
+use axum::extract::Path;
+use topos_api::{Account, CodeRequest, CodeSent, Join, SignIn, SignOut, User};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+use crate::App;
+use crate::request::{Answer, Nothing, Reply};
+use crate::session::{SignedIn, Stranger, cookie};
+
+pub fn routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .routes(routes!(request_code))
+        .routes(routes!(sign_in))
+        .routes(routes!(sign_out))
+        .routes(routes!(account))
+        .routes(routes!(join))
+        .routes(routes!(decline))
+}
+
+/// Mail a sign-in code to a member or invited address.
+///
+/// Unknown addresses receive the same 202 response and timing with no mail sent.
+/// Returns 503 for every address if the mail server is unreachable. Limited to
+/// four codes per address in 10 minutes.
+#[utoipa::path(post, path = "/auth/code", operation_id = "request_code", tag = "account",
+    security(()), request_body = CodeRequest, responses((status = 202, body = CodeSent)))]
+async fn request_code(asked: Stranger<CodeRequest>) -> Answer {
+    // Check mail reachability first so outages return 503 uniformly without consuming a code.
+    asked.app.mail.check().await?;
+    let email = asked.input.email.clone();
+    let (sent, digits) = asked.app.store.request_code(&email).await?;
+    if let Some(digits) = digits {
+        let text = format!(
+            "{digits} is your code to sign in to Topos.\n\n\
+             It works for 10 minutes. If you did not ask for it, someone typed your address: \
+             without the code they get nowhere.\n"
+        );
+        let mail = asked.app.mail.clone();
+        // Send asynchronously so response timing does not reveal membership.
+        tokio::spawn(async move {
+            mail.send(email.as_str(), "Your Topos code", text).await;
+        });
+    }
+    Ok(asked.reply(&sent))
+}
+
+/// Start a browser session with a sign-in code.
+///
+/// Creates an account for a newly invited address. Codes expire after 10 minutes
+/// or five attempts; wrong or expired codes return 422 on `code`. Sessions expire
+/// after 30 days without use. The `__Host-` cookie is `Secure` and `HttpOnly`, so
+/// HTTPS is required except on localhost.
+#[utoipa::path(post, path = "/auth/sign-in", operation_id = "sign_in", tag = "account",
+    security(()), request_body = SignIn, responses((status = 200, body = Account)))]
+async fn sign_in(asked: Stranger<SignIn>) -> Answer {
+    let store = &asked.app.store;
+    let secret = store.sign_in(&asked.input).await?;
+    let session = store.session_holder(&secret).await?;
+    let account = store.account(&session).await?;
+    Ok(asked.reply(&account).with_cookie(cookie(&secret)))
+}
+
+/// End the current browser session, or all sessions for the account.
+#[utoipa::path(post, path = "/auth/sign-out", operation_id = "sign_out", tag = "account",
+    security(("session" = [])), request_body = SignOut, responses((status = 204)))]
+async fn sign_out(asked: SignedIn<SignOut>) -> Answer {
+    let SignOut { everywhere } = &asked.input;
+    let everywhere = everywhere.0.unwrap_or_default();
+    asked.app.store.sign_out(&asked.session, everywhere).await?;
+    Ok(asked.reply(&()).with_cookie(cookie("")))
+}
+
+/// Return the signed-in account, its workspaces, and pending invitations.
+///
+/// One account spans all workspaces. Only `topos-server create-workspace` creates
+/// workspaces.
+#[utoipa::path(get, path = "/account", operation_id = "get_account", tag = "account",
+    security(("session" = [])), responses((status = 200, body = Account)))]
+async fn account(asked: SignedIn<Nothing>) -> Answer {
+    let account = asked.app.store.account(&asked.session).await?;
+    Ok(asked.reply(&account))
+}
+
+/// Accept a workspace invitation and return the member record.
+///
+/// Returns 404 if the invitation expired or belongs to another address. A former
+/// member who rejoins gets the role from the new invitation.
+#[utoipa::path(post, path = "/account/invitations/{workspace}/accept",
+    operation_id = "accept_invitation", tag = "account", security(("session" = [])),
+    request_body = Join, responses((status = 201, body = User)))]
+async fn join(Path(workspace): Path<String>, asked: SignedIn<Join>) -> Answer {
+    let SignedIn {
+        input,
+        session,
+        app,
+        ..
+    } = asked;
+    let joined = app.store.join(&session, &workspace, input).await?;
+    Ok(Reply::from(joined))
+}
+
+/// Decline a workspace invitation.
+///
+/// Returns 404 if the invitation expired or belongs to another address.
+#[utoipa::path(delete, path = "/account/invitations/{workspace}",
+    operation_id = "decline_invitation", tag = "account", security(("session" = [])),
+    responses((status = 204)))]
+async fn decline(Path(workspace): Path<String>, asked: SignedIn<Nothing>) -> Answer {
+    let declined = asked.app.store.decline(&asked.session, &workspace).await?;
+    Ok(Reply::from(declined))
+}

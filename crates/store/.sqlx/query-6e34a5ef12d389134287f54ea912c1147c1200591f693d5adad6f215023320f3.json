@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with now as (select id from teams where key = any($2)), gone as (\n           delete from project_teams where project_id = $1 and team_id not in (select id from now)\n         )\n         insert into project_teams (project_id, team_id) select $1, id from now\n         on conflict do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6e34a5ef12d389134287f54ea912c1147c1200591f693d5adad6f215023320f3"
+}

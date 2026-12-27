@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select issue_id as \"issue!\" from links where url = $1 or url = $2\n           union select unnest($3::uuid[])",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "issue!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e1b3d670bf95af9084cc45d5ff2c6e4a27285f804fdf32f008037bf6df9ee7aa"
+}
