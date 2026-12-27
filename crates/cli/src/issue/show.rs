@@ -1,7 +1,7 @@
 //! An issue as text.
 
 use topos_api::{
-    Change, DescriptionVersion, Issue, IssueContext, Issues, NearIssue, Op, SubIssues,
+    Change, DescriptionVersion, Found, Issue, IssueContext, Issues, NearIssue, Op, SubIssues,
 };
 
 use crate::change::trail;
@@ -16,8 +16,19 @@ impl Text for Issue {
             labels => format!("  [{}]", labels.join(", ")),
         };
         let trash = self.trashed_at.map_or("", |_| "  (in the trash)");
+        let similar = self.similar.iter().map(|found| {
+            let Found {
+                key, status, title, ..
+            } = found;
+            format!("\n  {key}  {status}  {title}")
+        });
+        let similar: String = similar.collect();
+        let similar = match similar.as_str() {
+            "" => similar,
+            _ => format!("\nsimilar:{similar}"),
+        };
         format!(
-            "{}  {}  {}  {}  {}{labels}{trash}",
+            "{}  {}  {}  {}  {}{labels}{trash}{similar}",
             self.key,
             self.status,
             priority.as_str().unwrap_or_default(),

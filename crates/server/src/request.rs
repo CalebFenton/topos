@@ -44,7 +44,9 @@ pub struct Read<Q> {
 
 /// Write extractor; `B` is the JSON body, or query parameters when the operation takes no body.
 pub struct Write<B> {
-    input: B,
+    pub input: B,
+    /// The operation's own query parameters beside a body; `null` when they are the `input`.
+    query: Value,
     request: Checked,
     success: u16,
     retry: Option<Retry>,
@@ -167,6 +169,10 @@ impl<B> Write<B> {
         &self.request.app
     }
 
+    pub fn query<Q: DeserializeOwned>(&self) -> Result<Q, Problem> {
+        decode_query(self.query.clone())
+    }
+
     /// Commit `work` and return raw response bytes with `Shape` for post-commit work before `Shape::reply`.
     pub async fn commit<T: Serialize>(
         self,
@@ -174,6 +180,7 @@ impl<B> Write<B> {
     ) -> Result<(Vec<u8>, Shape), Refusal> {
         let Self {
             input,
+            query: _,
             request,
             success,
             retry,
@@ -341,6 +348,7 @@ impl<B: DeserializeOwned> FromRequest<App> for Write<B> {
         let caller = authenticate(&parts, app).await?;
         let Input {
             value,
+            query,
             fields,
             success,
             retry,
@@ -348,6 +356,7 @@ impl<B: DeserializeOwned> FromRequest<App> for Write<B> {
         } = input(&parts, body, app).await?;
         Ok(Self {
             input: value,
+            query,
             success,
             request: Checked {
                 app: app.clone(),
@@ -364,6 +373,7 @@ impl<B: DeserializeOwned> FromRequest<App> for Write<B> {
 
 pub struct Input<B> {
     pub value: B,
+    query: Value,
     fields: Fields,
     pub success: u16,
     retry: Option<Retry>,
@@ -388,17 +398,18 @@ pub async fn input<B: DeserializeOwned>(
     } else {
         None
     };
-    let value = if operation.takes_body() {
+    let (value, query) = if operation.takes_body() {
         check_media_type(&parts.headers, "application/json")?;
-        operation.decode_body(&body)?
+        (operation.decode_body(&body)?, query)
     } else if body.is_empty() {
-        decode_query(query)?
+        (decode_query(query)?, Value::Null)
     } else {
         let detail = "This operation takes no body.";
         return Err(Problem::new(Code::MalformedRequest, detail).into());
     };
     Ok(Input {
         value,
+        query,
         fields,
         success: operation.success(),
         retry,

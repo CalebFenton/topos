@@ -13,7 +13,7 @@ use crate::picker::Field;
 use crate::places;
 use crate::platform;
 use crate::route::Route;
-use crate::search::use_search;
+use crate::search::{Hit, use_search};
 use crate::session::Workspace;
 
 /// Matches above the issues; the rest are too weak to scroll to.
@@ -36,7 +36,7 @@ enum Found {
     Command(Command),
     Change(Box<IssuePatch>),
     Place(Route),
-    Issue(IssueId),
+    Issue(Hit),
 }
 
 #[derive(PartialEq)]
@@ -90,7 +90,7 @@ pub fn Palette() -> Element {
                 let lines = here.iter().chain(values.iter()).chain(named.iter());
                 let lines = ranked(lines, |line| line.score(&query, &typed)).into_iter();
                 let mut found: Vec<_> = lines.take(MOST).map(|line| line.choice.clone()).collect();
-                let issues = search.find_beside(&words, !found.is_empty()).into_iter();
+                let issues = search.find(&words).into_iter();
                 found.extend(issues.map(|choice| choice.with(Found::Issue)));
                 found
             },
@@ -111,9 +111,9 @@ pub fn Palette() -> Element {
                     Found::Place(route) => {
                         navigator().push(route);
                     }
-                    Found::Issue(issue) => {
+                    Found::Issue(Hit { issue, comment }) => {
                         if let Some(row) = workspace.replica.peek().issue(issue) {
-                            navigator().push(workspace.route(row));
+                            navigator().push(workspace.route_at(row, comment));
                         }
                     }
                 }

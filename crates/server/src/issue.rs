@@ -1,9 +1,9 @@
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use topos_api::{
-    DescriptionVersion, Issue, IssueContext, IssuePatch, IssueQuery, Issues, IssuesPatch, MarkRead,
-    MergeIssue, NewIssue, NewIssues, Page, Ref, RelationType,
+    CreateIssueQuery, DescriptionVersion, Issue, IssueContext, IssuePatch, IssueQuery, Issues,
+    IssuesPatch, MarkRead, MergeIssue, NewIssue, NewIssues, Page, Ref, RelationType,
 };
-use topos_store::issue;
+use topos_store::{issue, search};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -36,12 +36,32 @@ async fn list(read: Read<IssueQuery>) -> Answer {
 
 /// Create an issue.
 ///
-/// Search first and comment on an existing issue instead of creating a duplicate.
+/// Search first and comment on an existing issue instead of creating a duplicate. With
+/// `similar=true` the answer lists the issues nearest in meaning, and with `dry_run=true` too it
+/// does so before anything is created.
 #[utoipa::path(post, path = "/issues", operation_id = "create_issue", tag = "issues",
-    request_body = NewIssue, responses((status = 201, body = Issue)))]
-async fn create(write: Write<NewIssue>) -> Answer {
+    params(CreateIssueQuery), request_body = NewIssue,
+    responses((status = 201, body = Issue)))]
+async fn create(State(app): State<App>, write: Write<NewIssue>) -> Answer {
+    let CreateIssueQuery { similar } = write.query()?;
+    let meaning = if similar {
+        let NewIssue {
+            title, description, ..
+        } = &write.input;
+        let description = description.0.as_ref().and_then(Option::as_ref);
+        let text = search::head(title.as_str(), description.map(|text| text.0.as_str()));
+        Some(app.model.read(text).await)
+    } else {
+        None
+    };
     write
-        .run(async |tx, new| issue::create(tx, new).await)
+        .run(async |tx, new| {
+            let mut issue = issue::create(tx, new).await?;
+            if let Some(meaning) = &meaning {
+                issue.similar = search::introduce(tx, &issue, meaning).await?;
+            }
+            Ok(issue)
+        })
         .await
 }
 

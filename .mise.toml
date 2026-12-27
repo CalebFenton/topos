@@ -42,7 +42,7 @@ api=$((port + 10000))
 { cat Dioxus.toml; printf '\n[[web.proxy]]\nbackend = "http://127.0.0.1:%s/api"\n' "$api"; } > crates/web/Dioxus.toml
 export TOPOS_DATABASE_URL=postgres://topos_app:topos@127.0.0.1:${TOPOS_POSTGRES_PORT:-54390}/topos
 export TOPOS_MAIL_URL=log TOPOS_MAIL_FROM=topos@localhost
-export TOPOS_LISTEN=127.0.0.1:$api TOPOS_FILES_DIR=target/files TOPOS_MODEL_DIR=.model RAYON_NUM_THREADS=1 TOPOS_WEB_DIR=target/dx/topos-web/debug/web/public TOPOS_PUBLIC_URL=http://127.0.0.1:${TOPOS_PORT:-7310}
+export TOPOS_LISTEN=127.0.0.1:$api TOPOS_FILES_DIR=target/files TOPOS_MODEL_DIR=.model TOPOS_WEB_DIR=target/dx/topos-web/debug/web/public TOPOS_PUBLIC_URL=http://127.0.0.1:${TOPOS_PORT:-7310}
 env -u RUSTUP_TOOLCHAIN cargo build --locked --workspace --bin topos-server
 TOPOS_OWNER_DATABASE_URL=postgres://postgres:topos@127.0.0.1:${TOPOS_POSTGRES_PORT:-54390}/topos target/debug/topos-server migrate
 target/debug/topos-server serve &
@@ -61,7 +61,7 @@ run = """
 set -eu
 export TOPOS_DATABASE_URL=postgres://topos_app:topos@127.0.0.1:${TOPOS_POSTGRES_PORT:-54390}/topos
 export TOPOS_MAIL_URL=log TOPOS_MAIL_FROM=topos@localhost
-export TOPOS_LISTEN=127.0.0.1:${TOPOS_PORT:-7310} TOPOS_FILES_DIR=target/files TOPOS_MODEL_DIR=.model RAYON_NUM_THREADS=1 TOPOS_WEB_DIR=target/dx/topos-web/release/web/public TOPOS_PUBLIC_URL=http://127.0.0.1:${TOPOS_PORT:-7310}
+export TOPOS_LISTEN=127.0.0.1:${TOPOS_PORT:-7310} TOPOS_FILES_DIR=target/files TOPOS_MODEL_DIR=.model TOPOS_WEB_DIR=target/dx/topos-web/release/web/public TOPOS_PUBLIC_URL=http://127.0.0.1:${TOPOS_PORT:-7310}
 TOPOS_OWNER_DATABASE_URL=postgres://postgres:topos@127.0.0.1:${TOPOS_POSTGRES_PORT:-54390}/topos target/release/topos-server migrate
 target/release/topos-server serve
 """
@@ -119,6 +119,16 @@ run = [
   "env -u RUSTUP_TOOLCHAIN cargo build --locked --workspace --bin topos-server",
   "scripts/check-size",
 ]
+
+[tasks.search-eval]
+description = "How often a search finds a known duplicate, and in what time: `mise run search-eval DIR` (scripts/search-eval)"
+depends = ["db"]
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+env -u RUSTUP_TOOLCHAIN cargo build --locked --workspace --bin topos-server --bin toposctl
+scripts/search-eval "$@"
+"""
 
 [tasks.release-check]
 description = "What a release passes after `check`: the .sqlx/ cache, then the browser checks and the requests at size on the release build"

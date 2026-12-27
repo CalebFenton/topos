@@ -140,7 +140,7 @@ Field-level limits live in the OpenAPI document. Request- and system-level limit
 ### Reads
 
 - Lists return `{ items, next_cursor, head }`. Pass `next_cursor` as `?cursor=` with the same filter and sort until `next_cursor` is `null`. Malformed or mismatched cursors and out-of-range `limit` values return `422`.
-- Only issues and issue comments paginate. `GET /search` and `GET /issues/{issue}/similar` accept `limit` without pagination; `GET /changes` advances with `after`. All other lists return every item with `next_cursor: null` and reject `limit` and `cursor`.
+- Only issues and issue comments paginate. `GET /search` and `GET /issues/{issue}/similar` accept `limit` without pagination and include `pending_vectors` (count of descriptions and comments awaiting background embedding); `GET /changes` advances with `after`. All other lists return every item with `next_cursor: null` and reject `limit` and `cursor`.
 - `head` is the newest change sequence when the first page was read. Invitations, tokens, and GitHub settings are unlogged and do not advance `head`; per-member favorites and notifications allocate a sequence number without adding a public log row.
 - Issue list rows omit `description`, `sub_issues`, and the five relation fields unless requested via `?fields=`.
 - `?fields=a,b` selects fields on any workspace read or write response; unselected fields are omitted, and unknown field names return `422`.
@@ -151,7 +151,7 @@ Field-level limits live in the OpenAPI document. Request- and system-level limit
 
 ### Writes
 
-- `POST` creates return `201` with the created object; other writes return `200` with the updated object; `DELETE` calls that leave no object return `204` with an empty body.
+- `POST` creates return `201` with the created object; other writes return `200` with the updated object; `DELETE` calls that leave no object return `204` with an empty body. `POST /issues?similar=true` embeds the issue's opening passage, stores that vector with the write, and returns up to five nearest existing issues in `similar` (combinable with `?dry_run=true`).
 - Creates of teams, statuses, labels, views, projects, milestones, issues, and comments accept an optional client-generated UUIDv7 `id`.
 - `PATCH` updates only specified fields. Explicit `null` clears nullable fields and returns `invalid_value` on non-nullable fields.
 - `PATCH` replaces `labels` wholesale; `add_labels` and `remove_labels` mutate label membership without a prior read.
@@ -292,7 +292,7 @@ Agents connect via CLI (`toposctl`) or MCP (`toposctl mcp`), authenticated with 
 Both surfaces derive operations dynamically from the server's OpenAPI document:
 
 - High-frequency workflows have dedicated `toposctl` subcommands with compact text output; `toposctl call OPERATION key=value...` invokes any operation (`toposctl call --list` lists permitted operations; `toposctl call OPERATION --help` prints arguments).
-- `toposctl mcp` exposes eight core operations as direct tools plus `call_operation` and `describe_operation`, filtered to operations the token's `security` permits.
+- `toposctl mcp` exposes nine core operations as direct tools plus `call_operation` and `describe_operation`, filtered to operations the token's `security` permits.
 - Both `toposctl call` and MCP flatten path, query, and body arguments into one object. JSON from `toposctl` omits `null` fields; MCP omits empty arrays too.
 - File operations use local filesystem paths: `upload_file` takes `path`, and `get_file_content` takes `save_to`.
 - MCP errors are text: field errors or `detail`, the available names, and the `current` values of a `409`.

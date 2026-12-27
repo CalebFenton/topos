@@ -7,8 +7,8 @@ use strum::VariantArray;
 
 use crate::problem::name_of;
 use crate::{
-    Actor, Call, Category, CycleId, Expect, Field, IssueId, Method, MilestoneId, Page, ProjectId,
-    Ref, StatusId, TeamId, Title, UserId,
+    Actor, Call, Category, CycleId, Expect, Field, Found, IssueId, Method, MilestoneId, Page,
+    ProjectId, Ref, StatusId, TeamId, Title, UserId,
 };
 
 mod batch;
@@ -26,7 +26,7 @@ pub use parts::{IssueContext, NearIssue, Nearness, Parts, RelationType};
 pub use rank::{Place, ranks_between};
 pub use read::{MarkRead, ReadBy, ReadMark};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Issue {
     pub id: IssueId,
@@ -93,6 +93,10 @@ pub struct Issue {
     /// Set while in the trash; modify via `DELETE /issues/{issue}` or `POST /issues/{issue}/restore`.
     pub trashed_at: Option<Timestamp>,
     pub url: String,
+    /// Up to 5 issues nearest in meaning, of any status; only in the answer to a create with
+    /// `similar=true`. The nearest may have nothing to do with it: read the titles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub similar: Vec<Found>,
 }
 
 /// Direct non-trashed child issues.
@@ -247,6 +251,15 @@ pub struct NewIssue {
     pub blocked_by: Field<Vec<Ref>>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::IntoParams))]
+#[cfg_attr(feature = "schema", into_params(parameter_in = Query))]
+pub struct CreateIssueQuery {
+    /// `true` also answers with the nearest issues as `similar`, to find a duplicate.
+    #[serde(default)]
+    pub similar: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -366,6 +379,7 @@ impl Issue {
         "duplicate_of",
         "duplicated_by",
         "related",
+        "similar",
     ];
 
     pub fn list(query: &IssueQuery) -> Call<Page<Self>> {

@@ -26,7 +26,7 @@ token=$("$bin/topos-server" create-workspace --slug size --name Size \
 
 TOPOS_DATABASE_URL=postgres://topos_app:topos@$at/topos_size TOPOS_LISTEN=127.0.0.1:$port \
   TOPOS_PUBLIC_URL=http://127.0.0.1:$port TOPOS_WEB_DIR=/nonexistent TOPOS_FILES_DIR=target/size-files TOPOS_MODEL_DIR=.model \
-  TOPOS_MAIL_URL=log TOPOS_MAIL_FROM=topos@localhost RAYON_NUM_THREADS=1 TOPOS_DATABASE_CONNECTIONS=2 \
+  TOPOS_MAIL_URL=log TOPOS_MAIL_FROM=topos@localhost TOPOS_DATABASE_CONNECTIONS=2 \
   "$bin/topos-server" serve >/dev/null &
 server=$!
 trap 'kill $server; rm -rf target/size-files' EXIT
@@ -50,7 +50,7 @@ api POST /projects '{"name": "Size", "teams": ["ENG"]}'
 api POST /issues '{"team": "ENG", "title": "The model reads it, and says its own name"}'
 # Wait for background embedding generation so its queries do not pollute pg_stat_statements.
 all_read() {
-  until [[ $(sized 'select count(*) from issue_vectors where unread') == 0 ]]; do
+  until [[ $(sized 'select count(*) from passages where unread') == 0 ]]; do
     sleep 0.1
   done
 }
@@ -90,14 +90,29 @@ insert into issue_words (issue_id, words)
   select id, words_of(title, '', 'B') from issues on conflict do nothing;
 insert into comment_words (comment_id, words)
   select c.id, words_of(i.title, c.body, 'C') from comments c join issues i on i.id = c.issue_id;
-with made as materialized (
-  select n, (select array_agg(sin(n * i)) from generate_series(1, 384) i)::vector::halfvec(384) as vector
-  from generate_series(1, 100) n
-)
+create temporary table made on commit drop as
+  select n, (select array_agg(sin(n * i)) from generate_series(1, 384) i)::vector::halfvec(384) as vector,
+         (select model from passages where model is not null limit 1) as model
+  from generate_series(1, 100) n;
+-- Of the release before, whose triggers still write it.
 insert into issue_vectors (issue_id, made_from, model, vector)
-  select i.id, 1, (select model from issue_vectors limit 1), made.vector
+  select i.id, 1, made.model, made.vector
   from issues i join made on made.n = 1 + i.number % 100
   on conflict do nothing;
+-- 400,000 passages: a description and three comments for each issue.
+insert into passages (issue_id, made_from, model, bits)
+  select i.id, 1, made.model, binary_quantize(made.vector)::bit(384)
+  from issues i join made on made.n = 1 + i.number % 100
+  on conflict do nothing;
+insert into passages (issue_id, comment_id, made_from, model, bits)
+  select c.issue_id, c.id, 1, made.model, binary_quantize(made.vector)::bit(384)
+  from comments c join made on made.n = 1 + abs(hashtext(c.id::text)) % 100;
+insert into passage_vectors (source_id, part, vector)
+  select i.id, 0, made.vector from issues i join made on made.n = 1 + i.number % 100
+  on conflict do nothing;
+insert into passage_vectors (source_id, part, vector)
+  select c.id, 0, made.vector
+  from comments c join made on made.n = 1 + abs(hashtext(c.id::text)) % 100;
 commit;
 -- Of every row and not of a sample, so that each run has the same plans.
 set default_statistics_target = 1000;
@@ -136,11 +151,13 @@ requests() { # ROUND, 1 or 2
 4000 GET /issues?filter=assignee:ben+status:Todo
 8000 GET /issues?filter=blocked:no
 8000 GET /issues?filter=blocking:yes
-# A search compares the vector of every issue, by design: 11,000 blocks, and
-# the issues beside them. The first word is in every eighth issue.
+# A search compares the bits of every passage, by design, and then the vectors
+# of the nearest 800. The first word is in every eighth issue.
 30000 GET /search?q=retry
+20000 GET /search?q=retry&filter=category:unstarted
 20000 GET /search?q=the+login+fails+on+a+slow+network+after+a+deploy
 20000 GET /issues/$key/similar
+20000 GET /issues/$key/similar?filter=category:unstarted
 500 GET /issues/$key
 500 GET /issues/$key/context
 500 GET /issues/$key/comments
@@ -153,6 +170,7 @@ requests() { # ROUND, 1 or 2
 500 GET /changes?after=$((head - 50))&issue=$key
 500 GET /changes?after=$((head - 50))&team=ENG
 500 POST /issues {"team": "ENG", "title": "Written at size $1", "description": "One text."}
+20000 POST /issues?similar=true {"team": "ENG", "title": "Checked at size $1", "description": "One text."}
 500 PATCH /issues/$key {"status": "Done", "priority": "high", "add_labels": ["label 1$1"]}
 500 PATCH /issues/$key {"description": "A first text."}
 500 POST /issues/$key/comments {"body": "Seen at size, @size."}

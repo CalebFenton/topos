@@ -1,21 +1,58 @@
 #!/usr/bin/env bash
-# Download the 91 MB embedding model into DIRECTORY (pinned commit and SHA-256;
-# skips verified files). Keep in sync with `Model::NAME` in crates/server/src/model.rs.
+# Download the 24 MB embedding model and the 24 MB ONNX Runtime that runs it into
+# DIRECTORY (pinned versions and SHA-256; skips verified files). Keep in sync with
+# `Model::NAME` and `RUNTIME` in crates/server/src/model.rs.
 set -euo pipefail
 cd "${1:?usage: scripts/model DIRECTORY}"
 source=https://huggingface.co/MongoDB/mdbr-leaf-mt/resolve/1ed41b22ce166d66c24f88ebfc340e1f03adb20f
 
+verified() { # SUM FILE
+  sha256sum --check --status <<<"$1  $2" &>/dev/null
+}
+keep() { # SUM PART NAME
+  sha256sum --check --quiet <<<"$1  $2"
+  chmod 644 "$2"
+  mv "$2" "$3"
+}
+
+# The graph names its `_data` file, so that name is fixed.
 while read -r sum name path; do
-  if ! sha256sum --check --status <<<"$sum  $name" &>/dev/null; then
+  if ! verified "$sum" "$name"; then
     part=$(mktemp "$name.XXXXXX")
     curl -fsSL --retry 3 -o "$part" "$source/$path"
-    sha256sum --check --quiet <<<"$sum  $part"
-    chmod 644 "$part"
-    mv "$part" "$name"
+    keep "$sum" "$part" "$name"
   fi
 done <<'FILES'
-258407cfa27c7e1e502a9c312abebb4f5241bf226972ffc366287f370a3567f1 config.json config.json
 da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0 tokenizer.json tokenizer.json
-08a4fce05c16baee8b6ca143d1ae11535ababb05412f506e7a89a8b56916a6a5 model.safetensors model.safetensors
-dfe95933b75110ca0c1650dc0a78f06d0a05a028892ac74ffc5aa3644283f16f dense.safetensors 2_Dense/model.safetensors
+2a3541f3f156bc420d593fe8bcde37597980f0780035e6d0fb9b6a2f949d8855 model_quantized.onnx onnx/model_quantized.onnx
+65dc11dae54946d5c18390e52b0f92ed04215d0965b7f0ea6fef71cf4bfce907 model_quantized.onnx_data onnx/model_quantized.onnx_data
 FILES
+
+version=1.28.3
+library=libonnxruntime.so.$version
+case $(uname -m) in
+  x86_64)
+    build=onnxruntime-linux-x64-$version
+    archive_sum=db14e4863bd37893fc59729d986ab2a0d043d10b7d44da1913c4982b7e3d009c
+    library_sum=5a1ce74e56e8c4b278d5a9e9d12b7192d9f70811084dde9616da4fa1710efc5a
+    ;;
+  aarch64)
+    build=onnxruntime-linux-aarch64-$version
+    archive_sum=6c6b1ae96d7b0be9f555092857c6a4f2b0b5587a5298d732d9e52e8253038ce7
+    library_sum=c17d9c3b522c69594ef2b077d7f27a92ff0635d9df0c68c8997b7cad7bf71c61
+    ;;
+  *)
+    echo "scripts/model: no ONNX Runtime build is pinned for $(uname -m)" >&2
+    exit 1
+    ;;
+esac
+if ! verified "$library_sum" "$library"; then
+  archive=$(mktemp "$build.XXXXXX")
+  part=$(mktemp "$library.XXXXXX")
+  trap 'rm -f "$archive" "$part"' EXIT
+  curl -fsSL --retry 3 -o "$archive" \
+    "https://github.com/microsoft/onnxruntime/releases/download/v$version/$build.tgz"
+  sha256sum --check --quiet <<<"$archive_sum  $archive"
+  tar -xzOf "$archive" "$build/lib/$library" >"$part"
+  keep "$library_sum" "$part" "$library"
+fi

@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Measures how well a search finds duplicates, through the real server: imports a set of issues
+# into a database of its own, waits until the model has read every text, and asks for each known
+# duplicate. Run it before and after a change to the model, the passages or the ranking.
+#   scripts/search-eval [DIR]
+#   DIR   issues.jsonl  { number, title, body }, one issue on a line
+#         pairs.jsonl   { dup, canonical }, two of these numbers: a maintainer closed `dup` as a
+#                       duplicate of `canonical`
+# `similar` asks with the whole duplicate (GET /issues/{issue}/similar), and `search` with its
+# title alone. A hit is the canonical issue and no other, so another duplicate of it that comes
+# first is a miss: compare two runs, and not a number with 1. With 465 pairs, 2 points are noise.
+# The set of 2,182 issues of microsoft/vscode is no part of this repository, because it is large.
+# Uses database `topos_eval` on this checkout's Postgres (`mise run db`) and TOPOS_BIN (default
+# target/debug). A debug build optimizes the model too, so its times count.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+dir=$(realpath "${1:-/mnt/cache/$USER/topos/second-opinion/bench}") # check-private: allow a generic mount point
+bin=$(realpath "${TOPOS_BIN:-target/debug}")
+at=127.0.0.1:${TOPOS_POSTGRES_PORT:-54390}
+port=$((${TOPOS_PORT:-7310} + 22000))
+export TOPOS_URL=http://127.0.0.1:$port
+psql() { docker compose exec -T postgres psql -qtAU postgres -v ON_ERROR_STOP=1 "$@" </dev/null; }
+
+psql -c 'drop database if exists topos_eval with (force)' -c 'create database topos_eval'
+export TOPOS_OWNER_DATABASE_URL=postgres://postgres:topos@$at/topos_eval
+"$bin/topos-server" migrate
+TOPOS_TOKEN=$("$bin/topos-server" create-workspace --slug eval --name Eval \
+  --email eval@example.com --username eval)
+export TOPOS_TOKEN
+
+TOPOS_DATABASE_URL=postgres://topos_app:topos@$at/topos_eval TOPOS_LISTEN=127.0.0.1:$port \
+  TOPOS_PUBLIC_URL=$TOPOS_URL TOPOS_WEB_DIR=/nonexistent TOPOS_FILES_DIR=target/eval-files \
+  TOPOS_MODEL_DIR=.model TOPOS_MAIL_URL=log TOPOS_MAIL_FROM=topos@localhost \
+  "$bin/topos-server" serve >/dev/null &
+server=$!
+trap 'kill $server; wait $server || true; psql -c "drop database topos_eval with (force)"; rm -rf target/eval-files' EXIT
+until curl -fsS --output /dev/null "$TOPOS_URL/readyz" 2>/dev/null; do
+  kill -0 $server
+  sleep 0.1
+done
+
+toposctl() { "$bin/toposctl" "$@"; }
+toposctl team create EVAL Evaluation >/dev/null
+# shellcheck disable=SC2016 # The dollars are jq's.
+jq -c '
+  def hex($digits): if $digits == 0 then "" else (. / 16 | floor | hex($digits - 1))
+    + ("0123456789abcdef"[. % 16:][:1]) end;
+  "2026-01-01T00:00:00Z" as $made
+  | { issues: [{
+      issue: ({ id: "01930000-0000-7000-8000-\(.number | hex(12))", team: "EVAL", status: "Backlog",
+        title: (.title | gsub("[[:cntrl:]]+"; " ") | .[:255]) }
+        + if (.body // "") == "" then {} else { description: .body[:100000] } end),
+      number, rank: .number, created_at: $made, updated_at: $made,
+      author: { agent: true, client: "GitHub" }
+    }] }' "$dir/issues.jsonl" | toposctl import - >/dev/null
+
+# A fact that only the last passage of a long comment has. This says whether comments are searched
+# at all, and nothing of how well.
+smoke=$(toposctl issue create --team EVAL --title 'Nightly export is killed' --fields key | jq -r .key)
+say() { toposctl comment create "$smoke" --body "$1" --fields id | jq -r .id; }
+say 'Seen again on Tuesday. Same exit code.' >/dev/null
+night=$(for n in {1..40}; do echo "Night $n: the job started at 02:00 and wrote its usual report."; done)
+fact=$(say "$night"$'\n\nWe swapped the default allocator for jemalloc. Memory still grew to 3.9 GB, so that is ruled out.')
+say 'The report of the job goes to the operations channel now.' >/dev/null
+
+started=$SECONDS
+while pending=$(toposctl search "$smoke" --json | jq .pending_vectors) && ((pending > 0)); do
+  printf '\r%6d texts wait for the model' "$pending" >&2
+  sleep 5
+done
+printf '\r%-40s\n' "The model read them in $((SECONDS - started)) s." >&2
+
+python3 - "$dir" "$smoke" "$fact" <<'END_OF_PYTHON'
+import json
+import os
+import statistics
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+folder, smoke, fact = sys.argv[1:]
+
+
+def ask(path, **query):
+    """What the server found, and the milliseconds that it took."""
+    url = f"{os.environ['TOPOS_URL']}/api/v1{path}?{urllib.parse.urlencode(query)}"
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ['TOPOS_TOKEN']}"})
+    started = time.perf_counter()
+    with urllib.request.urlopen(request) as answer:
+        items = json.load(answer)["items"]
+    took = 1000 * (time.perf_counter() - started)
+    time.sleep(max(0, 0.025 - took / 1000))  # A token may ask 50 times in a second.
+    return items, took
+
+
+with open(f"{folder}/issues.jsonl") as lines:
+    titles = {issue["number"]: issue["title"] for issue in map(json.loads, lines)}
+with open(f"{folder}/pairs.jsonl") as lines:
+    pairs = [pair for pair in map(json.loads, lines) if {pair["dup"], pair["canonical"]} <= titles.keys()]
+
+print(f"{'':8} {'pairs':>5}  Recall@1  Recall@5  Recall@10  median")
+for name in ("similar", "search"):
+    ranks, times = [], []
+    for pair in pairs:
+        own = f"EVAL-{pair['dup']}"
+        if name == "similar":
+            items, took = ask(f"/issues/{own}/similar", limit=10)
+        else:
+            items, took = ask("/search", q=titles[pair["dup"]], limit=11)
+        found = [item["key"] for item in items if item["key"] != own][:10]
+        canonical = f"EVAL-{pair['canonical']}"
+        ranks.append(found.index(canonical) + 1 if canonical in found else 11)
+        times.append(took)
+    recall = [sum(rank <= most for rank in ranks) / len(ranks) for most in (1, 5, 10)]
+    print(f"{name:8} {len(pairs):5}  {recall[0]:8.3f}  {recall[1]:8.3f}  {recall[2]:9.3f}  {statistics.median(times):3.0f} ms")
+
+question = "has somebody already tried a different memory allocator, and did memory use still grow"
+items, _ = ask("/search", q=question, limit=10)
+hit = next((item for item in items if item["key"] == smoke), None)
+if not hit or hit["comment"] != fact or "jemalloc" not in (hit["snippet"] or ""):
+    sys.exit(f"FAILED: the fact in a comment of {smoke} is not found: {json.dumps(items, indent=2)}")
+print(f"comment  the fact is hit {items.index(hit) + 1}: {hit['snippet']}")
+END_OF_PYTHON

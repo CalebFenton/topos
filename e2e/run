@@ -24,7 +24,7 @@ mkdir -p target/e2e
 TOPOS_DATABASE_URL=postgres://topos_app:topos@$postgres/topos_e2e \
   TOPOS_MAIL_URL=log TOPOS_MAIL_FROM=topos@localhost TOPOS_MAIL_DELAY=1 \
   TOPOS_LISTEN=127.0.0.1:$port TOPOS_PUBLIC_URL=$TOPOS_URL \
-  TOPOS_FILES_DIR=target/e2e/files TOPOS_MODEL_DIR=.model RAYON_NUM_THREADS=1 TOPOS_WEB_DIR=target/dx/topos-web/release/web/public \
+  TOPOS_FILES_DIR=target/e2e/files TOPOS_MODEL_DIR=.model TOPOS_WEB_DIR=target/dx/topos-web/release/web/public \
   "$bin/topos-server" serve >target/e2e/server.log &
 server=$!
 trap 'kill $server' EXIT

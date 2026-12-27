@@ -21,7 +21,13 @@ pub fn element(comment: CommentId) -> String {
     format!("comment-{comment}")
 }
 
-/// `is_new` highlights a comment that has an unread notification.
+/// The comment that `element` is the ID of.
+pub fn of_element(element: &str) -> Option<CommentId> {
+    let id = element.strip_prefix("comment-")?;
+    Some(CommentId(id.parse().ok()?))
+}
+
+/// `is_new` highlights a comment that has an unread notification, or that the address names.
 #[component]
 pub fn CommentItem(issue: IssueId, comment: Comment, details: Details, is_new: bool) -> Element {
     let workspace: Workspace = use_context();
@@ -260,7 +266,13 @@ pub fn CommentBox(issue: IssueId, details: Details) -> Element {
                 id: NEW_COMMENT,
                 class: if is_open { "comment-box" } else { "comment-box collapsed" },
                 "aria-label": "New comment",
-                onfocusin: move |_| has_focus.set(true),
+                onfocusin: move |_| {
+                    // Not again for a press on a button of the box: a scroll then takes the button
+                    // from under the pointer, and the click is lost.
+                    if !*has_focus.peek() {
+                        has_focus.set(true);
+                    }
+                },
                 onfocusout: move |event| {
                     // The person comes back to the box from another window or from the file dialog.
                     if platform::has_focus() && !platform::stays_in(&event.data(), ".comment-box") {

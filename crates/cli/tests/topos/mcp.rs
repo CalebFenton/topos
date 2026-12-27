@@ -6,14 +6,14 @@ use sqlx::PgPool;
 
 use crate::{Cli, world};
 
-struct Session {
+pub struct Session {
     process: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
 }
 
 impl Session {
-    fn start(cli: &Cli) -> Self {
+    pub fn start(cli: &Cli) -> Self {
         let mut command = cli.command(&["mcp"]);
         let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
         let mut process = command.spawn().unwrap();
@@ -26,7 +26,7 @@ impl Session {
 
     /// Sends a stateless MCP 2026-07-28 request (per-request `_meta`, no
     /// `initialize` handshake).
-    fn ask(&mut self, method: &str, mut params: Value) -> Value {
+    pub fn ask(&mut self, method: &str, mut params: Value) -> Value {
         params["_meta"] = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1" },
@@ -57,11 +57,11 @@ impl Session {
         }
     }
 
-    fn json(&mut self, tool: &str, arguments: Value) -> Value {
+    pub fn json(&mut self, tool: &str, arguments: Value) -> Value {
         serde_json::from_str(&self.call(tool, arguments).unwrap()).unwrap()
     }
 
-    fn end(self) {
+    pub fn end(self) {
         let Self {
             mut process, input, ..
         } = self;
@@ -105,7 +105,7 @@ fn shows_few_tools(session: &mut Session) {
     assert!(about.contains("Topos"), "{about}");
     let listed = session.ask("tools/list", json!({}));
     let tools = listed["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 10);
+    assert_eq!(tools.len(), 11);
     assert!(listed["ttlMs"].as_u64().unwrap() > 0);
     let find = |name: &str| tools.iter().find(|tool| tool["name"] == name).unwrap();
     let create = find("create_issue");

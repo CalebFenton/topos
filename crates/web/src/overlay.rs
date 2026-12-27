@@ -438,10 +438,7 @@ fn part(
 #[component]
 fn Created(issue: String, onclose: EventHandler) -> Element {
     let workspace: Workspace = use_context();
-    let to = Route::IssuePage {
-        workspace: workspace.slug(),
-        issue: issue.clone(),
-    };
+    let to = Route::issue(workspace.slug(), issue.clone());
     rsx! {
         div { class: "message", role: "status", onfocusout: move |_| onclose.call(()),
             "Created "

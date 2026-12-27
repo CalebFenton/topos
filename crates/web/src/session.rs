@@ -4,15 +4,15 @@ use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use serde::de::DeserializeOwned;
 use topos_api::{
-    Answer, Call, Client, ClientError, IssueId, IssuePatch, IssueRow, NewView, Notification,
-    NotificationsPatch, Ref, View,
+    Answer, Call, Client, ClientError, CommentId, IssueId, IssuePatch, IssueRow, NewView,
+    Notification, NotificationsPatch, Ref, View,
 };
 use topos_replica::{Edit, Event, Link, Replica, Undone, ask, follow, read, send};
 
 use crate::keys::{Command, shown};
 use crate::overlay::Commands;
 use crate::platform;
-use crate::route::Route;
+use crate::route::{Anchor, Route};
 use crate::shell::Shell;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -249,19 +249,21 @@ impl Workspace {
     }
 
     pub fn route(self, issue: &IssueRow) -> Route {
-        let replica = self.replica.peek();
+        self.route_at(issue, None)
+    }
+
+    pub fn route_at(self, issue: &IssueRow, comment: Option<CommentId>) -> Route {
         Route::IssuePage {
             workspace: self.slug(),
-            issue: replica.key_of(issue),
+            issue: self.replica.peek().key_of(issue),
+            comment: Anchor(comment),
         }
     }
 
     /// Leads to an issue in the trash too, when the inbox shows it.
     pub fn route_in_inbox(self, issue: IssueId) -> Option<Route> {
-        Some(Route::IssuePage {
-            workspace: self.slug(),
-            issue: self.replica.peek().key_in_inbox(issue)?,
-        })
+        let issue = self.replica.peek().key_in_inbox(issue)?;
+        Some(Route::issue(self.slug(), issue))
     }
 }
 

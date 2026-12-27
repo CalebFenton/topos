@@ -82,7 +82,7 @@ impl RelationType {
 }
 
 /// Full issue payload with followers, adjacent issues, links, files, and initial comments.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct IssueContext {
     #[serde(flatten)]

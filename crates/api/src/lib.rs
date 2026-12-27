@@ -60,10 +60,10 @@ pub use import::{
 };
 pub use invitation::{Invitation, Invitations, NewInvitations};
 pub use issue::{
-    DescriptionVersion, Issue, IssueContext, IssuePatch, IssueQuery, IssueRow, Issues, IssuesPatch,
-    MarkRead, Markdown, MergeIssue, NearIssue, Nearness, NewIssue, NewIssues, Parts, Place,
-    Priority, ReadBy, ReadMark, RelationType, Rewrite, Sort, SubIssues, TextEdit, Times,
-    ranks_between,
+    CreateIssueQuery, DescriptionVersion, Issue, IssueContext, IssuePatch, IssueQuery, IssueRow,
+    Issues, IssuesPatch, MarkRead, Markdown, MergeIssue, NearIssue, Nearness, NewIssue, NewIssues,
+    Parts, Place, Priority, ReadBy, ReadMark, RelationType, Rewrite, Sort, SubIssues, TextEdit,
+    Times, ranks_between,
 };
 pub use label::{Color, Label, LabelPatch, NewLabel};
 pub use link::{DeleteLink, Link, LinkUrl, PullRequestState, PutLink};
@@ -80,7 +80,7 @@ pub use project::{
     ProjectStatus,
 };
 pub use reference::Ref;
-pub use search::{Found, MatchedIn, SearchQuery, SimilarQuery};
+pub use search::{Found, MatchedIn, SearchPage, SearchQuery, SimilarQuery};
 pub use sync::{SyncEvent, SyncPage, SyncPageQuery, SyncRows, SyncStreamQuery};
 pub use team::{
     Category, NewStatus, NewTeam, Position, Status, StatusDelete, StatusPatch, Team, TeamPatch,

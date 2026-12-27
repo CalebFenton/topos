@@ -17,6 +17,7 @@ use crate::picker::{Field, FieldPicker, points};
 use crate::platform;
 use crate::route::Route;
 use crate::session::Workspace;
+use crate::similar::{SimilarToDraft, draft_query};
 use crate::text_box::{Draft, TextBox, use_draft};
 use crate::written::date;
 
@@ -251,10 +252,7 @@ pub fn CreateIssue(parent: Option<IssueId>) -> Element {
                 draft.clear();
                 commands.close();
                 if preferences.peek().is_on(Switch::OpenCreated) {
-                    navigator().push(Route::IssuePage {
-                        workspace: workspace.slug(),
-                        issue: issue.key,
-                    });
+                    navigator().push(Route::issue(workspace.slug(), issue.key));
                 } else {
                     commands.created(issue.key);
                 }
@@ -330,6 +328,10 @@ fn Body(
 ) -> Element {
     let commands: Commands = use_context();
     let mut more = more;
+    let query = use_memo(move || {
+        let writing = writing.read();
+        draft_query(&writing.title, &writing.markdown)
+    });
     rsx! {
         input {
             class: "title",
@@ -385,6 +387,9 @@ fn Body(
                 }
             }
         }
+        // Shown below the title, and last here so that Tab leads from the title to the description.
+        // The draft stays for the next time.
+        SimilarToDraft { query, onopen: move |()| commands.close() }
     }
 }
 

@@ -1,5 +1,5 @@
 use clap::Args;
-use topos_api::{Field, Issue, NewIssue, Ref, Title};
+use topos_api::{Call, CreateIssueQuery, Field, Issue, NewIssue, Ref, Title};
 use uuid::Uuid;
 
 use super::Fields;
@@ -79,7 +79,7 @@ impl Create {
             blocks: input::some(blocks),
             blocked_by: input::some(blocked_by),
         };
-        let mut call = Issue::create(&issue);
+        let mut call = self::call(&issue);
         if !attached.is_empty() {
             // Include attached file bytes in the idempotency hash.
             let key = if new {
@@ -90,8 +90,12 @@ impl Create {
             let key = topos.key().unwrap_or(key);
             let files = attached.upload(topos, &key).await?;
             issue.description = markdown(Some(files.put_into(&text.unwrap_or_default())));
-            call = Issue::create(&issue).key(key);
+            call = self::call(&issue).key(key);
         }
         topos.create(call, new, Some(Issue::get)).await
     }
+}
+
+fn call(new: &NewIssue) -> Call<Issue> {
+    Issue::create(new).query(&CreateIssueQuery { similar: true })
 }

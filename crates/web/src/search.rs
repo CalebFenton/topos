@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use dioxus::prelude::*;
-use topos_api::{Found, IssueId, IssueRow, MatchedIn, SearchQuery};
+use topos_api::{CommentId, Found, IssueId, IssueRow, MatchedIn, SearchQuery};
 use topos_replica::Replica;
 
 use crate::call::use_calls;
@@ -14,41 +14,107 @@ const SHORTEST: usize = 3;
 /// Debounce delay before querying the server.
 const REST: Duration = Duration::from_millis(250);
 
-/// `(query, results)`; `None` indicates the search request failed.
-type Answer = (String, Option<Vec<Found>>);
+/// The query and its results; `None` indicates the search request failed.
+type Answer = (SearchQuery, Option<Vec<Found>>);
+
+/// A server search that follows what a person types.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Asked {
+    query: Memo<Option<SearchQuery>>,
+    answer: Resource<Option<Answer>>,
+}
+
+pub fn use_asked(query: impl FnMut() -> Option<SearchQuery> + 'static) -> Asked {
+    let calls = use_calls();
+    let query = use_memo(query);
+    // `use_resource` cancels any in-flight debounce or request when `query` changes.
+    let answer = use_resource(move || {
+        let query = query();
+        async move {
+            let query = query?;
+            platform::pause(REST).await;
+            // Single attempt: the next key asks again, and each caller says what a failure leaves out.
+            let found = calls.ask(Found::search(&query)).await;
+            Some((query, found.ok().map(|page| page.items)))
+        }
+    });
+    Asked { query, answer }
+}
+
+impl Asked {
+    pub fn query(self) -> Option<SearchQuery> {
+        self.query.read().clone()
+    }
+
+    pub fn is_waiting(self) -> bool {
+        let query = self.query.read();
+        let answer = self.answer.read();
+        let answered = answer.as_ref().and_then(Option::as_ref);
+        query.is_some() && answered.map(|(asked, _)| asked) != query.as_ref()
+    }
+
+    pub fn failed(self) -> bool {
+        !self.is_waiting() && matches!(*self.answer.read(), Some(Some((_, None))))
+    }
+
+    /// The last results, which stay while a changed query waits for its own, so that a page
+    /// that shows them does not blink at each key.
+    pub fn last(self) -> Option<Vec<Found>> {
+        match &*self.answer.read() {
+            Some(Some((_, found))) => found.clone(),
+            _ => None,
+        }
+    }
+}
+
+/// Text for `SearchQuery::q`; `None` when it is too short to search for.
+pub fn searchable(text: &str) -> Option<String> {
+    let text = text.trim();
+    let is_long_enough = text.chars().nth(SHORTEST - 1).is_some();
+    is_long_enough.then(|| text.chars().take(Found::LONGEST).collect())
+}
+
+/// An issue that a search found, and the comment that it matched in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub issue: IssueId,
+    pub comment: Option<CommentId>,
+}
+
+impl From<&Found> for Hit {
+    fn from(found: &Found) -> Self {
+        Self {
+            issue: found.id,
+            comment: found.comment,
+        }
+    }
+}
+
+/// As many as the local titles show, so that those alone cannot fill the answer.
+const MOST: u32 = 20;
+/// Issues by meaning in a palette: there is always a nearest one, however far it is.
+const BY_MEANING: usize = 5;
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Search {
     workspace: Workspace,
     words: Signal<String>,
-    answer: Resource<Answer>,
+    asked: Asked,
 }
 
 pub fn use_search() -> Search {
-    let workspace: Workspace = use_context();
-    let calls = use_calls();
     let words = use_signal(String::new);
-    // `use_resource` cancels any in-flight debounce or request when `words` changes.
-    let answer = use_resource(move || {
-        let words = words();
-        async move {
-            if words.chars().count() < SHORTEST {
-                return (words, Some(Vec::new()));
-            }
-            platform::pause(REST).await;
-            let query = SearchQuery {
-                q: words.chars().take(Found::LONGEST).collect(),
-                ..SearchQuery::default()
-            };
-            // Single attempt; on failure `Chooser` reports that only local keys and titles were searched.
-            let found = calls.ask(Found::search(&query)).await;
-            (words, found.ok().map(|page| page.items))
-        }
+    let asked = use_asked(move || {
+        Some(SearchQuery {
+            q: searchable(&words.read())?,
+            limit: Some(MOST),
+            ..SearchQuery::default()
+        })
     });
     Search {
-        workspace,
+        workspace: use_context(),
         words,
-        answer,
+        asked,
     }
 }
 
@@ -61,43 +127,42 @@ impl Search {
     }
 
     pub fn is_waiting(self) -> bool {
-        let answer = self.answer.read();
-        answer
-            .as_ref()
-            .is_none_or(|(asked, _)| *asked != *self.words.read())
+        self.asked.is_waiting()
     }
 
+    /// On failure `Chooser` reports that only local keys and titles were searched.
     pub fn failed(self) -> bool {
-        !self.is_waiting() && matches!(*self.answer.read(), Some((_, None)))
+        self.asked.failed()
     }
 
-    pub fn find(self, words: &str) -> Vec<Choice<IssueId>> {
-        self.find_beside(words, false)
-    }
-
-    /// Appends server hits after local matches so the highlighted item does not jump before Enter.
-    ///
-    /// Hits by meaning are there for a phrase that nothing else matches: `has_match`
-    /// says that the caller has a match of its own.
-    pub fn find_beside(self, words: &str, has_match: bool) -> Vec<Choice<IssueId>> {
+    /// Appends server hits after local matches so the highlighted item does not jump before
+    /// Enter: those by words first, then those by meaning.
+    pub fn find(self, words: &str) -> Vec<Choice<Hit>> {
         let replica = self.workspace.replica.peek();
         let known = replica.find(words, 20).into_iter();
-        let known = known.filter_map(|issue| replica.issue(issue));
-        let mut found: Vec<_> = known.map(|row| choice(&replica, row, None)).collect();
-        let is_phrase = words.split_whitespace().nth(1).is_some();
-        let by_meaning = is_phrase && !has_match && found.is_empty();
-        if let Some((asked, Some(more))) = &*self.answer.read()
-            && asked == words.trim()
+        let known = known.filter_map(|issue| {
+            let hit = Hit {
+                issue,
+                comment: None,
+            };
+            Some(choice(&replica, replica.issue(issue)?, hit, None))
+        });
+        let mut found: Vec<_> = known.collect();
+        // Results of earlier words are left out: Enter must not open what no longer matches.
+        if !self.is_waiting()
+            && let Some(more) = self.asked.last()
         {
-            for one in more {
-                if one.matched_in == MatchedIn::Meaning && !by_meaning {
-                    continue;
-                }
-                let is_new = found.iter().all(|choice| choice.value != one.id);
-                if let Some(row) = replica.issue(one.id).filter(|_| is_new) {
-                    found.push(choice(&replica, row, why(one)));
-                }
-            }
+            let is_new = |one: &&Found| found.iter().all(|choice| choice.value.issue != one.id);
+            let (near, named): (Vec<_>, Vec<_>) = more
+                .iter()
+                .filter(is_new)
+                .partition(|one| one.matched_in == MatchedIn::Meaning);
+            let shown = |one: &Found| {
+                let row = replica.issue(one.id)?;
+                Some(choice(&replica, row, one.into(), why(one)))
+            };
+            found.extend(named.into_iter().filter_map(shown));
+            found.extend(near.into_iter().filter_map(shown).take(BY_MEANING));
         }
         if found.is_empty() {
             // Subscribe to `replica` only when empty so a newly synced issue appears without re-searching on every tick.
@@ -107,10 +172,10 @@ impl Search {
     }
 }
 
-fn choice(replica: &Replica, row: &IssueRow, why: Option<String>) -> Choice<IssueId> {
+fn choice(replica: &Replica, row: &IssueRow, hit: Hit, why: Option<String>) -> Choice<Hit> {
     let status = replica.names().status_of(row.status_id);
     Choice {
-        value: row.id,
+        value: hit,
         name: row.title.clone(),
         detail: replica.key_of(row),
         why,
@@ -121,14 +186,21 @@ fn choice(replica: &Replica, row: &IssueRow, why: Option<String>) -> Choice<Issu
     }
 }
 
-fn why(found: &Found) -> Option<String> {
-    let snippet = found.snippet.as_deref();
+/// The text that matched, unless the title says it already.
+pub fn excerpt(found: &Found) -> Option<String> {
+    let snippet = found.snippet.as_deref()?;
     match found.matched_in {
         MatchedIn::Key | MatchedIn::Title => None,
-        MatchedIn::Description => snippet.map(str::to_owned),
-        MatchedIn::Comment => snippet.map(|text| format!("Comment: {text}")),
-        MatchedIn::Meaning => {
-            Some(snippet.map_or("Similar".to_owned(), |text| format!("Similar: {text}")))
-        }
+        _ if found.comment.is_some() => Some(format!("Comment: {snippet}")),
+        _ => Some(snippet.to_owned()),
     }
+}
+
+/// `excerpt`, which also tells a match by meaning from one by words.
+pub fn why(found: &Found) -> Option<String> {
+    let excerpt = excerpt(found);
+    if found.matched_in == MatchedIn::Meaning {
+        return Some(excerpt.map_or("Similar".to_owned(), |text| format!("Similar: {text}")));
+    }
+    excerpt
 }

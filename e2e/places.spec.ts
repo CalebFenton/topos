@@ -214,7 +214,7 @@ test("what an agent filed waits in a list until a person has read it", async ({ 
   await expect(filed).toBeVisible();
   await page.keyboard.press("Control+k");
   await page.keyboard.type(name);
-  await expect(palette(page).getByRole("option")).toHaveCount(1);
+  await expect(palette(page).getByRole("option").first()).toContainText(name);
   await page.keyboard.press("Enter");
   await expect(page.locator(".read-by")).toHaveText("Mark read");
   await page.keyboard.press("v");

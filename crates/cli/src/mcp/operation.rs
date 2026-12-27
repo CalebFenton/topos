@@ -335,6 +335,11 @@ impl Operation {
         self.in_query.iter().any(|name| name == "dry_run")
     }
 
+    /// Whether it can answer with the issues that are like the one it writes.
+    pub fn lists_similar(&self) -> bool {
+        self.in_query.iter().any(|name| name == "similar")
+    }
+
     pub fn reads(&self) -> bool {
         self.method == Method::Get
     }

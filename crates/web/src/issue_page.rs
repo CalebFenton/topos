@@ -16,14 +16,19 @@ use crate::overlay::{Above, Back, Commands, use_commands};
 use crate::picker::Field;
 use crate::platform;
 use crate::reader::ReadBy;
-use crate::route::Route;
+use crate::route::{Anchor, Route};
 use crate::session::{Connection, Workspace};
 use crate::shell::MenuButton;
+use crate::similar::SimilarIssues;
 use crate::ties::{AddTie, Links, Relations, Tie};
 use crate::trail::Trail;
 
 #[component]
-pub fn IssuePage(workspace: String, issue: ReadSignal<String>) -> Element {
+pub fn IssuePage(
+    workspace: String,
+    issue: ReadSignal<String>,
+    comment: ReadSignal<Anchor>,
+) -> Element {
     let session: Workspace = use_context();
     // The issue, and its present key if the address has an id or a former key.
     let found = use_memo(move || {
@@ -37,8 +42,11 @@ pub fn IssuePage(workspace: String, issue: ReadSignal<String>) -> Element {
     });
     use_effect(move || {
         if let Some((_, Some(issue))) = found() {
-            let workspace = session.slug();
-            navigator().replace(Route::IssuePage { workspace, issue });
+            navigator().replace(Route::IssuePage {
+                workspace: session.slug(),
+                issue,
+                comment: *comment.peek(),
+            });
         }
     });
     let known = use_memo(move || Some(found()?.0));
@@ -46,7 +54,7 @@ pub fn IssuePage(workspace: String, issue: ReadSignal<String>) -> Element {
     rsx! {
         // Key on `issue` to remount `OpenIssue` and reset all per-issue signals on navigation.
         for issue in known() {
-            OpenIssue { key: "{issue}", issue }
+            OpenIssue { key: "{issue}", issue, comment }
         }
         if known().is_none() {
             Bar {}
@@ -138,7 +146,7 @@ fn Bar(children: Element) -> Element {
 }
 
 #[component]
-fn OpenIssue(issue: IssueId) -> Element {
+fn OpenIssue(issue: IssueId, comment: ReadSignal<Anchor>) -> Element {
     let workspace: Workspace = use_context();
     let commands: Commands = use_context();
     let browse: Signal<Browse> = use_context();
@@ -200,7 +208,8 @@ fn OpenIssue(issue: IssueId) -> Element {
                     Links { issue, details, adding: page.linking }
                     Files { issue, details, opening: page.opening }
                     AddTie { issue, linking: page.linking }
-                    Trail { issue, details, waited }
+                    SimilarIssues { issue }
+                    Trail { issue, details, waited, comment }
                 }
             }
         }

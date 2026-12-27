@@ -6,5 +6,3 @@ rustc-wrapper = ".cargo/sccache"
 
 [env]
 RUST_TEST_THREADS = "12"
-# Required by topos-server (crates/server/src/model.rs); inherited by cargo run/test.
-RAYON_NUM_THREADS = "1"

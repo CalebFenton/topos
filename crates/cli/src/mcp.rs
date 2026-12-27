@@ -20,8 +20,9 @@ use crate::topos::Topos;
 /// High-frequency operations exposed as dedicated MCP tools (kept small to
 /// limit prompt token overhead and avoid client tool-folding); all others use
 /// `call_operation`.
-const TOOLS: [&str; 8] = [
+const TOOLS: [&str; 9] = [
     "search",
+    "similar_issues",
     "list_issues",
     "get_issue_context",
     "create_issue",
@@ -157,6 +158,9 @@ impl Tools {
                 Some(_) => return Err("`arguments` is an object.".to_owned()),
             };
         }
+        if operation.lists_similar() {
+            arguments.entry("similar").or_insert(true.into());
+        }
         let answered = operation.run(&self.client, arguments, None).await;
         let answer = match answered.map_err(|error| match error {
             // Append operation schema when `call_operation` fails argument validation.
@@ -194,8 +198,10 @@ fn names(all: &[Operation], which: impl Fn(&Operation) -> bool) -> String {
 fn tool(operation: &Operation) -> Tool {
     let mut schema = operation.schema.clone();
     // The way to try a write is worth no tokens in every tool; `describe_operation` has it.
+    // `call` sets `similar`.
     if let Some(properties) = schema["properties"].as_object_mut() {
         properties.remove("dry_run");
+        properties.remove("similar");
     }
     // Strip `fields` description from per-tool schemas; instructions document it once.
     if let Some(field) = schema["properties"].get_mut("fields") {

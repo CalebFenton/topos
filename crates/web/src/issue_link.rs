@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use topos_api::{IssueId, Ref};
+use topos_api::{CommentId, IssueId, Ref};
 
 use crate::icons::{Avatar, StatusIcon};
 use crate::session::Workspace;
@@ -41,8 +41,15 @@ pub fn UserRef(written: String) -> Element {
     }
 }
 
+/// Leads to `comment`, if one is given. `why` says what the issue is here for.
 #[component]
-pub fn IssueItem(issue: IssueId, #[props(default)] children: Element) -> Element {
+pub fn IssueItem(
+    issue: IssueId,
+    comment: Option<CommentId>,
+    why: Option<String>,
+    #[props(default)] onopen: EventHandler,
+    #[props(default)] children: Element,
+) -> Element {
     let workspace: Workspace = use_context();
     let replica = workspace.replica.read();
     let Some(row) = replica.issue(issue) else {
@@ -52,12 +59,15 @@ pub fn IssueItem(issue: IssueId, #[props(default)] children: Element) -> Element
     let assignee = row.assignee_id.and_then(|id| replica.names().user_of(id));
     rsx! {
         li { class: "item",
-            Link { to: workspace.route(row),
+            Link { to: workspace.route_at(row, comment), onclick: move |_| onopen.call(()),
                 if let Some(status) = status {
                     StatusIcon { category: status.category, color: status.color.clone() }
                 }
                 span { class: "key", "{replica.key_of(row)}" }
                 span { class: "title", "{row.title}" }
+                if let Some(why) = why {
+                    span { class: "why", "{why}" }
+                }
                 if let Some(user) = assignee {
                     small { title: "Assigned to {user.name}",
                         Avatar { name: user.name.clone(), username: user.username.clone() }

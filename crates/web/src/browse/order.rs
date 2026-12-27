@@ -19,7 +19,8 @@ impl Browse {
         let heading = matches!(self.list.rows.get(rows.start), Some(Row::Heading(_)));
         let first = rows.start + usize::from(heading);
         let row = rows.start + self.rows_in(height + self.row_height / 2.0);
-        Some(row.min(rows.end).max(first))
+        // The matches of a search are in no order of their own.
+        Some(row.min(rows.end).min(self.own()).max(first))
     }
 
     /// Strict `< row` assigns a drop before a group heading to the previous group.
@@ -36,7 +37,7 @@ impl Browse {
                 let first = groups[place].start + 1;
                 (Some(place), first..first + groups[place].count)
             }
-            None => (None, 0..self.list.rows.len()),
+            None => (None, 0..self.own()),
         }
     }
 
@@ -63,6 +64,9 @@ impl Browse {
         let moving = self.targets();
         let edge = if down { moving.last() } else { moving.first() };
         let place = self.list.place(*edge?)?;
+        if place >= self.own() {
+            return None;
+        }
         let pane = self.pane_of(*edge?)?;
         let (_, rows) = self.group_at(pane, place);
         let stays = |issue: &IssueId| !moving.contains(issue);

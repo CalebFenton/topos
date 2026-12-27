@@ -2,6 +2,7 @@ use axum::extract::{FromRequest, Request};
 use axum::http::{HeaderMap, header};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use topos_api::{Code, Problem};
 use topos_store::file::Stored;
 use topos_store::{Error, WriteTx};
@@ -64,6 +65,7 @@ impl<Q: DeserializeOwned + Send> FromRequest<App> for Upload<Q> {
         let (stored, hash) = received.await?;
         let write = Write {
             input,
+            query: Value::Null,
             success: operation.success(),
             retry: retry(&parts, &query, &hash)?,
             dry_run,

@@ -20,7 +20,7 @@ use crate::views::Keep;
 pub fn Header(screen: Screen, wrong: ReadSignal<Vec<FieldError>>) -> Element {
     let replica = screen.workspace.replica;
     let browse = screen.browse;
-    let count = use_memo(move || browse.read().list().issues());
+    let count = use_memo(move || browse.read().count());
     let loaded = use_memo(move || screen.workspace.is_loaded());
     let listing = use_memo(move || screen.listing());
     let view = use_memo(move || {

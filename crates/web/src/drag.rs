@@ -37,7 +37,10 @@ impl Screen {
             return;
         }
         let at = event.client_coordinates();
-        if let Some(pane) = self.browse.peek().pane_of(issue) {
+        let browse = self.browse.peek();
+        if browse.hit(issue).is_none()
+            && let Some(pane) = browse.pane_of(issue)
+        {
             self.drag.set(Some(Drag {
                 issue,
                 from: at,

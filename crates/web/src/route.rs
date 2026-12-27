@@ -4,10 +4,15 @@
     reason = "Routable's code after a route that takes any path"
 )]
 
+use std::fmt;
+
 use dioxus::prelude::*;
+use dioxus::router::FromHashFragment;
+use topos_api::CommentId;
 use topos_replica::Address;
 
 use crate::account::Home as HomePage;
+use crate::comment::{element, of_element};
 use crate::github::GitHub;
 use crate::inbox::Inbox;
 use crate::issue_list::IssueList;
@@ -34,8 +39,8 @@ pub enum Route {
             Inbox { workspace: String },
             #[route("/issues?:..address")]
             Issues { workspace: String, address: Address },
-            #[route("/issue/:issue")]
-            IssuePage { workspace: String, issue: String },
+            #[route("/issue/:issue#:comment")]
+            IssuePage { workspace: String, issue: String, comment: Anchor },
             #[route("/projects")]
             Projects { workspace: String },
             #[route("/project/:project")]
@@ -56,9 +61,34 @@ pub enum Route {
     NotFound { path: Vec<String> },
 }
 
+/// The comment that the page of an issue opens at, as the ID of its element.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Anchor(pub Option<CommentId>);
+
+impl fmt::Display for Anchor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0
+            .map_or(Ok(()), |comment| f.write_str(&element(comment)))
+    }
+}
+
+impl FromHashFragment for Anchor {
+    fn from_hash_fragment(hash: &str) -> Self {
+        Self(of_element(hash))
+    }
+}
+
 impl Route {
     pub const fn first(workspace: String) -> Self {
         Self::Inbox { workspace }
+    }
+
+    pub fn issue(workspace: String, issue: String) -> Self {
+        Self::IssuePage {
+            workspace,
+            issue,
+            comment: Anchor::default(),
+        }
     }
 
     pub fn issues(workspace: String, filter: &str) -> Self {

@@ -8,6 +8,7 @@ use crate::history::{Phrase, phrases};
 use crate::markdown::Markdown;
 use crate::options::{Preferences, Switch};
 use crate::platform;
+use crate::route::Anchor;
 use crate::session::Workspace;
 use crate::written::{When, Who};
 
@@ -103,9 +104,37 @@ fn entries(issue: IssueId, comments: &[Comment], history: &[Change]) -> Vec<Entr
     entries
 }
 
-/// `waited` must be oldest-first; scrolls to the first unread comment once loaded.
+/// Scrolls to the comment that the address names once it is loaded, or else to the first of `waited`.
+/// Does so once for each address, so that later changes do not take the reader away.
+fn use_place(details: Details, waited: ReadSignal<Vec<CommentId>>, comment: ReadSignal<Anchor>) {
+    let mut shown = use_signal(|| None::<Anchor>);
+    use_effect(move || {
+        let (named, waited) = (comment(), waited.read());
+        let there = |id: &&CommentId| {
+            let comments = details.comments.read();
+            comments.iter().any(|comment| comment.id == **id)
+        };
+        if let Some(first) = named.0.iter().chain(&*waited).find(there)
+            && shown.replace(Some(named)) != Some(named)
+        {
+            let element = element(*first);
+            if named.0 == Some(*first) {
+                platform::scroll_to(&element);
+            } else {
+                platform::read_from(&element);
+            }
+        }
+    });
+}
+
+/// `waited` are the comments that nobody read yet, oldest first.
 #[component]
-pub fn Trail(issue: IssueId, details: Details, waited: ReadSignal<Vec<CommentId>>) -> Element {
+pub fn Trail(
+    issue: IssueId,
+    details: Details,
+    waited: ReadSignal<Vec<CommentId>>,
+    comment: ReadSignal<Anchor>,
+) -> Element {
     let preferences: Signal<Preferences> = use_context();
     let entries = use_memo(move || {
         let preferences = preferences.read();
@@ -121,18 +150,8 @@ pub fn Trail(issue: IssueId, details: Details, waited: ReadSignal<Vec<CommentId>
         }
         entries
     });
-    let mut shown = use_signal(|| false);
-    use_effect(move || {
-        let there = |waited: &&CommentId| {
-            let comments = details.comments.read();
-            comments.iter().any(|comment| comment.id == **waited)
-        };
-        if let Some(first) = waited.read().iter().find(there)
-            && !shown.replace(true)
-        {
-            platform::read_from(&element(*first));
-        }
-    });
+    use_place(details, waited, comment);
+    let named = comment();
     let newest_first = preferences.read().is_on(Switch::NewestFirst);
     let count = details.comments.read().len();
     let title = match count {
@@ -153,7 +172,7 @@ pub fn Trail(issue: IssueId, details: Details, waited: ReadSignal<Vec<CommentId>
                             CommentItem {
                                 key: "{comment.id}",
                                 issue,
-                                is_new: waited.read().contains(&comment.id),
+                                is_new: named == Anchor(Some(comment.id)) || waited.read().contains(&comment.id),
                                 comment,
                                 details,
                             }

@@ -14,6 +14,7 @@ mod merge;
 mod operating;
 mod paging;
 mod parts;
+mod passages;
 mod people;
 mod project;
 mod retries;

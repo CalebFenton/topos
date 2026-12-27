@@ -1,9 +1,9 @@
 use clap::Args;
-use topos_api::{Found, MatchedIn, Ref, SearchQuery, SimilarQuery};
+use topos_api::{Call, Found, MatchedIn, Ref, SearchPage, SearchQuery, SimilarQuery};
 
 use crate::filter::term;
 use crate::input;
-use crate::output::{Text, quoted};
+use crate::output::{Text, note, quoted};
 use crate::topos::{Done, Topos};
 
 /// Find issues by words and by meaning, closed ones too. It fills the list up to the limit, so the
@@ -52,8 +52,29 @@ impl Search {
             filter,
             limit,
         };
-        topos.list(Found::search(&query), false).await
+        print(topos, Found::search(&query)).await
     }
+}
+
+/// Prints what is found, and says when the server has not read every text yet.
+pub async fn print(topos: &Topos, call: Call<SearchPage>) -> Done {
+    let answer = topos.answer(call).await?;
+    let pending = answer.value["pending_vectors"].as_u64().unwrap_or_default();
+    let is_empty = answer.value["items"].as_array().is_some_and(Vec::is_empty);
+    topos.print(answer, SearchPage::text);
+    if topos.json() {
+        return Ok(());
+    }
+    if is_empty {
+        note("Nothing matches.");
+    }
+    if pending > 0 {
+        note(&format!(
+            "The server has not read {pending} new or changed texts yet: only their words are \
+             found. Search again later."
+        ));
+    }
+    Ok(())
 }
 
 impl From<Which> for SimilarQuery {
@@ -72,13 +93,21 @@ impl From<Which> for SimilarQuery {
     }
 }
 
+impl Text for SearchPage {
+    fn text(&self) -> String {
+        let lines: Vec<_> = self.items.iter().map(Text::text).collect();
+        lines.join("\n")
+    }
+}
+
 impl Text for Found {
     fn text(&self) -> String {
         let snippet = self.snippet.as_deref().map(quoted);
         let snippet = snippet.as_deref().map(str::trim_start);
         let found_in = |place: &str| format!("{place}: {}", snippet.unwrap_or_default());
+        let of = self.comment.map_or("description", |_| "comment");
         let beside = |how: String| match snippet {
-            Some(text) => format!("{how}; description: {text}"),
+            Some(text) => format!("{how}; {of}: {text}"),
             None => how,
         };
         let why = match self.matched_in {

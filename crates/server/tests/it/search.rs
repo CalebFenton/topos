@@ -4,7 +4,7 @@ use topos_api::{Found, MatchedIn, Method, Problem, SearchQuery, SimilarQuery};
 
 use crate::world::{self, Agent, Server};
 
-async fn search(agent: &Agent, q: &str) -> Vec<Found> {
+pub async fn search(agent: &Agent, q: &str) -> Vec<Found> {
     let query = SearchQuery {
         q: q.to_owned(),
         ..SearchQuery::default()
@@ -20,7 +20,7 @@ async fn with_words(agent: &Agent, q: &str) -> Vec<String> {
         .collect()
 }
 
-async fn file(agent: &Agent, title: &str, description: &str) {
+pub async fn file(agent: &Agent, title: &str, description: &str) {
     let new = json!({ "team": "ENG", "title": title, "description": description });
     agent.post("/issues", new).await;
 }
@@ -209,17 +209,17 @@ async fn a_search_follows_the_trash_a_merge_and_a_purge(owner: PgPool) {
     server.store.prune().await.unwrap();
     let left: i64 = sqlx::query_scalar(
         "select (select count(*) from comment_words) + (select count(*) from issue_words)
-              + (select count(*) from issue_vectors)",
+              + (select count(*) from passages) + (select count(*) from passage_vectors)",
     )
     .fetch_one(&server.owner)
     .await
     .unwrap();
-    assert_eq!(left, 2, "the words and the vector of ENG-3");
+    assert_eq!(left, 3, "the words, the passage and the vector of ENG-3");
 }
 
-async fn all_read(server: &Server) {
+pub async fn all_read(server: &Server) {
     for _ in 0..world::TRIES {
-        let unread = "select count(*) from issue_vectors where unread";
+        let unread = "select count(*) from passages where unread";
         let unread: i64 = sqlx::query_scalar(unread)
             .fetch_one(&server.owner)
             .await
@@ -301,10 +301,10 @@ async fn a_duplicate_in_other_words_is_found(owner: PgPool) {
     assert_eq!(similar.items[0].key, "ENG-4");
 
     // A vector that no reading of ENG-3 gives shows that the kept one is compared.
-    let odd = "update issue_vectors set vector = (
-                 select v.vector from issue_vectors v join issues i on i.id = v.issue_id
+    let odd = "update passage_vectors set vector = (
+                 select v.vector from passage_vectors v join issues i on i.id = v.source_id
                  where i.number = 2)
-               where issue_id = (select id from issues where number = 3)";
+               where source_id = (select id from issues where number = 3)";
     sqlx::query(odd).execute(&server.owner).await.unwrap();
     let similar = agent.send(Found::similar(&"ENG-3".into(), &query)).await;
     let nearest = &similar.unwrap().items[0];

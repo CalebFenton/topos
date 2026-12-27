@@ -30,7 +30,7 @@ pub struct IssuesPatch {
     pub set: IssuePatch,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Issues {
     pub items: Vec<Issue>,

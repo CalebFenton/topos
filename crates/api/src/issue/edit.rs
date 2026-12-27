@@ -91,6 +91,7 @@ impl IssueRow {
             completed_at: self.times.completed_at,
             canceled_at: self.times.canceled_at,
             trashed_at: self.trashed_at,
+            similar: Vec::new(),
         })
     }
 

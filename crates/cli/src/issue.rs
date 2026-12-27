@@ -12,7 +12,7 @@ use topos_api::{
 use crate::change::history;
 use crate::filter::{self, Term, filter};
 use crate::input::{self, OrNone, Sure};
-use crate::search::Which;
+use crate::search::{self, Which};
 use crate::topos::{Done, Topos};
 
 /// Read and change issues. The word `issue` may be left out: toposctl get ENG-12.
@@ -30,7 +30,8 @@ pub enum Command {
         #[arg(long, hide = true)]
         comments: bool,
     },
-    /// Create an issue. The same command within a day returns the first issue.
+    /// Create an issue, and print the issues that are most like it. The same command within a day
+    /// returns the first issue.
     #[command(
         override_usage = "toposctl issue create --team KEY -t TITLE [FLAGS]",
         after_help = "  toposctl issue create --team ENG -t \"Login fails\" --label bug -r high --description-file draft.md"
@@ -215,9 +216,7 @@ impl Command {
                 topos.show(Issue::merge(&issue, &MergeIssue { into })).await
             }
             Self::Similar { issue, which } => {
-                topos
-                    .list(Found::similar(&issue, &which.into()), false)
-                    .await
+                search::print(topos, Found::similar(&issue, &which.into())).await
             }
             Self::Versions { issue, version } => match version {
                 None => topos.show(DescriptionVersion::list(&issue)).await,

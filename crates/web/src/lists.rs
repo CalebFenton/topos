@@ -79,7 +79,8 @@ impl Whose {
     }
 }
 
-fn words(filter: &str) -> Vec<&str> {
+/// The terms of a filter, except that one with brackets comes in pieces.
+pub fn words(filter: &str) -> Vec<&str> {
     let (mut in_quotes, mut before) = (false, ' ');
     let ends = |c: char| {
         if c == '"' && before != '\\' {

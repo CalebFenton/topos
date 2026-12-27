@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id as \"id!: topos_api::WorkspaceId\", slug as \"slug!\"\n               from workspaces_with_unread_text()",
+  "query": "select id as \"id!: topos_api::WorkspaceId\", slug as \"slug!\"\n               from workspaces_with_unread_passages()",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       null
     ]
   },
-  "hash": "03723267d28753a076814ac6a1c23c9e7c89ed12d8c32e88c8f6ff54c0a6ea49"
+  "hash": "94902259f1b375e9acd6fc43ce24660d803d320055e9ba0b40c3630f9f6460d3"
 }

@@ -12,6 +12,8 @@ use crate::options::{Preferences, Switch};
 use crate::picker::Field;
 use crate::platform;
 use crate::route::Route;
+use crate::search::why;
+use crate::text_matches;
 use crate::written::date;
 
 #[component]
@@ -37,6 +39,10 @@ pub fn Rows(screen: Screen) -> Element {
                         "Trashed issues are in "
                         Link { to: Route::Trash { workspace: screen.workspace.slug() }, "Trash" }
                         "."
+                    } else if screen.asked.is_waiting() {
+                        "Searching descriptions and comments…"
+                    } else if screen.asked.failed() {
+                        "No matching titles. Could not search descriptions and comments."
                     } else if replica.read().issues().next().is_some() {
                         "No matching issues."
                     } else {
@@ -133,6 +139,7 @@ pub fn Pane(screen: Screen, pane: usize, label: String) -> Element {
                                     place: place - all.start,
                                     current: shown.current() == Some(*issue),
                                     selected: shown.selected().contains(issue),
+                                    why: shown.hit(*issue).and_then(why),
                                     sort: listing.sort,
                                     card: layout == Layout::Board,
                                 }
@@ -200,7 +207,9 @@ fn Cell(
 fn Heading(group: Group) -> Element {
     rsx! {
         div { class: "heading", role: "row",
-            StatusIcon { category: group.category, color: group.color }
+            if !text_matches::is(&group) {
+                StatusIcon { category: group.category, color: group.color }
+            }
             h2 { "{group.name}" }
             span { class: "count", "{grouped(group.count)}" }
         }
@@ -214,6 +223,7 @@ fn IssueLine(
     place: usize,
     current: bool,
     selected: bool,
+    why: Option<String>,
     sort: Sort,
     card: bool,
 ) -> Element {
@@ -284,10 +294,7 @@ fn IssueLine(
                     }
                 }
             }
-            span { class: "title", role: "gridcell",
-                // Disable native link dragging so it does not hijack pointer row drag.
-                Link { to: screen.workspace.route(row), tabindex: -1, draggable: false, "{row.title}" }
-            }
+            Titled { to: screen.route_to(row), title: row.title.clone(), why }
             Labels { screen, issue, labels: labels(&replica, row) }
             Cell {
                 screen,
@@ -305,6 +312,19 @@ fn IssueLine(
                 }
             }
             time { "{day(row, sort)}" }
+        }
+    }
+}
+
+#[component]
+fn Titled(to: Route, title: String, why: Option<String>) -> Element {
+    rsx! {
+        span { class: "title", role: "gridcell",
+            // Disable native link dragging so it does not hijack pointer row drag.
+            Link { to, tabindex: -1, draggable: false, "{title}" }
+            if let Some(why) = why {
+                span { class: "why", "{why}" }
+            }
         }
     }
 }

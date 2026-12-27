@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Call, Category, CommentId, IssueId, Page, Ref};
+use crate::{Call, Category, CommentId, IssueId, Ref};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -11,18 +11,36 @@ pub struct Found {
     pub status: String,
     pub category: Category,
     pub matched_in: MatchedIn,
-    /// Comment ID when `matched_in` is `comment`.
+    /// Comment ID when matched in or via a comment: `matched_in` is `comment`, or `meaning` and a
+    /// comment is nearest.
     pub comment: Option<CommentId>,
     /// Semantic similarity score (1 is identical; `null` for lexical matches). Not a percentage;
     /// responses fill up to `limit` even with distant matches, so inspect titles.
     pub similarity: Option<f32>,
-    /// Single-line excerpt from the description or matching comment; `null` if no description.
+    /// Single-line excerpt from the description or matching comment, from the passage that matched;
+    /// `null` if no description.
     pub snippet: Option<String>,
+}
+
+/// Issues that a search found, best match first. There is no next page.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct SearchPage {
+    pub items: Vec<Found>,
+    /// Always `null`.
+    #[serde(default)]
+    pub next_cursor: Option<String>,
+    /// Latest workspace change sequence when the page was read.
+    pub head: i64,
+    /// Descriptions and comments whose present text is not yet found by meaning, such as after an
+    /// import. While it is not 0, a missing issue may exist.
+    #[serde(default)]
+    pub pending_vectors: u64,
 }
 
 /// Highest-precedence match source: `key` (exact issue key), `title` (all words in title),
 /// `description` (all words across title and description), `comment` (all words across title and
-/// one comment), or `meaning` (vector similarity fallback).
+/// one comment), or `meaning` (vector similarity of a passage of the description or a comment).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -73,11 +91,11 @@ impl Found {
     /// Max characters accepted in `q`; matches the embedding model's effective input window.
     pub const LONGEST: usize = 2000;
 
-    pub fn search(query: &SearchQuery) -> Call<Page<Self>> {
+    pub fn search(query: &SearchQuery) -> Call<SearchPage> {
         Call::get(["search"]).query(query)
     }
 
-    pub fn similar(issue: &Ref, query: &SimilarQuery) -> Call<Page<Self>> {
+    pub fn similar(issue: &Ref, query: &SimilarQuery) -> Call<SearchPage> {
         Call::get(["issues", issue.as_str(), "similar"]).query(query)
     }
 }

@@ -77,8 +77,9 @@ fn attaches(cli: &Cli, shot: &str, log: &str) {
 fn creates_once_with_a_file(cli: &Cli, shot: &str) {
     let create = ["issue", "create", "With a file", "--team", "ENG"];
     let create = [&create[..], &["--attach", shot]].concat();
-    let first = cli.text(&create);
-    assert_eq!(cli.text(&create), first);
+    let line = "ENG-2  Backlog  none  -  With a file";
+    assert!(cli.text(&create).starts_with(line));
+    assert_eq!(cli.text(&create), line);
     assert_eq!(files(cli, "ENG-2").len(), 1);
     std::fs::write(shot, [PNG, b"!"].concat()).unwrap();
     assert!(cli.text(&create).starts_with("ENG-3 "));

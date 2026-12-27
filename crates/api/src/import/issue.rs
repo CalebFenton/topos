@@ -53,6 +53,7 @@ impl ImportIssue {
             canceled_at,
             trashed_at,
             url: _,
+            similar: _,
         } = issue;
         let relations = relations(&key, blocks, duplicate_of, related);
         // Export project and milestone by ID so they survive renames.

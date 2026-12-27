@@ -10,7 +10,7 @@ const GLOBAL: [&str; 4] = ["sessions", "sign_in_codes", "users", "workspaces"];
 /// Tables without the `logged` trigger: per-user tables use `record_own`,
 /// settings are admin-only, `files` logs its trash and erasure but no upload,
 /// and `pull_requests` logs via its issue links.
-const UNLOGGED: [&str; 18] = [
+const UNLOGGED: [&str; 20] = [
     "changes",
     "comment_words",
     "favorites",
@@ -23,6 +23,8 @@ const UNLOGGED: [&str; 18] = [
     "issue_vectors",
     "issue_words",
     "notifications",
+    "passage_vectors",
+    "passages",
     "pull_requests",
     "subscriptions",
     "team_keys",
@@ -31,12 +33,14 @@ const UNLOGGED: [&str; 18] = [
     "webhooks",
 ];
 
-/// UUID `*_id` columns intentionally without foreign keys because rows outlive their targets.
-const NOT_REFERENCES: [&str; 4] = [
+/// UUID `*_id` columns intentionally without foreign keys because rows outlive their targets, or
+/// because the column is generated from others that have them (`passages.source_id`).
+const NOT_REFERENCES: [&str; 5] = [
     "changes.issue_id",
     "changes.object_id",
     "changes.team_id",
     "idempotency_keys.credential_id",
+    "passages.source_id",
 ];
 
 /// Unique indexes not prefixed with `workspace_id` because tokens are looked up before workspace resolution.

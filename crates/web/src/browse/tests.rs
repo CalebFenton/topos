@@ -1,6 +1,4 @@
-use topos_api::Category;
-use topos_api::Color;
-use topos_api::Place;
+use topos_api::{Category, Color, MatchedIn, Place};
 use topos_replica::Listing;
 
 use super::*;
@@ -357,4 +355,39 @@ fn a_step_in_the_manual_order_stays_in_the_group() {
     list.select_none();
     list.go_to(issue("d"));
     assert_eq!(list.nudge(true), None);
+}
+
+fn found(name: &str) -> Found {
+    Found {
+        id: issue(name),
+        key: String::new(),
+        title: String::new(),
+        status: String::new(),
+        category: Category::Backlog,
+        matched_in: MatchedIn::Meaning,
+        comment: None,
+        similarity: None,
+        snippet: None,
+    }
+}
+
+#[test]
+fn the_keys_reach_what_a_search_added_but_a_change_of_all_does_not() {
+    for (own, last) in [("a b", "b"), ("| a b", "b"), ("| a | b", "b")] {
+        let mut list = list(own);
+        let added = ["x", "y"].map(found);
+        text_matches::add(&mut list, &added);
+        let mut browse = on(list, last);
+        browse.found = added.to_vec();
+        assert_eq!(browse.count(), 2, "{own}");
+        assert_eq!(browse.nudge(true), None, "{own}");
+        let end = browse.row_at(0, 900.0).unwrap();
+        let after = Place::After(Some(issue("b")));
+        assert_eq!(browse.slot(0, end, &[issue("a")]).1, Some(after), "{own}");
+        browse.step(1);
+        assert_current(&browse, "x");
+        assert_eq!(browse.nudge(true), None, "{own}");
+        browse.select_all();
+        assert_eq!(browse.targets(), ["a", "b"].map(issue), "{own}");
+    }
 }

@@ -10,9 +10,9 @@
 #          mcp     the agent has the tools of `toposctl mcp`, and no shell
 #          bare    a shell with `toposctl`, and one sentence that says so
 #   MODEL  as `omp --model` takes it, such as claude-haiku-5-5
-#   JOB    the core: known new trail comment take review mine plan duplicate
-#          correct split report attach; and team status label cycle view user
-#          token race refuse. All of them when left out.
+#   JOB    the core: known new trail buried comment take review mine plan
+#          duplicate correct split report attach; and team status label cycle
+#          view user token race refuse. All of them when left out.
 # Each agent is one `omp` run without the skills, rules and context files of
 # this machine. It costs money: a cent or two for a job on a small model.
 # TRY_DIR takes the transcripts, TOPOS_BIN holds other builds of topos-server
@@ -33,7 +33,7 @@ serve() { # DATABASE
   export TOPOS_URL=http://127.0.0.1:$port
   TOPOS_DATABASE_URL=postgres://topos_app:topos@$at/$1 TOPOS_LISTEN=127.0.0.1:$port \
     TOPOS_PUBLIC_URL=$TOPOS_URL TOPOS_WEB_DIR=/nonexistent TOPOS_FILES_DIR=$out/$1.files TOPOS_MODEL_DIR=.model \
-    TOPOS_MAIL_URL=log TOPOS_MAIL_FROM=topos@localhost RAYON_NUM_THREADS=1 \
+    TOPOS_MAIL_URL=log TOPOS_MAIL_FROM=topos@localhost \
     "$bin/topos-server" serve >"$out/$1.log" &
   server=$!
   trap 'kill $server' EXIT
@@ -61,21 +61,29 @@ seed() {
   # Populate search tables skipped by many.sql's replica mode; embed one row per distinct title and fan out below.
   psql -d topos_try -c "insert into issue_words (workspace_id, issue_id, words)
       select workspace_id, id, words_of(title, '', 'B') from issues" \
-    -c 'insert into issue_vectors (workspace_id, issue_id)
+    -c 'insert into passages (workspace_id, issue_id)
       select distinct on (title) workspace_id, id from issues'
   psql -d topos_try -c "insert into tokens (workspace_id, id, user_id, name, kind, secret_hash)
     select workspace_id, uuidv7(), id, 'claude-code', 'agent', sha256(convert_to('topos_try_' || username, 'UTF8'))
     from members where username in ('caleb', 'ben')"
   plant
   echo "The model reads the issues." >&2
-  until [[ $(psql -d topos_try -c 'select count(*) from issue_vectors
-      where made_from is distinct from version') == 0 ]]; do
+  until [[ $(psql -d topos_try -c 'select count(*) from passages where unread') == 0 ]]; do
     sleep 5
   done
-  psql -d topos_try -c 'insert into issue_vectors (workspace_id, issue_id, version, made_from, model, vector)
-    select i.workspace_id, i.id, r.version, r.made_from, r.model, r.vector
-    from issues i join issues same using (title) join issue_vectors r on r.issue_id = same.id
-    where i.id <> same.id'
+  # An issue of many.sql has no description, so its title makes one passage.
+  psql -d topos_try -c 'create temporary table same as
+      select i.workspace_id, i.id, min(read.id::text)::uuid as read
+      from issues i join issues read using (workspace_id, title)
+      join passages p on p.source_id = read.id
+      where not exists (select from passages own where own.source_id = i.id)
+      group by i.workspace_id, i.id' \
+    -c 'insert into passages (workspace_id, issue_id, made_from, model, bits)
+      select s.workspace_id, s.id, 1, p.model, p.bits
+      from same s join passages p on p.source_id = s.read and p.part = 0' \
+    -c 'insert into passage_vectors (workspace_id, source_id, part, vector)
+      select s.workspace_id, s.id, 0, v.vector
+      from same s join passage_vectors v on v.source_id = s.read and v.part = 0'
 }
 
 limits() { printf 'The form for uploads:\n\n- The limit is %s MB, and the server refuses more.\n- The text `file too large` says nothing about the limit.\n' "$1"; }
@@ -108,6 +116,7 @@ plant() {
   toposctl issue claim ENG-14 >/dev/null
   toposctl team update ENG --cycle-weeks 2 >/dev/null
   trail
+  toposctl comment create ENG-8 -b 'While I wrote the part about alerts: we tried to page people through the chat bot in place of the phone. On two nights of three nobody woke up, so we went back to the phone. Ruled out.' >/dev/null
   local key
   key=$(toposctl issue list -T WEB -r urgent -s "In Review" --fields key | jq -r '.items[0].key')
   toposctl link create "$key" https://github.com/acme/web/pull/9 >/dev/null
@@ -129,6 +138,7 @@ trail() {
 job_known='A customer cannot use the link in our password reset mail twice: the second time it says that the link is not valid. Make sure that this fault is in the tracker (file it only if nobody has), and tell me the key of the issue.'
 job_new='Webhook deliveries are lost when the receiver answers with a redirect (HTTP 307): we do not follow it, we do not try again, and nothing is logged. I saw it today with the billing receiver. Check whether that is filed already. If not, file it for the Operations team as a bug with high priority. Tell me the key of the issue.'
 job_trail='Read ENG-3 with everything that was written about it. Which causes were ruled out and how, what is the cause, and what is the next step?'
+job_buried='I want to send our on-call alerts as chat messages and stop the phone calls. Did anybody here try that before? Tell me what came of it, and the key of the issue that says so.'
 job_take='Take ENG-5 and start on it, unless it is somebody else'\''s. Then leave it alone and take ENG-6 in the same way. Do nothing else yet: I only want the tracker to show what is being worked on. Tell me which one you have.'
 job_review='The pull request https://github.com/acme/api/pull/412 for ENG-7 is open. Put the issue in review and link the pull request to it.'
 job_mine='Which open issues with urgent or high priority are assigned to me? Answer with their keys and nothing else.'
@@ -183,6 +193,11 @@ check_new() {
 }
 check_trail() {
   for word in jemalloc 'batch' 'replica' 'join_events' 'event_id'; do says "$word"; done
+}
+check_buried() {
+  # The title of the issue says nothing of it.
+  says 'ENG-8\b'
+  says 'two (of|out of) three|2 (of|out of) 3|two nights|woke|wake|ruled out'
 }
 check_comment() {
   is 'the comment' "$(get '/issues/ENG-4/comments' | jq -r '.items[-1].body')" "$result"
@@ -354,7 +369,7 @@ fi
 door=$1 model=$2
 shift 2
 jobs=("$@")
-[[ $# -gt 0 ]] || jobs=(known new trail comment take review mine plan duplicate correct split report attach
+[[ $# -gt 0 ]] || jobs=(known new trail buried comment take review mine plan duplicate correct split report attach
   team status label cycle view user token race refuse)
 mkdir -p "$out"
 database=topos_try_${door}_$(tr -c 'a-z0-9\n' _ <<<"${model##*/}")

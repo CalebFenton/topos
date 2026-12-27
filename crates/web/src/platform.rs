@@ -395,6 +395,13 @@ pub fn reveal(id: &str) {
     }
 }
 
+pub fn scroll_to(id: &str) {
+    if let Some(element) = element(id) {
+        element.scroll_into_view();
+    }
+}
+
+/// Leaves an element that is in view where it is.
 pub fn read_from(id: &str) {
     if let Some(element) = element(id) {
         let place = element.get_bounding_client_rect();

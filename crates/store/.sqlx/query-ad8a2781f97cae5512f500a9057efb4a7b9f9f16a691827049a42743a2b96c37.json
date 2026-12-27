@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select forget_other_models($1)",
+  "query": "select forget_passages_of_other_models($1)",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "forget_other_models",
+        "name": "forget_passages_of_other_models",
         "type_info": "Void",
         "origin": "Expression"
       }
@@ -19,5 +19,5 @@
       null
     ]
   },
-  "hash": "60920092d9f5b46cc0eb64270856e109ba75ae44db951975b5497c93ecd24fda"
+  "hash": "ad8a2781f97cae5512f500a9057efb4a7b9f9f16a691827049a42743a2b96c37"
 }

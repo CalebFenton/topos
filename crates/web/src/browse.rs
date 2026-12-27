@@ -7,8 +7,10 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use topos_api::{IssueId, Layout};
+use topos_api::{Found, IssueId, Layout};
 use topos_replica::{Group, List, Row};
+
+use crate::text_matches;
 
 /// Overscan rows rendered beyond each viewport edge for fast scrolling.
 const BEYOND: usize = 12;
@@ -16,6 +18,8 @@ const BEYOND: usize = 12;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Browse {
     list: List,
+    /// What the last group of `list` shows, if that is the one of `text_matches`.
+    pub found: Vec<Found>,
     /// Cursor tracked by ID, not index, so remote row shifts do not retarget it.
     current: Option<IssueId>,
     /// Row index of `current`, or its last index after leaving the list so navigation resumes there.
@@ -48,6 +52,23 @@ struct Changed {
 impl Browse {
     pub const fn list(&self) -> &List {
         &self.list
+    }
+
+    /// Where the rows end that the filter matches by itself.
+    fn own(&self) -> usize {
+        let last = self.list.groups.last();
+        let found = last.filter(|group| text_matches::is(group));
+        found.map_or(self.list.rows.len(), |group| group.start)
+    }
+
+    /// How many issues the filter matches by itself.
+    pub fn count(&self) -> usize {
+        self.list.issues() - self.found.len()
+    }
+
+    /// The search result behind a row that the filter does not match by itself.
+    pub fn hit(&self, issue: IssueId) -> Option<&Found> {
+        self.found.iter().find(|one| one.id == issue)
     }
 
     pub const fn current(&self) -> Option<IssueId> {
@@ -270,8 +291,9 @@ impl Browse {
         self.stand(to, issue);
     }
 
+    /// Leaves out what the filter does not match by itself: a change of all must not reach further.
     pub fn select_all(&mut self) {
-        self.selected = issues(&self.list.rows).collect();
+        self.selected = issues(&self.list.rows[..self.own()]).collect();
     }
 
     pub fn select_none(&mut self) -> bool {

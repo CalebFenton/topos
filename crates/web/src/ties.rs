@@ -11,7 +11,7 @@ use crate::markdown::live;
 use crate::overlay::{Above, Commands};
 use crate::picker::plain;
 use crate::platform;
-use crate::search::use_search;
+use crate::search::{Hit, use_search};
 use crate::session::Workspace;
 use crate::written::{When, Who};
 
@@ -41,7 +41,7 @@ pub fn TieTo(issue: IssueId, tie: Tie) -> Element {
     let commands: Commands = use_context();
     let workspace: Workspace = use_context();
     let search = use_search();
-    let pick = move |other: IssueId| {
+    let pick = move |Hit { issue: other, .. }| {
         commands.close();
         match tie {
             Tie::Merge => commands.show(Above::Merge { issue, into: other }),
@@ -65,7 +65,7 @@ pub fn TieTo(issue: IssueId, tie: Tie) -> Element {
             search,
             find: move |words: String| {
                 let mut found = search.find(&words);
-                found.retain(|choice| choice.value != issue);
+                found.retain(|choice| choice.value.issue != issue);
                 found
             },
             onpick: pick,

@@ -1,6 +1,8 @@
 use dioxus::prelude::*;
 use topos_api::filter::Clock;
-use topos_api::{Favorite, FieldError, Filter, IssueId, IssuePatch, Layout, Place, Sort};
+use topos_api::{
+    Favorite, FieldError, Filter, Found, IssueId, IssuePatch, IssueRow, Layout, Place, Sort,
+};
 use topos_replica::{Address, Group, List, Listing, Replica};
 
 use crate::board::Board;
@@ -17,7 +19,9 @@ use crate::picker::{Field, Picker};
 use crate::platform;
 use crate::route::Route;
 use crate::rows::Rows;
+use crate::search::{Asked, use_asked};
 use crate::session::Workspace;
+use crate::text_matches;
 use crate::views::{NameView, Naming};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -25,6 +29,8 @@ pub struct Screen {
     pub workspace: Workspace,
     pub browse: Signal<Browse>,
     pub address: ReadSignal<Address>,
+    /// The search for the words of the filter in more than the titles.
+    pub asked: Asked,
     asking: Signal<Option<Asking>>,
     pub drag: Signal<Option<Drag>>,
     pub naming: Signal<Option<Naming>>,
@@ -101,8 +107,35 @@ impl Screen {
     pub fn open(self, issue: IssueId) {
         let replica = self.workspace.replica.peek();
         if let Some(row) = replica.issue(issue) {
-            navigator().push(self.workspace.route(row));
+            navigator().push(self.route_to(row));
         }
+    }
+
+    /// Leads to the comment that the search matched, if it was one.
+    pub fn route_to(self, row: &IssueRow) -> Route {
+        let browse = self.browse.peek();
+        let comment = browse.hit(row.id).and_then(|one| one.comment);
+        self.workspace.route_at(row, comment)
+    }
+
+    /// The matches to show below the rows of `own`, the filter of `listing`.
+    fn found(self, replica: &Replica, listing: &Listing, own: &Filter) -> Vec<Found> {
+        let Some(query) = self.asked.query() else {
+            return Vec::new();
+        };
+        let found = self.asked.last().unwrap_or_else(|| {
+            // Back from an issue the rows are there before the answer, so the cursor finds its row.
+            let browse = self.browse.peek();
+            let is_same = self.asked.is_waiting() && browse.list().listing == *listing;
+            if is_same {
+                browse.found.clone()
+            } else {
+                Vec::new()
+            }
+        });
+        let rest = query.filter.as_deref().unwrap_or_default();
+        read_filter(replica, rest)
+            .map_or_default(|rest| text_matches::beside(replica, &query, found, own, &rest))
     }
 
     fn change(mut self, issues: &[IssueId], change: &IssuePatch) {
@@ -301,23 +334,25 @@ pub fn read_filter(replica: &Replica, text: &str) -> Result<Filter, Vec<FieldErr
     replica.filter(text, clock)
 }
 
-#[component]
-pub fn IssueList(address: ReadSignal<Address>) -> Element {
-    let workspace: Workspace = use_context();
-    let preferences: Signal<Preferences> = use_context();
-    let mut browse: Signal<Browse> = use_context();
-    let commands: Commands = use_context();
-    let mut asking = use_signal(|| None);
-    let mut wrong = use_signal(Vec::new);
-    let screen = Screen {
-        workspace,
-        browse,
-        address,
-        asking,
-        drag: use_signal(|| None),
-        naming: use_signal(|| None),
-    };
+/// The search for the words of the filter. A board has a column for each status and none for these.
+fn use_text_search(workspace: Workspace, address: ReadSignal<Address>) -> Asked {
+    use_asked(move || {
+        let replica = workspace.replica.read();
+        let listing = address.read().listing(replica.names());
+        if listing.layout == Layout::Board || !workspace.is_loaded() {
+            return None;
+        }
+        text_matches::query(&listing.filter, |text| read_filter(&replica, text).ok())
+    })
+}
 
+/// Keeps `Browse` at what the address, the replica and the search say.
+fn use_list(screen: &Screen, mut wrong: Signal<Vec<FieldError>>) {
+    let preferences: Signal<Preferences> = use_context();
+    let screen = *screen;
+    let Screen {
+        workspace, browse, ..
+    } = screen;
     use_effect(move || {
         let listing = screen.listing();
         let row_height = match listing.layout {
@@ -336,19 +371,45 @@ pub fn IssueList(address: ReadSignal<Address>) -> Element {
             listing: listing.clone(),
             ..List::default()
         };
-        let list = match &filter {
-            Ok(filter) => List::new(&replica, &listing, filter),
-            Err(_) => empty,
+        let (mut list, found) = match &filter {
+            Ok(filter) => (
+                List::new(&replica, &listing, filter),
+                screen.found(&replica, &listing, filter),
+            ),
+            Err(_) => (empty, Vec::new()),
         };
+        text_matches::add(&mut list, &found);
         let errors = filter.err().unwrap_or_default();
         if *wrong.peek() != errors {
             wrong.set(errors);
         }
         let follow = preferences.peek().is_on(Switch::FollowIssue);
+        let mut browse = browse;
         let mut browse = browse.write();
         browse.set_row_height(row_height);
+        browse.found = found;
         browse.show(list, follow);
     });
+}
+
+#[component]
+pub fn IssueList(address: ReadSignal<Address>) -> Element {
+    let workspace: Workspace = use_context();
+    let browse: Signal<Browse> = use_context();
+    let commands: Commands = use_context();
+    let mut asking = use_signal(|| None);
+    let wrong = use_signal(Vec::new);
+    let screen = Screen {
+        workspace,
+        browse,
+        address,
+        asked: use_text_search(workspace, address),
+        asking,
+        drag: use_signal(|| None),
+        naming: use_signal(|| None),
+    };
+
+    use_list(&screen, wrong);
     use_effect(move || {
         commands.comes_from(Route::Issues {
             workspace: workspace.slug(),

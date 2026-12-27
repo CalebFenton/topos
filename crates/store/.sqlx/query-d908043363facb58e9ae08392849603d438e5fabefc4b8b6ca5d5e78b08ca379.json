@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select i.title, v.model as \"model?\", v.vector::text as \"vector?\"\n           from issues i left join issue_vectors v on v.issue_id = i.id and not v.unread\n           where i.id = $1",
+  "query": "select i.title, p.model as \"model?\", v.vector::text as \"vector?\"\n           from issues i\n           left join passages p on p.source_id = i.id and p.part = 0 and not p.unread\n           left join passage_vectors v on v.source_id = p.source_id and v.part = p.part\n           where i.id = $1",
   "describe": {
     "columns": [
       {
@@ -20,7 +20,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "issue_vectors",
+            "table": "passages",
             "name": "model"
           }
         }
@@ -43,5 +43,5 @@
       null
     ]
   },
-  "hash": "9e490c5de17af9a4161eb028f98fe632e19e330fe6b3a1dff9bd194b6a0a4f63"
+  "hash": "d908043363facb58e9ae08392849603d438e5fabefc4b8b6ca5d5e78b08ca379"
 }

@@ -306,16 +306,14 @@ fn favorite(
         ObjectKind::Issue => {
             let issue = replica.issue(IssueId(of.id))?;
             let key = replica.key_of(issue);
-            let to = Route::IssuePage {
-                workspace: names.workspace.slug.clone(),
-                issue: key.clone(),
-            };
+            let to = Route::issue(names.workspace.slug.clone(), key.clone());
             let status = names.status_of(issue.status_id)?;
             Some(Line {
                 name: format!("{key} {}", issue.title),
                 sign: Sign::Status(status.category, status.color.clone()),
                 waits: 0,
-                here: *route == to,
+                // At one of its comments too.
+                here: matches!(route, Route::IssuePage { issue, .. } if *issue == key),
                 to,
             })
         }

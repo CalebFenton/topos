@@ -8,6 +8,7 @@ mod mcp;
 mod nouns;
 mod planning;
 mod search;
+mod similar;
 #[path = "../../../server/tests/it/world.rs"]
 #[expect(dead_code, reason = "the server's own tests use the rest")]
 mod world;
@@ -563,7 +564,8 @@ fn moves_and_trashes(cli: &Cli) {
     let create = ["issue", "create", "Short", "--team", "PLAN"];
     let made = cli.text(&create);
     cli.text(&["issue", "delete", keys(&made)[0]]);
-    assert_eq!(cli.text(&create), format!("{made}  (in the trash)"));
+    let line = made.lines().next().unwrap();
+    assert_eq!(cli.text(&create), format!("{line}  (in the trash)"));
     cli.text(&["issue", "restore", "PLAN-1"]);
     assert_eq!(cli.text(&listed).lines().count(), 2);
 

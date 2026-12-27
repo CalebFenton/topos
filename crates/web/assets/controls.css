@@ -453,6 +453,42 @@ dialog.ask {
   }
 }
 
+/* Issues close to another one or to the words of a filter, and what they are there for */
+
+:is(.item, .issue) .why {
+  flex: 1;
+  min-width: 30%;
+  overflow: hidden;
+  color: var(--soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.similar .title:has(+ .why) {
+  flex: 0 1 auto;
+}
+
+.issue .title:has(.why) {
+  display: flex;
+  gap: 12px;
+}
+
+@media (width < 860px) {
+  .similar .item {
+    flex-wrap: wrap;
+
+    > a {
+      flex-basis: 100%;
+    }
+  }
+
+  /* Too narrow to say anything, and too long a way to the comments. */
+  :is(.item, .issue) .why,
+  .reading .similar li:nth-child(n + 4) {
+    display: none;
+  }
+}
+
 /* Dialogs that make something */
 
 :is(.create, .sheet) {
@@ -485,10 +521,24 @@ dialog.ask {
     margin: -4px -4px -4px auto;
   }
 
-  .title {
+  > .title {
     padding: 8px 12px;
     font-size: 16px;
     font-weight: 600;
+  }
+
+  /* Tab goes from the title to the description, and to the issues between them last. */
+  > .text-box {
+    order: 1;
+  }
+
+  .similar {
+    padding: 0 12px;
+
+    h3 {
+      color: var(--soft);
+      font: inherit;
+    }
   }
 
   .chips {
