@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Run Playwright tests against the latest `dx` web build and TOPOS_BIN (default
-# target/debug), recreating database `topos_e2e`. Arguments go to Playwright;
-# pass `many` first to seed 100,000 issues and run many.ts instead.
+# target/debug), recreating database `topos_e2e`. Each test makes its own workspace.
+# Arguments go to Playwright, or begin with one of these:
+#   many  measures the list with 100,000 issues (many.ts)
+#   look  saves pictures of the screens in LOOK_DIR, default target/e2e/look (look.ts)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bin=$(realpath "${TOPOS_BIN:-target/debug}")
@@ -12,13 +14,7 @@ psql=(docker compose exec -T postgres psql -qU postgres -v ON_ERROR_STOP=1)
 
 "${psql[@]}" -c 'drop database if exists topos_e2e with (force)' -c 'create database topos_e2e'
 "$bin/topos-server" migrate
-TOPOS_TOKEN=$("$bin/topos-server" create-workspace \
-  --slug e2e --name E2E --email ann@example.com --username ann --person 'Ann Okafor')
-export TOPOS_TOKEN TOPOS_URL=http://127.0.0.1:$port
-# Seed Ann's agent token directly: the API only allows browser sessions to create tokens.
-export TOPOS_AGENT_TOKEN=topos_e2e_agent
-"${psql[@]}" -d topos_e2e -c "insert into tokens (workspace_id, id, user_id, name, kind, secret_hash)
-  select workspace_id, uuidv7(), user_id, 'claude-code', 'agent', sha256('$TOPOS_AGENT_TOKEN') from tokens"
+export TOPOS_URL=http://127.0.0.1:$port TOPOS_SERVER=$bin/topos-server TOPOS_CLI=$bin/toposctl
 rm -rf target/e2e/files
 mkdir -p target/e2e
 TOPOS_DATABASE_URL=postgres://topos_app:topos@$postgres/topos_e2e \
@@ -33,17 +29,6 @@ until curl -sf "$TOPOS_URL/ready" >/dev/null; do
   sleep 0.1
 done
 
-export TOPOS_CLI=$bin/toposctl
-issues=24
-[[ ${1:-} != many ]] || issues=1
-"$TOPOS_CLI" team create ENG Engineering >/dev/null
-jq -n --argjson issues "$issues" '[range(1; $issues + 1) | {
-  team: "ENG",
-  title: "Issue number \(.)",
-  status: ["Todo", "In Progress", "In Review", "Backlog", "Done", "Canceled"][. % 6],
-  priority: ["none", "high", "medium", "low", "urgent"][. % 5]
-}]' | "$TOPOS_CLI" issue create-many -
-
 cd e2e
 ./install
 # The lock file also pins the browser. A new install removes the stamp with node_modules.
@@ -51,15 +36,26 @@ cd e2e
   npx playwright install --only-shell chromium
   touch node_modules/.browser
 }
-if [[ ${1:-} == many ]]; then
+case ${1:-} in
+many)
+  TOPOS_TOKEN=$("$TOPOS_SERVER" create-workspace \
+    --slug e2e --name E2E --email ann@example.com --username ann --person 'Ann Okafor')
+  export TOPOS_TOKEN
+  "$TOPOS_CLI" team create ENG Engineering >/dev/null
   "${psql[@]}" -d topos_e2e <many.sql
   node many.ts
-else
-  npx playwright test "$@" || {
-    status=$?
-    # The next run writes a new server.log.
-    cp ../target/e2e/server.log ../target/e2e/last-failed-server.log
-    echo "The log of the server is kept in target/e2e/last-failed-server.log." >&2
-    exit "$status"
-  }
-fi
+  exit
+  ;;
+look)
+  shift
+  export LOOK_DIR=${LOOK_DIR:-$PWD/../target/e2e/look}
+  ;;
+esac
+npx playwright test "$@" || {
+  status=$?
+  # The next run writes a new server.log.
+  cp ../target/e2e/server.log ../target/e2e/last-failed-server.log
+  echo "The log of the server is kept in target/e2e/last-failed-server.log." >&2
+  exit "$status"
+}
+[[ -z ${LOOK_DIR:-} ]] || echo "The pictures are in $LOOK_DIR."

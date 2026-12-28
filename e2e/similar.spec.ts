@@ -1,41 +1,36 @@
 import { type Page, expect } from "@playwright/test";
-import { active, current, open, row, topos } from "./page";
-import { test } from "./sign-in";
-
-async function create(title: string, ...fields: string[]) {
-  const answer = await topos("issue", "create", title, "--team", "ENG", "--new", ...fields);
-  return answer.match(/ENG-\d+/)![0];
-}
+import { active, current, description, open, row } from "./page";
+import { type Workspace, test } from "./workspace";
 
 /** Waits until the model has read `key`, some time after a write. `words` are not all in the issue. */
-async function readByModel(key: string, words: string) {
-  await expect.poll(() => topos("search", words), { timeout: 60_000 }).toContain(key);
+async function readByModel({ ann }: Workspace, key: string, words: string) {
+  const found = async () => {
+    const { items } = await ann.get(`search?query=${encodeURIComponent(words)}`);
+    return items.map((item: { key: string }) => item.key);
+  };
+  await expect.poll(found, { timeout: 60_000 }).toContain(key);
 }
 
 /** An issue whose last comment but one says `words`, far below the first screen. */
-async function discussed(title: string, words: string) {
-  const key = await create(title);
+async function discussed({ ann }: Workspace, title: string, words: string) {
+  const key = await ann.issue(title);
   const filler = "One line\n\nand another\n\nand a third";
-  for (let n = 1; n <= 8; n++) await topos("comment", "create", key, `${filler} ${n}`);
-  await topos("comment", "create", key, words);
-  await topos("comment", "create", key, filler);
+  for (let n = 1; n <= 8; n++) await ann.comment(key, `${filler} ${n}`);
+  await ann.comment(key, words);
+  await ann.comment(key, filler);
   return key;
 }
 
 const similar = (page: Page) => page.getByRole("region", { name: "Similar issues" });
 const dialog = (page: Page) => page.getByRole("dialog", { name: "New issue" });
 const title = (page: Page) => dialog(page).getByRole("textbox", { name: "Title" });
-const description = (page: Page) => dialog(page).getByRole("textbox", { name: "Description" });
 const option = (page: Page, key: string) => page.getByRole("option").filter({ hasText: key });
 const filter = (page: Page) => page.getByRole("combobox", { name: "Filter" });
 
-test("a draft shows the issue that says the same, and is there after a look at it", async ({ page }) => {
-  const key = await create(
-    "Login link expires too early",
-    "--description",
-    "The link in the email is dead after one minute.",
-  );
-  await readByModel(key, "sign-in mail stops working too soon");
+test("a draft shows the issue that says the same, and is there after a look at it", async ({ page, workspace }) => {
+  const text = { description: "The link in the email is dead after one minute.", status: "Todo" };
+  const key = await workspace.ann.issue("Login link expires too early", text);
+  await readByModel(workspace, key, "sign-in mail stops working too soon");
   await open(page, active);
   await page.keyboard.press("c");
   await page.keyboard.type("Si");
@@ -59,14 +54,16 @@ test("a draft shows the issue that says the same, and is there after a look at i
   await expect(page.locator(".message a")).toBeFocused();
 });
 
-test("an issue offers what is similar, and one click ties the two", async ({ page }) => {
-  const key = await create("The printer jams on thick paper");
-  const same = await create("Thick paper gets stuck in the printer");
-  const other = await create("Heavy paper blocks the printer tray");
-  const child = await create("Printer paper jam sensor", "--parent", key);
-  const near = () => topos("issue", "similar", key);
+test("an issue offers what is similar, and one click ties the two", async ({ page, workspace }) => {
+  const [key, same, other] = await workspace.ann.issues(
+    { title: "The printer jams on thick paper" },
+    { title: "Thick paper gets stuck in the printer" },
+    { title: "Heavy paper blocks the printer tray" },
+  );
+  const child = await workspace.ann.issue("Printer paper jam sensor", { parent: key });
+  const near = async () => JSON.stringify(await workspace.ann.get(`issues/${key}/similar`));
   for (const issue of [same, other, child]) await expect.poll(near, { timeout: 60_000 }).toContain(issue);
-  await page.goto(`/e2e/issue/${key}`);
+  await page.goto(`issue/${key}`);
   await expect(similar(page)).toContainText(same);
   await expect(similar(page)).toContainText(other);
   await expect(similar(page)).not.toContainText(child);
@@ -86,12 +83,15 @@ test("an issue offers what is similar, and one click ties the two", async ({ pag
   await expect(page.locator("#field-status")).toHaveText("Canceled");
 });
 
-test("the palette shows similar issues below a command, and leads to the comment that matched", async ({ page }) => {
-  const near = await create("Deleted items never leave the bin");
-  await readByModel(near, "trash");
+test("the palette shows similar issues below a command, and leads to the comment that matched", async ({
+  page,
+  workspace,
+}) => {
+  const near = await workspace.ann.issue("Deleted items never leave the bin");
+  await readByModel(workspace, near, "trash");
   const words = "The altimeter drifts in the cold.";
-  const key = await discussed("Readings are wrong", words);
-  await open(page, active);
+  const key = await discussed(workspace, "Readings are wrong", words);
+  await open(page);
   await page.keyboard.press("Control+k");
   await page.keyboard.type("trash");
   await expect(option(page, near)).toContainText("Similar");
@@ -119,10 +119,10 @@ test("the palette shows similar issues below a command, and leads to the comment
   await expect(page.locator(".comment", { hasText: "third 7" })).toBeInViewport({ ratio: 1 });
 });
 
-test("the words of a filter find what no title says", async ({ page }) => {
+test("the words of a filter find what no title says", async ({ page, workspace }) => {
   const words = "The gyroscope wobbles at night.";
-  const key = await discussed("Bearings are off", words);
-  await open(page, "/e2e/issues?group=none");
+  const key = await discussed(workspace, "Bearings are off", words);
+  await open(page, "issues?group=none");
   await filter(page).fill("gyroscope wobbles");
   await expect(page.locator(".heading h2")).toHaveText("Related & text matches");
   await expect(row(page, key)).toContainText(`Comment: ${words}`);
@@ -146,7 +146,7 @@ test("the words of a filter find what no title says", async ({ page }) => {
   await expect(page.getByText("No matching issues.")).toBeVisible();
   await filter(page).fill('"gyroscope wobbles"');
   await expect(page.locator(".issue")).toHaveCount(1);
-  await topos("issue", "edit", key, "--title", "The gyroscope wobbles");
+  await workspace.ann.edit(key, { title: "The gyroscope wobbles" });
   await expect(page.locator(".heading")).toHaveCount(0);
   await expect(page.locator("header .count")).toHaveText("1");
 });

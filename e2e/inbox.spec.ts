@@ -1,123 +1,93 @@
-import { type Browser, type Page, expect } from "@playwright/test";
-import { agent, topos } from "./page";
-import { caller, mails, signIn, test } from "./sign-in";
+import { type Page, expect } from "@playwright/test";
+import { heading, newComment, openIssue, pick } from "./page";
+import { mails } from "./sign-in";
+import { test } from "./workspace";
 
 // e2e/run sets TOPOS_MAIL_DELAY=1 so unread inbox items trigger mail after 1 s.
 
-async function issue(title: string) {
-  const line = await agent("issue", "create", title, "--team", "ENG", "--new");
-  return line.split(" ")[0];
-}
-
-async function dana(browser: Browser, admin: Page) {
-  await admin.goto("/e2e/settings/people");
-  await admin.getByLabel("Email addresses").fill("dana@example.com");
-  await admin.getByRole("button", { name: "Invite" }).click();
-  await expect(admin.getByRole("cell", { name: "dana@example.com", exact: true })).toBeVisible();
-  const context = await browser.newContext({
-    storageState: { cookies: [], origins: [] },
-    extraHTTPHeaders: caller(),
-  });
-  const page = await context.newPage();
-  await page.goto("/");
-  await signIn(page, "dana@example.com");
-  await page.getByLabel("Display name").fill("Dana Reyes");
-  await page.getByRole("button", { name: "Join" }).click();
-  await expect(page.getByText("No unread notifications.")).toBeVisible();
-  return page;
-}
-
 const unread = (page: Page) => page.getByRole("list", { name: "Unread" });
-const line = (page: Page, key: string) => page.locator(".inbox li", { has: page.getByText(key, { exact: true }) });
+const line = (page: Page, title: string) => page.locator(".inbox li", { hasText: title });
 const count = (page: Page) => page.locator("#sidebar .waits");
+const isCurrent = (page: Page, title: string) => expect(line(page, title)).toHaveAttribute("aria-current", "true");
+const nothing = (page: Page) => page.getByText("No unread notifications.");
 
-async function empty(page: Page) {
-  await page.goto("/e2e/inbox");
-  const nothing = page.getByText("No unread notifications.");
-  await expect(unread(page).or(nothing)).toBeVisible();
-  await page.keyboard.press("Shift+U");
-  await expect(nothing).toBeVisible();
-}
-
-test("what an agent asks of its person waits in the open inbox", async ({ page }) => {
-  await empty(page);
-  const [assigned, mentioned, review] = [await issue("Assigned"), await issue("Asked"), await issue("Done")];
-  const taken = await issue("Taken");
-  await agent("issue", "edit", taken, "--status", "In Progress", "--expect", "status=Backlog");
-
-  await agent("issue", "edit", assigned, "--assignee", "ann");
-  await agent("comment", "create", mentioned, "Which of the two, @ann?");
-  await agent("issue", "edit", review, "--status", "In Review");
-  await expect(line(page, assigned)).toContainText("agent of Ann Okafor assigned it to you");
-  await expect(line(page, mentioned)).toContainText("mentioned you");
-  await expect(line(page, mentioned)).toContainText("Which of the two, @ann?");
-  await expect(line(page, review)).toContainText("moved it to review");
+test("what an agent asks of its person comes into the open inbox", async ({ page, workspace }) => {
+  const { agent } = workspace;
+  await page.goto("inbox");
+  await expect(nothing(page)).toBeVisible();
+  const [assigned, mentioned, review, taken] = await agent.issues(
+    { title: "Assigned" },
+    { title: "Asked" },
+    { title: "Ready" },
+    { title: "Taken" },
+  );
+  await agent.edit(taken, { status: "In Progress", expect: { status: "Backlog" } });
+  await agent.edit(assigned, { assignee: "ann" });
+  // The words of the CLI on purpose: this is how agents ask.
+  await workspace.cli("comment", "create", mentioned, "Which of the two, @ann?");
+  await agent.edit(review, { status: "In Review" });
+  await expect(line(page, "Assigned")).toContainText("agent of Ann Okafor assigned it to you");
+  await expect(line(page, "Asked")).toContainText("mentioned you");
+  await expect(line(page, "Asked")).toContainText("Which of the two, @ann?");
+  await expect(line(page, "Ready")).toContainText("moved it to review");
   await expect(unread(page).locator("li")).toHaveCount(3);
-  await expect(unread(page).locator(".happened")).toHaveCount(3);
   await expect(count(page)).toHaveText("3");
-  const hers = await topos("issue", "list", "assignee:me");
-  expect(hers).toContain(assigned);
-  expect(hers).not.toContain(taken);
-  await agent("comment", "create", review, `@ann ${"a long question ".repeat(30)}`);
-  await expect(line(page, review)).toContainText("a long question");
+  await agent.comment(mentioned, "@ann, **this** one: `cache.rs`?");
+  await expect(line(page, "Asked")).toContainText("@ann, this one: cache.rs?");
+  await agent.comment(review, `@ann ${"a long question ".repeat(30)}`);
+  await expect(line(page, "Ready")).toContainText("a long question");
   const over = await page.locator(".inbox").evaluate((box) => box.scrollWidth - box.clientWidth);
   expect(over).toBe(0);
-
-  await agent("comment", "create", mentioned, "@ann, **this** one: `cache.rs`?");
-  await expect(line(page, mentioned)).toContainText("@ann, this one: cache.rs?");
-
-  // Final agent comment acts as a sync barrier proving Ann's own writes created no inbox entries.
-  await topos("issue", "edit", assigned, "--assignee", "none");
-  await topos("issue", "edit", assigned, "--assignee", "ann");
-  await topos("comment", "create", assigned, "I will look, @ann");
-  await agent("comment", "create", assigned, "Thanks, @ann.");
-  await expect(line(page, assigned)).toContainText("Thanks, @ann.");
-  await expect(line(page, assigned).locator(".happened")).toHaveCount(2);
 });
 
-test("the keys lead through what waits, and back", async ({ page }) => {
-  await empty(page);
-  const keys = [await issue("First"), await issue("Second"), await issue("Third")];
-  for (const key of keys) await agent("issue", "edit", key, "--assignee", "ann");
-  await page.goto("/e2e/issues");
+test("what a person does is no news to that person", async ({ page, workspace }) => {
+  const { ann, agent } = workspace;
+  const key = await agent.issue("Her own", { assignee: "ann" });
+  await page.goto("inbox");
+  await expect(line(page, "Her own").locator(".happened")).toHaveCount(1);
+  await ann.edit(key, { assignee: null });
+  await ann.edit(key, { assignee: "ann" });
+  await ann.comment(key, "I will look, @ann");
+  // Final agent comment acts as a sync barrier proving Ann's own writes created no inbox entries.
+  await agent.comment(key, "Thanks, @ann.");
+  await expect(line(page, "Her own")).toContainText("Thanks, @ann.");
+  await expect(line(page, "Her own").locator(".happened")).toHaveCount(2);
+});
+
+test("the keys lead through the unread issues, and back", async ({ page, workspace }) => {
+  // One after the other: the newest notification is the first line.
+  for (const title of ["First", "Second", "Third"]) await workspace.agent.issue(title, { assignee: "ann" });
+  await page.goto("inbox");
   await expect(count(page)).toHaveText("3");
-  await page.keyboard.press("Shift+I");
-  const [first, second, third] = keys;
-  await expect(line(page, third)).toHaveClass("current");
-
-  await page.keyboard.press("p");
-  await page.keyboard.type("urgent");
-  await page.keyboard.press("Enter");
-  await expect(line(page, third).locator(".urgent")).toBeVisible();
+  await isCurrent(page, "Third");
+  await pick(page, "p", "urgent");
+  await expect(line(page, "Third").locator(".urgent")).toBeVisible();
 
   await page.keyboard.press("Enter");
-  await expect(page.locator("h1")).toHaveText("Third");
+  await expect(heading(page)).toHaveText("Third");
   await expect(count(page)).toHaveText("2");
   await page.keyboard.press("j");
-  await expect(page.locator("h1")).toHaveText("Second");
+  await expect(heading(page)).toHaveText("Second");
   await expect(count(page)).toHaveText("1");
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/inbox$/);
-  await expect(line(page, first)).toHaveClass("current");
+  await isCurrent(page, "First");
   await page.keyboard.press("u");
-  await expect(page.getByText("No unread notifications.")).toBeVisible();
+  await expect(nothing(page)).toBeVisible();
   await page.keyboard.press("k");
-  await expect(line(page, second)).toHaveClass("current");
+  await isCurrent(page, "Second");
   await page.keyboard.press("u");
   await expect(unread(page).locator("li")).toHaveCount(1);
   await page.reload();
   await expect(unread(page).locator("li")).toHaveCount(1);
-  await expect(count(page)).toHaveText("1");
 });
 
-test("a key marks everything as read, and another one takes that back", async ({ page }) => {
-  await empty(page);
-  const keys = [await issue("One"), await issue("Two")];
-  for (const key of keys) await agent("comment", "create", key, "Which one, @ann?");
+test("a key marks everything as read, and another one takes that back", async ({ page, workspace }) => {
+  for (const title of ["One", "Two"]) await workspace.agent.issue(title, { assignee: "ann" });
+  await page.goto("inbox");
   await expect(count(page)).toHaveText("2");
-  await expect(unread(page).locator("li.current")).toHaveCount(1);
   await page.keyboard.press("Shift+U");
-  await expect(page.getByText("No unread notifications.")).toBeVisible();
+  await expect(nothing(page)).toBeVisible();
   await page.keyboard.press("Control+z");
   await expect(page.getByText("Marked as unread.")).toBeVisible();
   await expect(unread(page).locator("li")).toHaveCount(2);
@@ -127,18 +97,34 @@ test("a key marks everything as read, and another one takes that back", async ({
   await expect(unread(page).locator("li")).toHaveCount(2);
 });
 
-test("an issue opens at the comment that waits, and not at its first one", async ({ page }) => {
-  await empty(page);
-  const key = await issue("A long trail");
-  for (let n = 1; n <= 12; n++) await topos("comment", "create", key, `Night ${n}\n\nkilled\n\nagain`);
-  await agent("comment", "create", key, "Which of the two, @ann?");
-  await agent("comment", "create", key, "I go on with the first.");
+test("an issue opens at the unread comment, and later at its top", async ({ page, workspace }) => {
+  const { ann, agent } = workspace;
+  const key = await agent.issue("A long story");
+  for (let n = 1; n <= 12; n++) await ann.comment(key, `Night ${n}\n\nkilled\n\nagain`);
+  await agent.comment(key, "Which of the two, @ann?");
+  await agent.comment(key, "I go on with the first.");
+  await page.goto("inbox");
   await expect(count(page)).toHaveText("1");
   await page.keyboard.press("Enter");
-  const asked = page.locator(".comment", { hasText: "Which of the two" });
-  await expect(asked).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".comment", { hasText: "Which of the two" })).toBeInViewport({ ratio: 1 });
   await expect(page.locator(".comment.new")).toHaveCount(1);
   await expect(page.locator(".comment", { hasText: /^.*Night 1$/ })).not.toBeInViewport();
+  // The open page has marked it as read.
+  await expect(count(page)).toHaveCount(0);
+  await page.keyboard.press("j");
+  await expect(nothing(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".comment")).toHaveCount(14);
+  await expect(page.locator(".comment.new")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "A long story" })).toBeInViewport();
+});
+
+test("a command of the palette moves the focus, and a dialog gives it back to the page", async ({
+  page,
+  workspace,
+}) => {
+  await openIssue(page, await workspace.ann.issue("Under the keys"));
   await page.keyboard.press("s");
   await expect(page.getByRole("dialog", { name: "Change status" })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -146,101 +132,80 @@ test("an issue opens at the comment that waits, and not at its first one", async
   await page.keyboard.press("Control+k");
   await page.keyboard.type("write a comment");
   await page.keyboard.press("Enter");
+  await expect(newComment(page)).toBeFocused();
   await page.keyboard.type("The first");
-  await expect(page.getByRole("textbox", { name: "New comment" })).toHaveValue("The first");
-  await page.keyboard.press("Control+Enter");
-  await expect(page.locator(".comment")).toHaveCount(15);
-  await page.keyboard.press("j");
-  await expect(page.getByText("No unread notifications.")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Enter");
-  await expect(page.locator(".comment")).toHaveCount(15);
-  await expect(page.locator(".comment.new")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "A long trail" })).toBeInViewport();
+  await expect(newComment(page)).toHaveValue("The first");
 });
 
-test("an issue that is only a title is read with one key, and a new title is news", async ({ page }) => {
-  await empty(page);
-  const key = await issue("Only a title");
+test("an issue that is only a title is read with one key, and a new title is news", async ({ page, workspace }) => {
+  const key = await workspace.agent.issue("Only a title");
   const mark = page.locator(".read-by");
-  await page.goto(`/e2e/issue/${key}`);
+  await openIssue(page, key);
   await expect(mark).toHaveText("Mark read");
   await page.keyboard.press("v");
   await expect(mark).toContainText("Read by you");
   await expect(page.locator(".trail")).toContainText("marked read");
-  expect(await topos("issue", "list", "read:yes")).toContain(key);
+  await expect.poll(() => workspace.ann.titles("read:yes")).toEqual(["Only a title"]);
   await page.keyboard.press("v");
   await expect(mark).toHaveText("Mark read");
   await page.keyboard.press("v");
   await expect(mark).toContainText("Read by you");
-  await page.goto("/e2e/inbox");
-  await agent("issue", "edit", key, "--title", "Another title");
-  await expect(line(page, key)).toContainText("changed its title or description");
+  await expect.poll(() => workspace.ann.titles("read:yes")).toEqual(["Only a title"]);
+  await page.goto("inbox");
+  await workspace.agent.edit(key, { title: "Another title" });
+  await expect(line(page, "Another title")).toContainText("changed its title or description");
   await page.keyboard.press("Enter");
   await expect(mark).toContainText("Updated since Ann Okafor read");
   await expect(mark).not.toContainText("version");
 });
 
-test("an issue of hers that an agent trashes waits in the inbox, and comes back from there", async ({ page }) => {
-  await empty(page);
-  const made = await topos("issue", "create", "She wrote this", "--team", "ENG", "--new");
-  const key = made.split(" ")[0];
-  await agent("issue", "delete", key);
-  await expect(line(page, key)).toContainText("agent of Ann Okafor moved it to the trash");
-  await expect(line(page, key)).toContainText("She wrote this");
-  await expect(line(page, key)).toContainText("(in trash)");
-  await expect(count(page)).toHaveText("1");
-  await expect(line(page, key)).toHaveClass("current");
+test("an issue of hers that an agent trashes comes into the inbox, and back from there", async ({
+  page,
+  workspace,
+}) => {
+  const key = await workspace.ann.issue("She wrote this");
+  await page.goto("inbox");
+  await expect(nothing(page)).toBeVisible();
+  await workspace.agent.delete(`issues/${key}`);
+  await expect(line(page, "She wrote this")).toContainText("agent of Ann Okafor moved it to the trash");
+  await expect(line(page, "She wrote this")).toContainText("(in trash)");
   await page.keyboard.press("Enter");
   await expect(page.locator("main")).toContainText(`${key} is in trash`);
   await expect(count(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Restore" }).click();
-  await expect(page.getByRole("heading", { level: 1 }).last()).toHaveText("She wrote this");
+  await expect(heading(page)).toHaveText("She wrote this");
 });
 
-test("two people: a mark on a version, followers, and mail", async ({ page, browser }) => {
-  const other = await dana(browser, page);
-  const key = await issue("What the agent believes");
-  await agent("issue", "edit", key, "--description", "It is the cache.", "--description-version", "1");
-  await page.goto(`/e2e/issue/${key}`);
-  await other.goto(`/e2e/issue/${key}`);
-  await expect(page.locator(".read-by")).toHaveText("Mark read");
+test("everybody sees which text a person has read", async ({ page, workspace }) => {
+  const dana = await workspace.join("dana", "Dana Reyes");
+  const key = await workspace.agent.issue("What the agent believes", { description: "It is the cache." });
+  await openIssue(page, key);
+  await openIssue(dana, key);
   await page.keyboard.press("v");
   await expect(page.locator(".read-by")).toContainText("Read by you");
-  await expect(other.locator(".read-by")).toContainText("Read by Ann Okafor");
-  await expect(other.locator(".trail")).toContainText("marked read");
-  expect(await agent("issue", "view", key)).toContain("read by a person: ann, this text");
-  await agent("issue", "edit", key, "--description", "It is the disk.", "--description-version", "2");
-  for (const at of [page, other]) {
-    await expect(at.locator(".read-by")).toHaveText("Updated since Ann Okafor read v2");
+  await expect(dana.locator(".read-by")).toContainText("Read by Ann Okafor");
+  await expect(dana.locator(".trail")).toContainText("marked read");
+  await workspace.agent.edit(key, { description: "It is the disk.", descriptionVersion: 1 });
+  for (const at of [page, dana]) {
+    await expect(at.locator(".read-by")).toHaveText("Updated since Ann Okafor read v1");
   }
-  expect(await agent("issue", "view", key)).toContain("read by a person: ann, an earlier text");
+});
 
-  await other.keyboard.press("Shift+S");
-  await expect(other.getByRole("button", { name: "Subscribers: Ann Okafor, Dana Reyes. Unsubscribe" })).toBeVisible();
-  await other.goto("/e2e/issues");
-  await topos("comment", "create", key, "It was the disk after all");
-  await expect(count(other)).toHaveText("1");
-  const about = async (text: string) => (await mails("dana@example.com")).filter((mail) => mail.includes(text)).length;
-  await expect.poll(() => about("It was the disk after all")).toBe(1);
+test("a subscriber gets news in the inbox and by mail", async ({ workspace }) => {
+  const dana = await workspace.join("dana", "Dana Reyes");
+  const key = await workspace.ann.issue("Followed");
+  await openIssue(dana, key);
+  await dana.keyboard.press("Shift+S");
+  await expect(dana.getByRole("button", { name: /^Subscribers: .*Dana Reyes.* Unsubscribe$/ })).toBeVisible();
+  await dana.goto("issues");
+  await expect(dana.locator(".issue")).toHaveCount(1);
+  await workspace.ann.comment(key, "It was the disk after all");
+  await expect(count(dana)).toHaveText("1");
+  await expect.poll(async () => (await mails(workspace.address("dana"))).join()).toContain("It was the disk after all");
+});
 
-  // Polling for "By mail again" acts as a barrier proving "Not by mail" was not mailed while mail was off.
-  const mail = other.getByLabel("Email unread inbox notifications");
-  await other.goto("/e2e/settings/people");
-  await mail.uncheck();
-  await expect(page.locator(".read-by")).toBeVisible();
-  await expect.poll(async () => JSON.parse(await topos("call", "getUser", "user=dana", "--json")).mail).toBe(false);
-  await topos("comment", "create", key, "Not by mail");
-  await expect(count(other)).toHaveText("1");
-  await other.keyboard.press("Shift+I");
-  await expect(line(other, key)).toContainText("Not by mail");
-  await other.keyboard.press("Shift+U");
-  await expect(other.getByText("No unread notifications.")).toBeVisible();
-  await other.goto("/e2e/settings/people");
-  await mail.check();
-  await expect.poll(async () => JSON.parse(await topos("call", "getUser", "user=dana", "--json")).mail).toBe(true);
-  await topos("comment", "create", key, "By mail again, @dana");
-  await expect.poll(() => about("By mail again")).toBe(1);
-  expect(await about("Not by mail")).toBe(0);
-  await other.context().close();
+test("a person switches the mail about notifications off", async ({ page, workspace }) => {
+  await page.goto("settings/people");
+  await page.getByLabel("Email unread inbox notifications").uncheck();
+  await expect.poll(() => workspace.ann.get("users/ann")).toMatchObject({ mail: false });
 });

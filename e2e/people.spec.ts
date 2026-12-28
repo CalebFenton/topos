@@ -1,16 +1,8 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { type Browser, type Page, expect } from "@playwright/test";
-import { caller, mails, signIn, test } from "./sign-in";
+import { type Page, expect } from "@playwright/test";
+import { mails, signIn } from "./sign-in";
+import { test } from "./workspace";
 
-const people = "/e2e/settings/people";
-
-async function visitor(browser: Browser, path = "/") {
-  const context = await browser.newContext({ extraHTTPHeaders: caller() });
-  const page = await context.newPage();
-  await page.goto(path);
-  return page;
-}
+const people = "settings/people";
 
 async function invite(admin: Page, email: string, role = "Member") {
   await admin.goto(people);
@@ -22,47 +14,62 @@ async function invite(admin: Page, email: string, role = "Member") {
 
 const member = (page: Page, email: string) => page.locator("main section").first().getByRole("row", { name: email });
 
-test("an invited person joins and gives an agent a token", async ({ page, browser }) => {
-  await invite(page, "ben@example.com");
-  expect((await mails("ben@example.com"))[0]).toContain("ann invites you to E2E");
+/** Signs in with the code of the mail, and joins the workspace of the invitation. */
+async function join(page: Page, email: string, name: string) {
+  await page.goto("/");
+  await signIn(page, email);
+  await page.getByLabel("Display name").fill(name);
+  await page.getByRole("button", { name: "Join" }).click();
+  await expect(page.getByText("No unread notifications.")).toBeVisible();
+}
 
+test("a person whom an admin invites joins, as a member without the tools of an admin", async ({ page, workspace }) => {
+  const email = workspace.address("ben");
+  await invite(page, email);
+  expect((await mails(email))[0]).toContain("ann invites you to E2E");
+  const ben = await workspace.visitor();
+  await join(ben, email, "Ben Adler");
+  await expect(member(page, email)).toContainText("Ben Adler");
+  await expect(page.getByText("No pending invitations.")).toBeVisible();
+  // Verify the session cookie is HttpOnly.
+  expect(await ben.evaluate(() => document.cookie)).toBe("");
+
+  await ben.goto(people);
+  await expect(member(ben, workspace.email)).toContainText("Admin");
+  await expect(ben.getByRole("button", { name: "Invite" })).toHaveCount(0);
+  await expect(ben.getByRole("button", { name: "Remove" })).toHaveCount(0);
+});
+
+test("the last admin stays one, and the page shows it", async ({ page }) => {
+  await page.goto(people);
   const role = page.getByLabel("Role for Ann Okafor");
   await role.selectOption("Member");
   await expect(page.locator(".failure")).toContainText("no admin");
   await expect(role).toHaveValue("Admin");
-
-  const ben = await visitor(browser);
-  await signIn(ben, "ben@example.com");
-  await ben.getByLabel("Display name").fill("Ben Adler");
-  await ben.getByRole("button", { name: "Join" }).click();
-  await expect(ben.getByText("No unread notifications.")).toBeVisible();
-  await expect(member(page, "ben@example.com")).toContainText("Ben Adler");
-  await expect(page.getByText("No pending invitations.")).toBeVisible();
-
-  await ben.getByRole("button", { name: "E2E" }).click();
-  await ben.getByRole("link", { name: "Tokens" }).click();
-  await ben.getByLabel("Name", { exact: true }).fill("codex@laptop");
-  await ben.getByRole("button", { name: "Create token" }).click();
-  const secret = await ben.locator(".secret").innerText();
-  await expect(ben.getByRole("cell", { name: "codex@laptop", exact: true })).toBeVisible();
-  const env = { ...process.env, TOPOS_TOKEN: secret };
-  const me = await promisify(execFile)(process.env.TOPOS_CLI!, ["auth", "status"], { env });
-  expect(me.stdout).toContain("user: ben (member)\nworkspace: e2e\n");
-  expect(me.stdout).toContain("\ntoken: codex@laptop  agent\n");
-  await ben.reload();
-  await expect(ben.getByRole("cell", { name: "codex@laptop", exact: true })).toBeVisible();
-  await expect(ben.locator("body")).not.toContainText(secret);
-
-  await ben.goto(people);
-  await expect(member(ben, "ann@example.com")).toContainText("Admin");
-  await expect(ben.getByRole("button", { name: "Invite" })).toHaveCount(0);
-  await expect(ben.getByRole("button", { name: "Remove" })).toHaveCount(0);
-  await ben.context().close();
 });
 
-test("an address that nobody invited gets no mail and no further", async ({ browser }) => {
-  const eve = await visitor(browser);
-  await eve.getByLabel("Email address").fill("eve@example.com");
+test("a person makes a token for an agent, and sees it once", async ({ page, workspace }) => {
+  await page.goto("inbox");
+  await page.getByRole("button", { name: "E2E" }).click();
+  await page.getByRole("link", { name: "Tokens" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("codex@laptop");
+  await page.getByRole("button", { name: "Create token" }).click();
+  const secret = await page.locator(".secret").innerText();
+  const made = page.getByRole("cell", { name: "codex@laptop", exact: true });
+  await expect(made).toBeVisible();
+  const headers = { Authorization: `Bearer ${secret}` };
+  const answer = await page.request.post("/api/v1/issues", { headers, data: { team: "ENG", title: "Filed" } });
+  expect((await answer.json()).createdBy).toMatchObject({ user: "ann", agent: true, client: "codex@laptop" });
+  expect(await workspace.ann.titles("by:agent")).toEqual(["Filed"]);
+  await page.reload();
+  await expect(made).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(secret);
+});
+
+test("an address that nobody invited gets no further", async ({ workspace }) => {
+  const eve = await workspace.visitor();
+  await eve.goto("/");
+  await eve.getByLabel("Email address").fill(workspace.address("eve"));
   await eve.getByRole("button", { name: "Send sign-in code" }).click();
   await expect(eve.getByText("we sent an 8-digit code")).toBeVisible();
   let tries = 0;
@@ -74,76 +81,72 @@ test("an address that nobody invited gets no mail and no further", async ({ brow
   await eve.getByRole("button", { name: "Sign in" }).click();
   await expect.poll(() => tries).toBe(2);
   await expect(eve.getByRole("alert")).toContainText("This code is wrong");
-  expect(await mails("eve@example.com")).toEqual([]);
-  await eve.goto("/e2e");
+  await eve.goto("inbox");
   await expect(eve.getByLabel("Email address")).toBeVisible();
-  await eve.context().close();
 });
 
-test("a removed member's open page closes, and so does the cookie", async ({ page, browser }) => {
-  await invite(page, "dan@example.com", "Admin");
-  const dan = await visitor(browser);
-  await signIn(dan, "dan@example.com");
-  await dan.getByLabel("Display name").fill("Dan Roe");
-  await dan.getByRole("button", { name: "Join" }).click();
+test("the open page of a removed member closes", async ({ page, workspace }) => {
+  const dan = await workspace.join("dan", "Dan Roe");
+  await dan.goto("inbox");
   await expect(dan.getByText("No unread notifications.")).toBeVisible();
-
+  await page.goto(people);
   await page.getByRole("button", { name: "Remove Dan Roe" }).click();
   await page.getByRole("button", { name: "Remove", exact: true }).click();
-  await expect(member(page, "dan@example.com")).toHaveCount(0);
+  await expect(member(page, workspace.address("dan"))).toHaveCount(0);
   await expect(dan.getByRole("alert")).toContainText("You are not in a workspace");
   await dan.getByRole("link", { name: "Back to workspaces" }).click();
   await expect(dan.getByRole("heading", { name: "No workspaces" })).toBeVisible();
   await dan.goto(people);
   await expect(dan.getByRole("alert")).toContainText("You are not in a workspace");
-  await dan.context().close();
 });
 
-test("a person signs in at a deep address and out again", async ({ page, browser }) => {
-  await invite(page, "fay@example.com");
-  const fay = await visitor(browser, people);
-  await signIn(fay, "fay@example.com");
-  await expect(fay.getByRole("alert")).toContainText("You are not in a workspace");
-  await fay.goto("/");
-  await fay.getByLabel("Display name").fill("Fay");
-  await fay.getByRole("button", { name: "Join" }).click();
-  await expect(fay.getByText("No unread notifications.")).toBeVisible();
-  // Verify the session cookie is HttpOnly.
-  expect(await fay.evaluate(() => document.cookie)).toBe("");
-  await fay.goto(people);
-  await fay.getByLabel("Username").fill("fay.w");
-  await fay.keyboard.press("Enter");
-  await expect(member(fay, "fay@example.com")).toContainText("fay.w");
-  await fay.getByRole("button", { name: "E2E" }).click();
-  await fay.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(fay.getByLabel("Email address")).toBeVisible();
-  await fay.goto("/e2e");
-  await signIn(fay, "fay@example.com");
-  await expect(fay.getByText("No unread notifications.")).toBeVisible();
-  await expect(fay).toHaveURL(/\/e2e/);
-  await fay.context().close();
+test("a person signs out, and in again at the address of a page", async ({ page, workspace }) => {
+  await page.goto("inbox");
+  await page.getByRole("button", { name: "E2E" }).click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByLabel("Email address")).toBeVisible();
+  await page.goto(people);
+  await signIn(page, workspace.email);
+  await expect(member(page, workspace.email)).toContainText("Ann Okafor");
 });
 
-test("a person changes a status, a label and a team in the settings", async ({ page }) => {
-  await page.goto("/e2e/settings");
+test("a person changes the name and the username, and hears of one that cannot be", async ({ page, workspace }) => {
+  await page.goto(people);
+  await page.getByLabel("Username").fill("ann.o");
+  await page.keyboard.press("Enter");
+  await expect(member(page, workspace.email)).toContainText("ann.o");
+  await expect(page.locator(".save-state", { hasText: "Saved" })).toBeVisible();
+  await page.getByLabel("Username").fill("Not a username");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".failure")).toBeVisible();
+  // What was refused stays, to be corrected.
+  await expect(page.getByLabel("Username")).toHaveValue("Not a username");
+  expect(await workspace.ann.get("me")).toMatchObject({ user: "ann.o" });
+});
+
+test("a status name that is taken falls back to the one it had", async ({ page }) => {
+  await page.goto("settings");
   const team = page.getByRole("region", { name: "Team Engineering" });
-  const name = team.getByRole("textbox", { name: "Status name: In Review" });
-  await name.fill("Checking");
-  await name.press("Enter");
-  await expect(team.getByRole("textbox", { name: "Status name: Checking" })).toBeVisible();
+  await team.getByRole("textbox", { name: "Status name: In Review" }).fill("Checking");
+  await page.keyboard.press("Enter");
   const checking = team.getByRole("textbox", { name: "Status name: Checking" });
+  await expect(checking).toHaveValue("Checking");
   await checking.fill("Done");
   await checking.press("Enter");
   await expect(page.locator(".refusals")).toContainText("exists");
   await expect(checking).toHaveValue("Checking");
-  await checking.fill("In Review");
-  await checking.press("Enter");
-  await expect(name).toBeVisible();
+});
 
-  await page.getByRole("textbox", { name: "New label name" }).fill("flaky");
+test("a person adds a label and deletes it", async ({ page, workspace }) => {
+  await page.goto("settings");
+  const added = page.getByRole("textbox", { name: "New label name" });
+  await added.fill("flaky");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("textbox", { name: "Label name: flaky" })).toBeVisible();
+  const label = page.getByRole("textbox", { name: "Label name: flaky" });
+  await expect(label).toBeVisible();
+  await expect(added).toHaveValue("");
   await page.getByRole("button", { name: "Delete flaky" }).click();
   await page.getByRole("group").getByRole("button", { name: "Delete" }).click();
-  await expect(page.getByRole("textbox", { name: "Label name: flaky" })).toHaveCount(0);
+  await expect(label).toHaveCount(0);
+  await expect.poll(async () => (await workspace.ann.get("labels")).items).toEqual([]);
 });

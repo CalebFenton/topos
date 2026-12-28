@@ -1,5 +1,6 @@
+import { randomInt } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { type BrowserContext, type Page, expect, test as base } from "@playwright/test";
+import { type BrowserContext, type Page, expect } from "@playwright/test";
 
 /** Mail bodies logged for `to` (oldest first) from ../target/e2e/server.log. */
 export async function mails(to: string): Promise<string[]> {
@@ -15,9 +16,8 @@ async function codes(to: string) {
   return all.filter((mail) => mail.includes("your code to sign in")).map((mail) => mail.slice(0, 8));
 }
 
-/** Unique X-Real-IP per caller to avoid tripping the per-IP sign-in rate limit. */
-let callers = 0;
-export const caller = () => ({ "X-Real-IP": `192.0.2.${++callers}` });
+/** An address of its own for each caller: the server limits the sign-ins from one address. */
+export const caller = () => ({ "X-Real-IP": `10.${randomInt(256)}.${randomInt(256)}.${randomInt(256)}` });
 
 export async function signIn(page: Page, email: string) {
   const before = (await codes(email)).length;
@@ -39,31 +39,3 @@ export async function signedIn(context: BrowserContext, email: string) {
   const answer = await context.request.post("/api/v1/sessions", { data: { id, code }, headers });
   expect(answer.status()).toBe(200);
 }
-
-/** Signed in as Ann with a fresh session per test to stay under per-session rate limits. */
-export const test = base.extend<{ noPageErrors: void }>({
-  /**
-   * Fails a test when any page of any context throws what nothing catches, such as a panic of the
-   * WebAssembly. It closes the page, so that the test ends there and not after a timeout.
-   */
-  noPageErrors: [
-    async ({ browser }, use) => {
-      const errors: Error[] = [];
-      const watch = (context: BrowserContext) => {
-        context.on("weberror", (thrown) => {
-          errors.push(thrown.error());
-          void thrown.page()?.close();
-        });
-      };
-      browser.on("context", watch);
-      await use();
-      browser.off("context", watch);
-      expect(errors, "errors that no code of the page caught").toEqual([]);
-    },
-    { auto: true },
-  ],
-  context: async ({ context }, use) => {
-    await signedIn(context, "ann@example.com");
-    await use(context);
-  },
-});
