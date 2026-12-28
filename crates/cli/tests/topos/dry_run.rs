@@ -1,21 +1,10 @@
-use serde_json::Value;
 use sqlx::PgPool;
 
-use crate::{Cli, world};
+use crate::{Acme, Cli, stderr};
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn a_dry_run_checks_everything_and_saves_nothing(owner: PgPool) {
-    let server = world::Server::start(owner).await;
-    let agent = server.acme().await;
-    agent.issues(["Here", "Other"]).await;
-    let head = agent.head().await;
-    let cli = Cli {
-        login: "/nonexistent".into(),
-        url: server.url.clone(),
-        token: agent.token.clone(),
-    };
-    let script = move || {
-        let dry = |arguments: &[&str]| cli.run(&[arguments, &["--dry-run"]].concat());
+async fn a_dry_run_answers_as_the_write_would_and_saves_nothing(owner: PgPool) {
+    let script = |cli: &Cli| {
         for (line, start) in [
             ("issue create -T ENG -t New", "ENG-3  Backlog  none  -  New"),
             ("issue update ENG-1 --status Done", "ENG-1  Done"),
@@ -31,36 +20,40 @@ async fn a_dry_run_checks_everything_and_saves_nothing(owner: PgPool) {
             ("label create bug", "bug  #6b7280"),
             ("team create OPS Ops", "OPS  Ops"),
             (
-                "status delete In_Review -T ENG",
+                "status delete 'In Review' -T ENG",
                 "Deleted status In Review.",
             ),
+            ("favorite create issue ENG-1", "issue  "),
         ] {
-            let words = line.replace("In_Review", "In\u{1}Review");
-            let words: Vec<_> = words
-                .split(' ')
-                .map(|word| word.replace('\u{1}', " "))
-                .collect();
-            let done = dry(&words.iter().map(String::as_str).collect::<Vec<_>>());
-            let notes = String::from_utf8(done.stderr).unwrap();
+            let done = cli.run(&format!("{line} --dry-run"));
+            let notes = stderr(&done);
             assert_eq!(done.status.code(), Some(0), "{line}: {notes}");
             let text = String::from_utf8(done.stdout).unwrap();
             assert!(text.starts_with(start), "{line}: {text}");
             assert!(notes.contains("saved nothing"), "{line}: {notes}");
         }
-        let json = dry(&["issue", "update", "ENG-1", "-r", "high", "-j"]);
-        assert_eq!(json.stderr, b"");
-        let json: Value = serde_json::from_slice(&json.stdout).unwrap();
-        assert_eq!(
-            (&json["priority"], &json["dryRun"]),
-            (&"high".into(), &true.into())
-        );
-        let call = dry(&["call", "createLabel", "name=bug"]);
-        let call: Value = serde_json::from_slice(&call.stdout).unwrap();
-        assert_eq!(
-            (&call["name"], &call["dryRun"]),
-            (&"bug".into(), &true.into())
-        );
+    };
+    let acme = Acme::with(owner, ["Here", "Other"]).await;
+    let head = acme.agent.head().await;
+    acme.run(script).await;
+    assert_eq!(acme.agent.head().await, head);
+}
 
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_dry_run_in_json_says_so_in_the_object(owner: PgPool) {
+    let script = |cli: &Cli| {
+        let line = "issue update ENG-1 -r high --dry-run";
+        let json = cli.json(line);
+        assert_eq!(json["priority"], "high");
+        assert_eq!(json["dryRun"], true);
+        assert_eq!(cli.run(&format!("{line} -j")).stderr, b"");
+    };
+    Acme::with(owner, ["One"]).await.run(script).await;
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_dry_run_is_refused_as_the_write_would_be(owner: PgPool) {
+    let script = |cli: &Cli| {
         for (line, code, why) in [
             ("issue update ENG-1 --status Dnoe", 3, "Available: Done"),
             (
@@ -68,25 +61,17 @@ async fn a_dry_run_checks_everything_and_saves_nothing(owner: PgPool) {
                 5,
                 "Changed since",
             ),
-            ("file upload Cargo.toml", 2, "does not take --dry-run"),
             (
                 "comment create ENG-1 --attach Cargo.toml",
                 2,
                 "--attach uploads",
             ),
-            (
-                "call createInvitations emails=a@b.test role=member",
-                2,
-                "--dry-run",
-            ),
+            ("file upload Cargo.toml", 2, "does not take --dry-run"),
             ("issue list", 2, "does not take --dry-run"),
         ] {
-            let refused = dry(&line.split(' ').collect::<Vec<_>>());
-            let errors = String::from_utf8(refused.stderr).unwrap();
-            assert_eq!(refused.status.code(), Some(code), "{line}: {errors}");
+            let errors = cli.error(code, &format!("{line} --dry-run"));
             assert!(errors.contains(why), "{line}: {errors}");
         }
     };
-    tokio::task::spawn_blocking(script).await.unwrap();
-    assert_eq!(agent.head().await, head);
+    Acme::with(owner, ["One"]).await.run(script).await;
 }

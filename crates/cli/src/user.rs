@@ -1,10 +1,10 @@
 use clap::{Args, Subcommand};
 use topos_api::{Name, Ref, Role, User, UserPatch, Username};
 
-use crate::input::{self, Expected, Sure};
+use crate::input::{self, Confirm, Expected};
 use crate::login::role_name;
 use crate::output::Text;
-use crate::topos::{Done, Topos};
+use crate::session::{ApiSession, CommandResult};
 
 /// The people of the workspace. A person invites others in the browser.
 #[derive(Subcommand)]
@@ -25,7 +25,7 @@ pub enum Command {
         #[arg(value_parser = input::name)]
         user: Ref,
         #[command(flatten)]
-        sure: Sure,
+        confirm: Confirm,
     },
 }
 
@@ -51,23 +51,23 @@ pub struct Update {
 }
 
 impl Command {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         match self {
-            Self::List => topos.show(User::list()).await,
-            Self::Get { user } => topos.show(User::get(&user)).await,
-            Self::Update(update) => update.run(topos).await,
-            Self::Remove { user, sure } => {
+            Self::List => session.show(User::list()).await,
+            Self::Get { user } => session.show(User::get(&user)).await,
+            Self::Update(update) => update.run(session).await,
+            Self::Remove { user, confirm } => {
                 let what =
                     format!("This takes {user} out of the workspace and stops their tokens.");
-                sure.check(topos.dry_run(), what)?;
-                topos.show(User::remove(&user)).await
+                confirm.check(session.dry_run(), what)?;
+                session.show(User::remove(&user)).await
             }
         }
     }
 }
 
 impl Update {
-    async fn run(self, topos: &Topos) -> Done {
+    async fn run(self, session: &ApiSession) -> CommandResult {
         let Self {
             user,
             name,
@@ -84,7 +84,7 @@ impl Update {
             expect: expect.into(),
         };
         input::changes(&patch, "--name or --role")?;
-        topos.show(User::update(&user, &patch)).await
+        session.show(User::update(&user, &patch)).await
     }
 }
 

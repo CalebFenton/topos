@@ -1,0 +1,91 @@
+topos_search_issues  595 bytes
+  Search issues by words and by meaning, with their comments and closed ones too, best match first. Before you create an issue, search once with the whole draft.
+  query*: {"type":"string","description":"Keywords or draft text (1 to 2,000 characters)."}
+  filter: {"type":"string","description":"Issue list filter (such as `team:ENG -category:canceled`); bare words match titles only."}
+  limit: {"type":"integer","description":"Default: 10 (range 1 to 50)."}
+  fields: {"type":"string"}
+topos_list_similar_issues  410 bytes
+  List the issues that are most like an issue: likely duplicates.
+  issue*: {"type":"string"}
+  filter: {"type":"string","description":"Issue list filter (such as `team:ENG -category:canceled`)."}
+  limit: {"type":"integer","description":"Default: 5 (range 1 to 50)."}
+  fields: {"type":"string"}
+topos_list_issues  1185 bytes
+  List the issues that match a filter, last updated first.
+  filter: {"type":"string","description":"Space-separated conjunction (`or` for alternatives): `assignee:me status:Todo,\"In Review\" -label:bug updated:>-7d login`.\n`field:none` matches empty values; bare words match titles.\nFields: key, team, status, category, priority, assignee, creator, by, read, label,\nparent, project, milestone, cycle, blocked, blocking, link (URL or host such as `github.com`),\ncreated, updated, completed, closed, due, estimate, trashed.\n`read:no` matches issues whose current title or description no person has marked as read."}
+  view: {"type":"string","description":"Saved view to apply; uses the view's sort when `sort` is omitted."}
+  sort: {"type":"string","enum":["-updated","updated","-created","created","-completed","completed","-due","due","priority","-priority","estimate","-estimate","rank","-rank"]}
+  limit: {"type":"integer","description":"Default: 50 (range 1 to 200)."}
+  cursor: {"type":"string","description":"`nextCursor` from the previous page."}
+  fields: {"type":"string"}
+topos_get_issue_context  249 bytes
+  Read an issue whole: description, every comment, links, relations, and files.
+  issue*: {"type":"string"}
+  fields: {"type":"string"}
+topos_create_issue  1510 bytes
+  Create an issue. The answer has the nearest issues as `similar`.
+  fields: {"type":"string"}
+  assignee: {"type":["string","null"],"description":"Person the issue waits on (triggers notification)."}
+  blockedBy: {"type":"array","items":{"type":"string"},"description":"Issues this one waits on (max 50)."}
+  blocks: {"type":"array","items":{"type":"string"},"description":"Issues waiting on this one (max 50)."}
+  cycle: {"type":["string","null"],"description":"Cycle number within `team`, `active`, or `next`."}
+  description: {"type":["string","null"],"description":"Markdown, stored as written."}
+  dueDate: {"type":["string","null"],"format":"date"}
+  estimate: {"type":["integer","null"],"description":"Range 0 to 1000."}
+  labels: {"type":"array","items":{"type":"string"},"description":"Label names, such as `bug` for defects (max 50)."}
+  milestone: {"type":["string","null"],"description":"Milestone of the issue's project."}
+  parent: {"type":["string","null"],"description":"Non-trashed issue in any team."}
+  priority: {"type":"string","enum":["urgent","high","medium","low","none"]}
+  project: {"type":["string","null"],"description":"Defaults to the parent issue's project when omitted."}
+  status: {"type":"string","description":"Defaults to the team's `defaultStatus`."}
+  team*: {"type":"string"}
+  title*: {"type":"string","description":"Single-line title (1 to 255 characters, trimmed)."}
+topos_update_issue  2192 bytes
+  Change fields of an issue. A field that you leave out stays, and null clears one. To start work use `topos_claim_issue`.
+  issue*: {"type":"string"}
+  fields: {"type":"string"}
+  addLabels: {"type":"array","items":{"type":"string"}}
+  assignee: {"type":["string","null"],"description":"Person the issue waits on (triggers notification)."}
+  cycle: {"type":["string","null"],"description":"Non-completed cycle number within the team, `active`, or `next`."}
+  description: {"type":["string","null"],"description":"Requires `descriptionVersion` when replacing non-empty text (missing returns 422; stale returns 409 with `current`)."}
+  descriptionEdits: {"type":"array","items":{"type":"object","required":["old","new"],"properties":{"new":{"type":"string","description":"Replacement text; empty string deletes `old`."},"old":{"type":"string","description":"Substring that must occur exactly once in the current description."}}},"description":"Atomic ordered search-and-replace edits (1 to 50)."}
+  descriptionVersion: {"type":"integer","description":"Required with `description` when replacing existing text; acts as an optimistic lock with `descriptionEdits`."}
+  dueDate: {"type":["string","null"],"format":"date"}
+  estimate: {"type":["integer","null"],"description":"Range 0 to 1000."}
+  expect: {"type":"object","description":"Expected current field values in API form, such as `{\"status\": \"Todo\"}`."}
+  milestone: {"type":["string","null"],"description":"Milestone of the issue's project (may be paired with `project` in the same request)."}
+  parent: {"type":["string","null"],"description":"Non-trashed issue in any team that is not a descendant of this issue."}
+  priority: {"type":"string","enum":["urgent","high","medium","low","none"]}
+  project: {"type":["string","null"],"description":"Changing `project` clears `milestone` unless `milestone` is also set."}
+  removeLabels: {"type":"array","items":{"type":"string"}}
+  status: {"type":"string","description":"Status of the issue's team."}
+  title: {"type":"string","description":"Single-line title (1 to 255 characters, trimmed)."}
+topos_claim_issue  285 bytes
+  Take an issue to work on: it moves to the team's first started status. A 409 says that somebody has it: leave it alone.
+  issue*: {"type":"string"}
+  fields: {"type":"string"}
+topos_create_comment  312 bytes
+  Comment on an issue. `@username` tells that person.
+  issue*: {"type":"string"}
+  fields: {"type":"string"}
+  body*: {"type":"string","description":"Non-empty Markdown text, stored as written."}
+topos_create_link  412 bytes
+  Link a URL, such as a pull request, to an issue.
+  issue*: {"type":"string"}
+  fields: {"type":"string"}
+  title: {"type":["string","null"],"description":"Preserves an existing link's title when omitted."}
+  url*: {"type":"string","description":"Normalized `http` or `https` URL (max 2,000 bytes)."}
+topos_add_relation  460 bytes
+  Say how `issue` stands to `relatedIssue`. `duplicate_of` also closes `issue`.
+  issue*: {"type":"string"}
+  relationType*: {"type":"string","enum":["blocks","blocked_by","duplicate_of","duplicated_by","related"]}
+  relatedIssue*: {"type":"string","description":"Key or `id` of the other issue."}
+  fields: {"type":"string"}
+topos_describe_operation  220 bytes
+  Show everything that an operation does and takes, with an example.
+  operation*: {"type":"string"}
+topos_call_operation  1466 bytes
+  Call any other operation of Topos. Look at it with `topos_describe_operation` first when it takes more than the names in the path. The operations: addFavoriteIssue, addFavoriteProject, addFavoriteView, createIssues, createLabel, createMilestone, createProject, createStatus, createTeam, createView, deleteLabel, deleteLink, deleteMilestone, deleteProject, deleteStatus, deleteToken, deleteView, getComment, getCommentVersion, getCycle, getDescriptionVersion, getFile, getFileContent, getGitHub, getIssue, getLabel, getLink, getMe, getMilestone, getProject, getProjectDescriptionVersion, getStatus, getTeam, getToken, getUser, getView, getWorkspace, listChanges, listCommentVersions, listComments, listCycles, listDescriptionVersions, listFavorites, listInvitations, listLabels, listLinks, listMilestones, listNotifications, listProjectDescriptionVersions, listProjects, listStatuses, listTeams, listTokens, listUsers, listViews, mergeIssue, removeFavoriteIssue, removeFavoriteProject, removeFavoriteView, removeRelation, restoreComment, restoreFile, restoreIssue, trashComment, trashFile, trashIssue, updateComment, updateIssues, updateLabel, updateMilestone, updateProject, updateStatus, updateTeam, updateView, uploadFile.
+  operation*: {"type":"string"}
+  arguments: {"type":"object","description":"What the operation takes, in one flat object."}
+all: 9296 bytes

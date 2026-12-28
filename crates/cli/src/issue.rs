@@ -11,9 +11,9 @@ use topos_api::{
 
 use crate::change::history;
 use crate::filter::{self, Term, filter};
-use crate::input::{self, OrNone, Sure};
+use crate::input::{self, Confirm, OrNone};
 use crate::search::{self, Which};
-use crate::topos::{Done, Topos};
+use crate::session::{ApiSession, CommandResult};
 
 /// Read and change issues. The word `issue` may be left out: toposctl get ENG-12.
 #[derive(Subcommand)]
@@ -40,7 +40,8 @@ pub enum Command {
     /// Create up to 50 issues: all or none.
     #[command(
         after_help = "  [{\"ref\":\"api\",\"team\":\"ENG\",\"title\":\"API\"},{\"team\":\"ENG\",\"title\":\"UI\",\"parent\":\"ref:api\",\"blockedBy\":[\"ref:api\"]}]\n\
-                      Field names: toposctl call createIssue --help"
+                      Fields: ref team number title description status priority assignee parent project milestone \
+                      cycle dueDate estimate labels blocks blockedBy. `ref` names an entry for the others."
     )]
     CreateMany {
         /// File with a JSON array of issues; - reads stdin.
@@ -88,7 +89,7 @@ pub enum Command {
         #[arg(long, value_name = "ID", value_parser = input::issue)]
         into: Ref,
         #[command(flatten)]
-        sure: Sure,
+        confirm: Confirm,
     },
     /// Find issues like this one, such as duplicates. For a draft use `search`.
     Similar {
@@ -192,59 +193,69 @@ struct Fields {
 }
 
 impl Command {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         match self {
-            Self::List(list) => list.run(topos).await,
-            Self::Get { issue, comments: _ } => get(topos, &issue).await,
-            Self::Create(create) => create.run(topos).await,
+            Self::List(list) => list.run(session).await,
+            Self::Get { issue, comments: _ } => get(session, &issue).await,
+            Self::Create(create) => create.run(session).await,
             Self::CreateMany { issues, new } => {
                 // Send raw JSON so the server reports per-entry validation errors.
                 let mut call = Issues::create(&NewIssues { issues: Vec::new() });
                 call.body = Some(serde_json::json!({ "issues": issues }));
-                topos.create(call, new, None).await
+                session.create(call, new, None).await
             }
-            Self::Update(update) => update.run(topos).await,
-            Self::Claim { issue } => claim::claim(topos, &issue).await,
+            Self::Update(update) => update.run(session).await,
+            Self::Claim { issue } => claim::claim(session, &issue).await,
             Self::Delete { issue } => {
                 let name = issue.to_string();
-                topos
+                session
                     .done(Issue::trash(&issue), "Trashed", "issue", &name)
                     .await
             }
-            Self::Restore { issue } => topos.show(Issue::restore(&issue)).await,
-            Self::Merge { issue, into, sure } => {
+            Self::Restore { issue } => session.show(Issue::restore(&issue)).await,
+            Self::Merge {
+                issue,
+                into,
+                confirm,
+            } => {
                 let what = format!(
                     "Merging {issue} into {into} cannot be undone. To close it as a duplicate and \
                      keep both: toposctl relation create {issue} duplicate_of {into}\n"
                 );
-                sure.check(topos.dry_run(), what)?;
-                topos.show(Issue::merge(&issue, &MergeIssue { into })).await
+                confirm.check(session.dry_run(), what)?;
+                session
+                    .show(Issue::merge(&issue, &MergeIssue { into }))
+                    .await
             }
             Self::Similar { issue, which } => {
-                search::print(topos, SearchResult::similar(&issue, &which.into())).await
+                search::print(session, SearchResult::similar(&issue, &which.into())).await
             }
             Self::Versions { issue, version } => match version {
-                None => topos.show(DescriptionVersion::list(&issue)).await,
-                Some(version) => topos.view(DescriptionVersion::get(&issue, &version)).await,
+                None => session.show(DescriptionVersion::list(&issue)).await,
+                Some(version) => {
+                    session
+                        .view(DescriptionVersion::get(&issue, &version))
+                        .await
+                }
             },
             Self::Activity { issue } => {
                 // A missing issue is a bad filter to `GET /changes`, and not a 404.
-                let issue = topos.send(&Issue::get(&issue)).await?.key.into();
-                topos.say(&topos_api::Page {
-                    items: history(topos, &issue).await?,
+                let issue = session.send(&Issue::get(&issue)).await?.key.into();
+                session.say(&topos_api::Page {
+                    items: history(session, &issue).await?,
                     next_cursor: None,
                     head: 0,
                 });
                 Ok(())
             }
-            Self::Follow { issue } => topos.show(Followers::follow(&issue, true)).await,
-            Self::Unfollow { issue } => topos.show(Followers::follow(&issue, false)).await,
+            Self::Follow { issue } => session.show(Followers::follow(&issue, true)).await,
+            Self::Unfollow { issue } => session.show(Followers::follow(&issue, false)).await,
         }
     }
 }
 
 impl List {
-    async fn run(self, topos: &Topos) -> Done {
+    async fn run(self, session: &ApiSession) -> CommandResult {
         let Self {
             terms,
             flags,
@@ -262,17 +273,17 @@ impl List {
             limit: limit.or(all.then_some(200)),
             cursor,
         };
-        topos.list(Issue::list(&query), all).await
+        session.list(Issue::list(&query), all).await
     }
 }
 
-async fn get(topos: &Topos, issue: &Ref) -> Done {
-    let context = topos.answer(IssueContext::get(issue)).await?;
-    let history = if topos.json() {
+async fn get(session: &ApiSession, issue: &Ref) -> CommandResult {
+    let context = session.answer(IssueContext::get(issue)).await?;
+    let history = if session.json() {
         Vec::new()
     } else {
-        history(topos, issue).await?
+        history(session, issue).await?
     };
-    topos.print(context, |context| show::whole(context, &history));
+    session.print(context, |context| show::whole(context, &history));
     Ok(())
 }

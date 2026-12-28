@@ -14,10 +14,31 @@ use crate::failure::Failure;
 pub const HOW: &str = "Run: toposctl auth login https://HOST < TOKEN-FILE\n\
                        or set TOPOS_URL and TOPOS_TOKEN.";
 
+/// A token. It goes into a request and into the file of the login, and into no message or log.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn new(token: String) -> Self {
+        Self(token)
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        "[REDACTED]".fmt(f)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Connection {
     pub server: String,
-    pub token: String,
+    pub token: Secret,
     pub source: Source,
 }
 
@@ -39,7 +60,7 @@ impl fmt::Display for Source {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Login {
     pub server: String,
-    pub token: String,
+    pub token: Secret,
 }
 
 fn variable(name: &str) -> Option<String> {
@@ -58,7 +79,7 @@ pub fn named_server() -> Result<Option<String>, Failure> {
 
 impl Connection {
     pub fn find() -> Result<Self, Failure> {
-        let (server, token) = (named_server()?, variable("TOPOS_TOKEN"));
+        let (server, token) = (named_server()?, variable("TOPOS_TOKEN").map(Secret));
         if let (Some(server), Some(token)) = (&server, &token) {
             return Ok(Self {
                 server: server.clone(),
@@ -166,7 +187,34 @@ pub fn origin(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::origin;
+    use super::*;
+
+    #[test]
+    fn a_token_is_in_no_debug_output() {
+        let token = Secret::new("topos_1234".to_owned());
+        let server = "https://topos.test".to_owned();
+        let login = Login {
+            server: server.clone(),
+            token: token.clone(),
+        };
+        let connection = Connection {
+            server: server.clone(),
+            token: token.clone(),
+            source: Source::Environment,
+        };
+        let client = topos_api::Client::new(&server, Some(token.expose().to_owned()));
+        for shown in [
+            format!("{login:?}"),
+            format!("{connection:?}"),
+            format!("{client:?}"),
+        ] {
+            assert!(!shown.contains("1234"), "{shown}");
+            assert!(
+                shown.contains("[REDACTED]") && shown.contains(&server),
+                "{shown}"
+            );
+        }
+    }
 
     #[test]
     fn any_page_names_the_server() {

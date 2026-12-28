@@ -298,7 +298,7 @@ calls='
   | $all[] | select(.role == "assistant") | .content[] | select(.type == "toolCall")
   | ($results[.id] | [.content[]? | select(.type == "text") | .text] | join("\n")) as $text
   | (($results[.id].isError // false) or ($text | test("exit code [1-9]|(^|\n)(toposctl: |error: )"))) as $failed
-  | { failed: $failed, help: (.arguments | tostring | test("--help|toposctl help|toposctl skill|find_operation")),
+  | { failed: $failed, help: (.name + " " + (.arguments | tostring) | test("--help|toposctl help|toposctl skill|describe_operation")),
       call: (if .name == "bash" then .arguments.command else .name + " " + (.arguments | tostring) end),
       size: ($text | length), why: (if $failed then $text[:600] else null end) }'
 

@@ -6,7 +6,7 @@ use topos_api::{CycleSchedule, Field, Name, NewTeam, Ref, Team, TeamKey, TeamPat
 
 use crate::input::{self, Expected, OrNone};
 use crate::output::Text;
-use crate::topos::{Done, Topos};
+use crate::session::{ApiSession, CommandResult};
 
 /// Teams own issue keys, statuses and cycles.
 #[derive(Subcommand)]
@@ -46,7 +46,10 @@ pub struct Update {
     #[arg(long, value_name = "NAME", value_parser = input::name)]
     default_status: Option<Ref>,
     /// Plan in cycles of 1 to 8 weeks; none stops that.
-    #[arg(long, value_name = "N", value_parser = input::or_none(input::number::<u8>))]
+    #[arg(
+        long, alias = "cycles", value_name = "N",
+        value_parser = input::or_none(input::number::<u8>)
+    )]
     cycle_weeks: Option<OrNone<u8>>,
     /// First day of a cycle (default: today).
     #[arg(long, value_name = "DATE", value_parser = input::date, requires = "cycle_weeks")]
@@ -59,21 +62,21 @@ pub struct Update {
 }
 
 impl Command {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         match self {
-            Self::List => topos.show(Team::list()).await,
-            Self::Get { team } => topos.view(Team::get(&team)).await,
+            Self::List => session.show(Team::list()).await,
+            Self::Get { team } => session.view(Team::get(&team)).await,
             Self::Create { key, name } => {
                 let id = Field(None);
-                topos.show(Team::create(&NewTeam { id, key, name })).await
+                session.show(Team::create(&NewTeam { id, key, name })).await
             }
-            Self::Update(update) => update.run(topos).await,
+            Self::Update(update) => update.run(session).await,
         }
     }
 }
 
 impl Update {
-    async fn run(self, topos: &Topos) -> Done {
+    async fn run(self, session: &ApiSession) -> CommandResult {
         let Self {
             team,
             name,
@@ -98,7 +101,7 @@ impl Update {
             expect: expect.into(),
         };
         input::changes(&patch, "--name or --default-status")?;
-        topos.show(Team::update(&team, &patch)).await
+        session.show(Team::update(&team, &patch)).await
     }
 }
 

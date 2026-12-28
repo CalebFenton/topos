@@ -3,7 +3,7 @@ use topos_api::{Cycle, CycleState, Ref};
 
 use crate::input;
 use crate::output::Text;
-use crate::topos::{Done, Topos};
+use crate::session::{ApiSession, CommandResult};
 
 /// The cycles of a team. To plan an issue use issue update --cycle; team update --cycle-weeks turns
 /// them on.
@@ -33,13 +33,13 @@ pub enum Command {
 }
 
 impl Command {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         match self {
             Self::List { bare_team, team } => {
                 let team = team.or(bare_team).expect("clap asks for one of them");
-                topos.show(Cycle::list(&team)).await
+                session.show(Cycle::list(&team)).await
             }
-            Self::Get { cycle, team } => topos.show(Cycle::get(&team, &cycle)).await,
+            Self::Get { cycle, team } => session.show(Cycle::get(&team, &cycle)).await,
         }
     }
 }

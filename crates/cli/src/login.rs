@@ -4,10 +4,10 @@ use clap::Subcommand;
 use serde_json::json;
 use topos_api::{Call, Client, ClientError, Me, ProblemType, Role, Token, TokenKind};
 
-use crate::connection::{Connection, HOW, Login, named_server, origin};
+use crate::connection::{Connection, HOW, Login, Secret, named_server, origin};
 use crate::failure::Failure;
 use crate::output::{line, note};
-use crate::topos::{Done, Options};
+use crate::session::{CommandResult, Options};
 
 /// Sign in, and see who you are.
 #[derive(Subcommand)]
@@ -27,7 +27,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub async fn run(self, options: &Options) -> Done {
+    pub async fn run(self, options: &Options) -> CommandResult {
         match self {
             Self::Login { url } => login(url, options).await,
             Self::Status => status(options).await,
@@ -36,7 +36,11 @@ impl Command {
     }
 }
 
-async fn login(url: Option<String>, options: &Options) -> Done {
+fn client(server: &str, token: &Secret) -> Client {
+    Client::new(server, Some(token.expose().to_owned()))
+}
+
+async fn login(url: Option<String>, options: &Options) -> CommandResult {
     Login::can_be_kept()?;
     let server = match url {
         Some(url) => Some(
@@ -47,8 +51,7 @@ async fn login(url: Option<String>, options: &Options) -> Done {
     };
     let server = server.ok_or_else(|| Failure::usage(format!("Which server? {HOW}")))?;
     let token = read_token(&server)?;
-    let client = Client::new(&server, Some(token.clone()));
-    let me = client.send(&Me::get()).await?;
+    let me = client(&server, &token).send(&Me::get()).await?;
     let file = Login { server, token }.keep();
     let file = file.map_err(|e| Failure::io("The token works and cannot be saved", &e))?;
     let is_person = me.token.as_ref().map(|token| token.kind) == Some(TokenKind::Person);
@@ -68,7 +71,7 @@ async fn login(url: Option<String>, options: &Options) -> Done {
 }
 
 /// Never an argument, because process lists and shell histories show those.
-fn read_token(server: &str) -> Result<String, Failure> {
+fn read_token(server: &str) -> Result<Secret, Failure> {
     let failed = |error: std::io::Error| Failure::io("No token was read", &error);
     let text = if std::io::stdin().is_terminal() {
         note("Make a token of kind `agent` in Topos, on the page Tokens.");
@@ -82,17 +85,17 @@ fn read_token(server: &str) -> Result<String, Failure> {
         "" => Err(Failure::usage(
             "stdin was empty. It takes the token: toposctl auth login URL < TOKEN-FILE",
         )),
-        token => Ok(token.to_owned()),
+        token => Ok(Secret::new(token.to_owned())),
     }
 }
 
-async fn status(options: &Options) -> Done {
+async fn status(options: &Options) -> CommandResult {
     let Connection {
         server,
         token,
         source,
     } = Connection::find()?;
-    let me = Client::new(&server, Some(token)).send(&Me::get()).await?;
+    let me = client(&server, &token).send(&Me::get()).await?;
     if options.json() {
         let status = json!({
             "server": server, "workspace": me.workspace, "user": me.user, "role": me.role,
@@ -112,7 +115,7 @@ async fn status(options: &Options) -> Done {
     Ok(())
 }
 
-async fn logout(options: &Options) -> Done {
+async fn logout(options: &Options) -> CommandResult {
     let say = |text: &str, signed_out: bool| {
         line(&if options.json() {
             json!({ "signedOut": signed_out }).to_string()
@@ -125,9 +128,7 @@ async fn logout(options: &Options) -> Done {
         return Ok(());
     };
     let me: Call<()> = Token::delete(&"me".into());
-    let revoked = Client::new(&login.server, Some(login.token))
-        .send(&me)
-        .await;
+    let revoked = client(&login.server, &login.token).send(&me).await;
     if let Err(ClientError::NoAnswer { .. }) = revoked {
         // Keep the file, so that a retry can still revoke the token.
         return Ok(revoked?);

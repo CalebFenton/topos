@@ -157,7 +157,10 @@ pub struct Rewrite {
     #[arg(long, value_name = "N", value_parser = number::<i32>)]
     pub description_version: Option<i32>,
     /// Change one part of the description; repeatable.
-    #[arg(long, num_args = 2, value_names = ["OLD", "NEW"], allow_hyphen_values = true)]
+    #[arg(
+        long, alias = "description-edits", num_args = 2, value_names = ["OLD", "NEW"],
+        allow_hyphen_values = true
+    )]
     pub replace: Vec<String>,
 }
 
@@ -196,13 +199,13 @@ pub fn changes(patch: &impl serde::Serialize, such_as: &str) -> Result<(), Failu
 
 // Do not use a doc comment here: clap would overwrite the help of commands that flatten this.
 #[derive(Args)]
-pub struct Sure {
+pub struct Confirm {
     /// Needed, because nothing brings it back.
     #[arg(short, long)]
     pub yes: bool,
 }
 
-impl Sure {
+impl Confirm {
     /// A dry run needs no `--yes`.
     pub fn check(&self, dry_run: bool, what: impl std::fmt::Display) -> Result<(), Failure> {
         if self.yes || dry_run {

@@ -1,15 +1,21 @@
 use clap::Subcommand;
-use topos_api::{Color, Label, LabelPatch, Name, NewLabel, Ref};
+use topos_api::{Call, Color, Label, LabelPatch, Name, NewLabel, Ref};
 
-use crate::input::{self, Expected, Sure};
+use crate::input::{self, Confirm, Expected};
 use crate::output::Text;
-use crate::topos::{Done, Topos};
+use crate::session::{ApiSession, CommandResult};
 
 /// The labels of the workspace. To label an issue use issue update --add-label.
 #[derive(Subcommand)]
 pub enum Command {
     /// List the workspace's labels.
     List,
+    /// Show one label.
+    Get {
+        /// Label.
+        #[arg(value_name = "NAME", value_parser = input::name)]
+        label: Ref,
+    },
     /// Create a label.
     Create {
         /// Name.
@@ -38,17 +44,22 @@ pub enum Command {
         #[arg(value_name = "NAME", value_parser = input::name)]
         label: Ref,
         #[command(flatten)]
-        sure: Sure,
+        confirm: Confirm,
     },
 }
 
 impl Command {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         match self {
-            Self::List => topos.show(Label::list()).await,
+            Self::List => session.show(Label::list()).await,
+            Self::Get { label } => {
+                session
+                    .show(Call::<Label>::get(["labels", label.as_str()]))
+                    .await
+            }
             Self::Create { name, color } => {
                 let (id, color) = (None.into(), color.into());
-                topos
+                session
                     .show(Label::create(&NewLabel { id, name, color }))
                     .await
             }
@@ -64,13 +75,13 @@ impl Command {
                     expect: expect.into(),
                 };
                 input::changes(&patch, "--name or --color")?;
-                topos.show(Label::update(&label, &patch)).await
+                session.show(Label::update(&label, &patch)).await
             }
-            Self::Delete { label, sure } => {
+            Self::Delete { label, confirm } => {
                 let what = format!("This takes the label \"{label}\" off every issue.");
-                sure.check(topos.dry_run(), what)?;
+                confirm.check(session.dry_run(), what)?;
                 let call = Label::delete(&label);
-                topos.done(call, "Deleted", "label", label.as_str()).await
+                session.done(call, "Deleted", "label", label.as_str()).await
             }
         }
     }

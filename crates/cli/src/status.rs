@@ -1,11 +1,11 @@
 use clap::{Args, Subcommand};
 use topos_api::{
-    Category, Color, Name, NewStatus, Position, Ref, Status, StatusDelete, StatusPatch,
+    Call, Category, Color, Name, NewStatus, Position, Ref, Status, StatusDelete, StatusPatch,
 };
 
-use crate::input::{self, Expected, Sure};
+use crate::input::{self, Confirm, Expected};
 use crate::output::Text;
-use crate::topos::{Done, Topos};
+use crate::session::{ApiSession, CommandResult};
 
 /// The statuses of a team. To move an issue use issue update --status.
 #[derive(Subcommand)]
@@ -21,6 +21,15 @@ pub enum Command {
             conflicts_with = "bare_team"
         )]
         team: Option<Ref>,
+    },
+    /// Show one status of a team.
+    Get {
+        /// Status.
+        #[arg(value_name = "NAME", value_parser = input::name)]
+        status: Ref,
+        /// Team key (required).
+        #[arg(short = 'T', long, value_name = "KEY", value_parser = input::name)]
+        team: Ref,
     },
     /// Add a status to a team.
     #[command(after_help = "  toposctl status create Blocked --team ENG --category started")]
@@ -70,7 +79,7 @@ pub enum Command {
         #[arg(long, value_name = "NAME", value_parser = input::name)]
         move_to: Option<Ref>,
         #[command(flatten)]
-        sure: Sure,
+        confirm: Confirm,
     },
 }
 
@@ -86,11 +95,21 @@ pub struct Look {
 }
 
 impl Command {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         match self {
             Self::List { bare_team, team } => {
                 let team = team.or(bare_team).expect("clap asks for one of them");
-                topos.show(Status::list(&team)).await
+                session.show(Status::list(&team)).await
+            }
+            Self::Get { status, team } => {
+                session
+                    .show(Call::<Status>::get([
+                        "teams",
+                        team.as_str(),
+                        "statuses",
+                        status.as_str(),
+                    ]))
+                    .await
             }
             Self::Create {
                 name,
@@ -107,7 +126,7 @@ impl Command {
                     color: look.color.into(),
                     review: review.then_some(true).into(),
                 };
-                topos.show(Status::create(&team, &new)).await
+                session.show(Status::create(&team, &new)).await
             }
             Self::Update {
                 status,
@@ -125,18 +144,20 @@ impl Command {
                     expect: expect.into(),
                 };
                 input::changes(&patch, "--name or --position")?;
-                topos.show(Status::update(&team, &status, &patch)).await
+                session.show(Status::update(&team, &status, &patch)).await
             }
             Self::Delete {
                 status,
                 team,
                 move_to,
-                sure,
+                confirm,
             } => {
                 let what = format!("This deletes the status \"{status}\" of team {team}.");
-                sure.check(topos.dry_run(), what)?;
+                confirm.check(session.dry_run(), what)?;
                 let call = Status::delete(&team, &status, &StatusDelete { move_to });
-                topos.done(call, "Deleted", "status", status.as_str()).await
+                session
+                    .done(call, "Deleted", "status", status.as_str())
+                    .await
             }
         }
     }

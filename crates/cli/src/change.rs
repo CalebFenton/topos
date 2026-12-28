@@ -5,7 +5,7 @@ use topos_api::{Change, ChangesQuery, ClientError, Issue, ObjectKind, Op, Ref, p
 
 use crate::input;
 use crate::output::{Text, at, by};
-use crate::topos::{Done, Topos};
+use crate::session::{ApiSession, CommandResult};
 
 /// List what changed in the workspace after a sequence number, oldest first. The last line has the
 /// number to go on from.
@@ -30,7 +30,7 @@ pub struct Changes {
 }
 
 impl Changes {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         let query = ChangesQuery {
             after: self.after,
             limit: self.limit,
@@ -38,7 +38,7 @@ impl Changes {
             team: self.team,
             wait: self.wait,
         };
-        topos.show(Change::list(&query)).await
+        session.show(Change::list(&query)).await
     }
 }
 
@@ -87,7 +87,7 @@ impl Text for Change {
 }
 
 /// Every change of an issue and its parts, oldest first.
-pub async fn history(topos: &Topos, issue: &Ref) -> Result<Vec<Change>, ClientError> {
+pub async fn history(session: &ApiSession, issue: &Ref) -> Result<Vec<Change>, ClientError> {
     let mut query = ChangesQuery {
         issue: Some(issue.clone()),
         limit: Some(200),
@@ -95,7 +95,7 @@ pub async fn history(topos: &Topos, issue: &Ref) -> Result<Vec<Change>, ClientEr
     };
     let mut history = Vec::new();
     loop {
-        let page = topos.send(&Change::list(&query)).await?;
+        let page = session.send(&Change::list(&query)).await?;
         history.extend(page.items);
         if page.next_after >= page.head {
             return Ok(history);

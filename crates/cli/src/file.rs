@@ -3,12 +3,12 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
-use topos_api::{Client, ClientError, File, FileName, Problem, ProblemType, Ref, Request};
+use topos_api::{Call, Client, File, FileName, Ref, Request, Response};
 use uuid::Uuid;
 
-use crate::failure::Failure;
+use crate::failure::{Exit, Failure};
 use crate::output::{Text, by, line, written};
-use crate::topos::{Done, Topos};
+use crate::session::{ApiSession, CommandResult};
 
 /// Files of issues and comments. To put one on an issue use --attach of issue create, issue update or
 /// comment create. `issue get` lists an issue's files.
@@ -21,7 +21,7 @@ pub enum Command {
         #[arg(required = true, value_name = "PATH", value_parser = read)]
         files: Vec<Attachment>,
     },
-    /// Print a text file, or save any file with -o.
+    /// Print a text file, or save any file with -o. With -j: its name, type, size and who made it.
     Get {
         /// Id or /files/... address.
         #[arg(value_parser = named)]
@@ -94,27 +94,19 @@ impl Attached {
         self.files.iter().flat_map(parts)
     }
 
-    /// Uploads attachments under `{key}-file-{index}` so retrying with `key`
+    /// Uploads attachments under `{key}:file-{index}` so retrying with `key`
     /// produces identical file IDs and Markdown text.
-    pub async fn upload(self, topos: &Topos, key: &str) -> Result<Uploaded, Failure> {
-        if topos.dry_run() && !self.is_empty() {
+    pub async fn upload(self, session: &ApiSession, key: &str) -> Result<Uploaded, Failure> {
+        if session.dry_run() && !self.is_empty() {
             let why = "--attach uploads a file, so it does not go with --dry-run.";
             return Err(Failure::usage(why));
         }
         let mut uploaded = Vec::new();
         for (number, file) in self.files.into_iter().enumerate() {
             let Attachment { path, name, bytes } = file;
-            let call = File::upload(name, bytes).key(format!("{key}-file-{number}"));
-            let file = topos.send(&call).await.map_err(|error| match error {
-                ClientError::NoAnswer {
-                    reason, problem, ..
-                } => ClientError::NoAnswer {
-                    reason,
-                    key: Some(key.to_owned()),
-                    problem,
-                },
-                refused @ ClientError::Refused(_) => refused,
-            })?;
+            let call = File::upload(name, bytes).key(format!("{key}:file-{number}"));
+            let file = session.send(&call).await;
+            let file = file.map_err(|error| Failure::from(error).of_command(key))?;
             uploaded.push((path, file));
         }
         Ok(Uploaded(uploaded))
@@ -151,21 +143,26 @@ impl Uploaded {
 }
 
 impl Command {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         match self {
             Self::Upload { files } => {
-                let key = topos.key().unwrap_or_else(|| Uuid::now_v7().to_string());
-                let Uploaded(files) = Attached { files }.upload(topos, &key).await?;
+                let key = session.command_key();
+                let Uploaded(files) = Attached { files }.upload(session, &key).await?;
                 for (_, file) in files {
-                    topos.say(&file);
+                    session.say(&file);
                 }
                 Ok(())
             }
             Self::Get { file, output } => {
+                if output.is_none() && session.json() {
+                    return session
+                        .show(Call::<File>::get(["files", file.as_str()]))
+                        .await;
+                }
                 let call = File::content(&file);
-                let text = fetch(topos.client(), &call, output.as_deref()).await?;
+                let text = fetch(session.client(), &call, output.as_deref()).await?;
                 if output.is_some() {
-                    topos.say(&Said { said: text });
+                    session.say(&Said { said: text });
                     return Ok(());
                 }
                 if std::io::stdout().is_terminal() {
@@ -177,56 +174,60 @@ impl Command {
                 Ok(())
             }
             Self::Delete { file } => {
-                topos
+                session
                     .done(File::delete(&file), "Deleted", "file", file.as_str())
                     .await
             }
-            Self::Restore { file } => topos.show(File::restore(&file)).await,
+            Self::Restore { file } => session.show(File::restore(&file)).await,
         }
     }
 }
 
+/// The text of a file, or where its bytes are now.
 pub async fn fetch(
     client: &Client,
     call: &Request,
     save_to: Option<&Path>,
-) -> Result<String, ClientError> {
-    let mut answer = client.open(call).await?;
-    let refuse =
-        |why: String| ClientError::Refused(Problem::new(ProblemType::MalformedRequest, why).into());
-    let Some(path) = save_to else {
-        let kind = answer.headers().get("content-type");
-        if !kind.is_some_and(|kind| kind.as_bytes().starts_with(b"text/plain")) {
-            let why = "This file is no text. Say where to save it: -o PATH, or `saveTo`.";
-            return Err(refuse(why.to_owned()));
-        }
-        return answer.text().await.map_err(|error| broke_off(&error));
-    };
-    let cannot = |error: std::io::Error| refuse(format!("{}: {error}", path.display()));
-    let mut file = std::fs::File::create(path).map_err(cannot)?;
+) -> Result<String, Failure> {
+    let answer = client.open(call).await?;
+    if let Some(path) = save_to {
+        let size = save(answer, path).await?;
+        return Ok(format!("Saved {size} bytes at {}.", path.display()));
+    }
+    let kind = answer.headers().get("content-type");
+    if !kind.is_some_and(|kind| kind.as_bytes().starts_with(b"text/plain")) {
+        let why = "This file is no text. Say where to save it: -o PATH, or `saveTo`.";
+        return Err(Failure::usage(why));
+    }
+    answer.text().await.map_err(|error| broke_off(&error))
+}
+
+/// Puts the bytes at `path` when all of them are here. Until then what was there stays.
+async fn save(mut answer: Response, path: &Path) -> Result<usize, Failure> {
+    let cannot = |error| Failure::usage(format!("{}: {error}", path.display()));
+    let part = Part(path.with_file_name(format!(".{}.part", Uuid::now_v7())));
+    let mut file = std::fs::File::create_new(&part.0).map_err(cannot)?;
     let mut size = 0;
-    loop {
-        match answer.chunk().await {
-            Ok(Some(piece)) => {
-                file.write_all(&piece).map_err(cannot)?;
-                size += piece.len();
-            }
-            Ok(None) => return Ok(format!("Saved {size} bytes at {}.", path.display())),
-            Err(error) => {
-                // Remove partial file so callers do not mistake truncated output for complete.
-                _ = std::fs::remove_file(path);
-                return Err(broke_off(&error));
-            }
-        }
+    while let Some(piece) = answer.chunk().await.map_err(|error| broke_off(&error))? {
+        file.write_all(&piece).map_err(cannot)?;
+        size += piece.len();
+    }
+    std::fs::rename(&part.0, path).map_err(cannot)?;
+    Ok(size)
+}
+
+/// A file that is not whole yet, beside the one that it becomes. It goes with this value.
+struct Part(PathBuf);
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        // It is not there any more when it was renamed.
+        _ = std::fs::remove_file(&self.0);
     }
 }
 
-fn broke_off(error: &impl std::fmt::Display) -> ClientError {
-    ClientError::NoAnswer {
-        reason: format!("The file broke off: {error}"),
-        key: None,
-        problem: None,
-    }
+fn broke_off(error: &impl std::fmt::Display) -> Failure {
+    Failure::new(Exit::Error, format!("The file broke off: {error}"))
 }
 
 /// A sentence, for a command that has no object to print.

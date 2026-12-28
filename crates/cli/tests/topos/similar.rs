@@ -4,78 +4,60 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::mcp::Session;
-use crate::{Cli, world};
+use crate::{Acme, Cli};
+
+const FIRST: &str = "Users cannot sign in after changing their password";
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn a_new_issue_comes_with_those_like_it(owner: PgPool) {
-    let server = world::Server::start(owner).await;
-    let agent = server.acme().await;
-    let cli = Cli {
-        login: "/nonexistent".into(),
-        url: server.url.clone(),
-        token: agent.token.clone(),
+async fn a_new_issue_is_printed_with_those_like_it(owner: PgPool) {
+    let script = |cli: &Cli| {
+        let alone = format!("ENG-1  Backlog  none  -  {FIRST}");
+        assert_eq!(
+            cli.text(&format!("issue create -T ENG -t '{FIRST}'")),
+            alone
+        );
+        let create = "issue create -T ENG -t 'Login is broken once a password was reset'";
+        let expected = format!(
+            "ENG-2  Backlog  none  -  Login is broken once a password was reset\nsimilar:\n  \
+             ENG-1  Backlog  {FIRST}"
+        );
+        assert_eq!(cli.text(&format!("{create} --dry-run")), expected);
+        assert_eq!(cli.json(create)["similar"][0]["key"], "ENG-1");
     };
-    let script = move || {
-        prints_them_under_the_new_one(&cli);
-        gives_them_to_a_tool(&cli);
-    };
-    tokio::task::spawn_blocking(script).await.unwrap();
-
-    // Nothing reads this one.
-    agent.issues(["Dark mode"]).await;
-    let cli = Cli {
-        login: "/nonexistent".into(),
-        url: server.url.clone(),
-        token: agent.token.clone(),
-    };
-    let script = move || says_what_a_search_misses(&cli);
-    tokio::task::spawn_blocking(script).await.unwrap();
+    Acme::start(owner).await.run(script).await;
 }
 
-fn prints_them_under_the_new_one(cli: &Cli) {
-    let create = |title: &str, flags: &[&str]| {
-        let create = ["issue", "create", "--team", "ENG", "-t", title];
-        cli.text(&[&create[..], flags].concat())
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_tool_gives_those_like_a_new_issue(owner: PgPool) {
+    let script = |cli: &Cli| {
+        cli.text(&format!("issue create -T ENG -t '{FIRST}'"));
+        let mut session = Session::start(cli);
+        let new = json!({ "team": "ENG", "title": "Sign-in fails with a new password" });
+        let made = session.json("topos_create_issue", new);
+        assert_eq!(made["similar"][0]["key"], "ENG-1", "{made}");
+        let issue = json!({ "issue": "ENG-2", "limit": 1 });
+        let similar = session.json("topos_list_similar_issues", issue);
+        assert_eq!(similar["items"][0]["key"], "ENG-1", "{similar}");
+        assert_eq!(similar["pendingVectors"], 0);
+        session.end();
     };
-    let first = "Users cannot sign in after changing their password";
-    let line = "ENG-1  Backlog  none  -  Users cannot sign in after changing their password";
-    assert_eq!(create(first, &[]), line);
-    let again = "Login is broken once a password was reset";
-    let expected = format!(
-        "ENG-2  Backlog  none  -  {again}\nsimilar:\n  ENG-1  Backlog  Users cannot sign in after \
-         changing their password"
-    );
-    assert_eq!(create(again, &["--dry-run"]), expected);
-    let made: Value = serde_json::from_str(&create(again, &["-j"])).unwrap();
-    assert_eq!(made["key"], "ENG-2");
-    assert_eq!(made["similar"][0]["key"], "ENG-1");
+    Acme::start(owner).await.run(script).await;
 }
 
-fn gives_them_to_a_tool(cli: &Cli) {
-    let mut session = Session::start(cli);
-    let new = json!({ "team": "ENG", "title": "Sign-in fails with a new password" });
-    let made = session.json("createIssue", new);
-    assert_eq!(made["key"], "ENG-3");
-    assert_eq!(made["similar"].as_array().unwrap().len(), 2, "{made}");
-    let similar = session.json("listSimilarIssues", json!({ "issue": "ENG-3", "limit": 1 }));
-    assert_eq!(similar["items"].as_array().unwrap().len(), 1);
-    assert_eq!(similar["pendingVectors"], 0);
-    let tools = session.ask("tools/list", json!({}));
-    let mut tools = tools["tools"].as_array().unwrap().iter();
-    let create = tools.find(|tool| tool["name"] == "createIssue").unwrap();
-    assert!(create["inputSchema"]["properties"].get("similar").is_none());
-    session.end();
-}
-
-fn says_what_a_search_misses(cli: &Cli) {
-    for arguments in [&["search", "dark"][..], &["issue", "similar", "ENG-1"]] {
-        let found = cli.run(arguments);
-        let notes = String::from_utf8(found.stderr).unwrap();
-        assert_eq!(found.status.code(), Some(0), "{notes}");
-        assert!(notes.contains("not read 1 new or changed"), "{notes}");
-        let json = cli.run(&[arguments, &["-j"]].concat());
-        assert_eq!(json.stderr, b"");
-        let json: Value = serde_json::from_slice(&json.stdout).unwrap();
-        assert_eq!(json["pendingVectors"], 1);
-    }
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_search_says_that_an_issue_was_not_read_yet(owner: PgPool) {
+    // Nothing reads the issue: `issues` asks for nothing similar.
+    let script = |cli: &Cli| {
+        for line in ["search dark", "issue similar ENG-1"] {
+            let found = cli.run(line);
+            let notes = crate::stderr(&found);
+            assert_eq!(found.status.code(), Some(0), "{notes}");
+            assert!(notes.contains("not read 1 new or changed"), "{notes}");
+            let json = cli.run(&format!("{line} -j"));
+            assert_eq!(json.stderr, b"");
+            let json: Value = serde_json::from_slice(&json.stdout).unwrap();
+            assert_eq!(json["pendingVectors"], 1);
+        }
+    };
+    Acme::with(owner, ["Dark mode"]).await.run(script).await;
 }

@@ -1,9 +1,9 @@
-mod call;
 mod change;
 mod comment;
 mod connection;
 mod cycle;
 mod failure;
+mod favorite;
 mod file;
 mod filter;
 mod inbox;
@@ -18,20 +18,23 @@ mod output;
 mod parse;
 mod project;
 mod relation;
+mod retry_key;
 mod search;
+mod session;
 mod status;
 mod team;
 mod token;
-mod topos;
 mod user;
 mod view;
+mod workspace;
 
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+use crate::failure::Flags;
 use crate::parse::Stop;
-use crate::topos::{Done, Options, Topos};
+use crate::session::{ApiSession, CommandResult, Options};
 
 // `help.txt` is its help.
 #[derive(Parser)]
@@ -78,8 +81,11 @@ enum Command {
     Token(token::Command),
     #[command(subcommand)]
     Auth(login::Command),
+    #[command(subcommand)]
+    Favorite(favorite::Command),
+    #[command(subcommand)]
+    Workspace(workspace::Command),
     Changes(change::Changes),
-    Call(call::Operate),
     /// Serve MCP tools on stdin and stdout, with the login or token of every other command.
     Mcp,
     /// Print the skill file for agents.
@@ -97,55 +103,48 @@ async fn main() -> ExitCode {
             output::line(text.trim_end());
             return ExitCode::SUCCESS;
         }
-        Err(Stop::Wrong(failure)) => return failure.report(as_json),
+        Err(Stop::Wrong(failure)) => return failure.report(as_json, &Flags::new()),
     };
     match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
-        Err(failure) => failure.in_flags(&flags).report(as_json),
+        Err(failure) => failure.report(as_json, &flags),
     }
 }
 
-async fn run(cli: Cli) -> Done {
+async fn run(cli: Cli) -> CommandResult {
     match cli.command {
         Command::Auth(command) => command.run(&cli.options).await,
         Command::Skill => {
             output::line(include_str!("skill.md").trim_end());
             Ok(())
         }
-        Command::Call(operate) if operate.asks_for_itself() => {
-            let mut root = parse::tree();
-            root.build();
-            let call = root.find_subcommand_mut("call");
-            let help = call.map(clap::Command::render_help);
-            output::line(help.unwrap_or_default().to_string().trim_end());
-            Ok(())
-        }
-        command => command.run(&Topos::new(cli.options)?).await,
+        command => command.run(&ApiSession::new(cli.options)?).await,
     }
 }
 
 impl Command {
-    async fn run(self, topos: &Topos) -> Done {
+    async fn run(self, session: &ApiSession) -> CommandResult {
         match self {
-            Self::Issue(command) => command.run(topos).await,
-            Self::Search(search) => search.run(topos).await,
-            Self::Comment(command) => command.run(topos).await,
-            Self::Link(command) => command.run(topos).await,
-            Self::Relation(command) => command.run(topos).await,
-            Self::File(command) => command.run(topos).await,
-            Self::Project(command) => command.run(topos).await,
-            Self::Milestone(command) => command.run(topos).await,
-            Self::Team(command) => command.run(topos).await,
-            Self::Status(command) => command.run(topos).await,
-            Self::Label(command) => command.run(topos).await,
-            Self::Cycle(command) => command.run(topos).await,
-            Self::View(command) => command.run(topos).await,
-            Self::User(command) => command.run(topos).await,
-            Self::Inbox(command) => command.run(topos).await,
-            Self::Token(command) => command.run(topos).await,
-            Self::Changes(changes) => changes.run(topos).await,
-            Self::Call(operate) => operate.run(topos).await,
-            Self::Mcp => Ok(mcp::serve(topos).await?),
+            Self::Issue(command) => command.run(session).await,
+            Self::Search(search) => search.run(session).await,
+            Self::Comment(command) => command.run(session).await,
+            Self::Link(command) => command.run(session).await,
+            Self::Relation(command) => command.run(session).await,
+            Self::File(command) => command.run(session).await,
+            Self::Project(command) => command.run(session).await,
+            Self::Milestone(command) => command.run(session).await,
+            Self::Team(command) => command.run(session).await,
+            Self::Status(command) => command.run(session).await,
+            Self::Label(command) => command.run(session).await,
+            Self::Cycle(command) => command.run(session).await,
+            Self::View(command) => command.run(session).await,
+            Self::User(command) => command.run(session).await,
+            Self::Inbox(command) => command.run(session).await,
+            Self::Token(command) => command.run(session).await,
+            Self::Changes(changes) => changes.run(session).await,
+            Self::Favorite(command) => command.run(session).await,
+            Self::Workspace(command) => command.run(session).await,
+            Self::Mcp => mcp::serve(session).await,
             // `run` in this file does these without a server.
             Self::Auth(_) | Self::Skill => Ok(()),
         }

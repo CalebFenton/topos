@@ -1,5 +1,5 @@
 use super::*;
-use crate::failure::Kind;
+use crate::failure::Exit;
 
 /// About 500 tokens for the root, which lists everything, and 450 for the others: agents read a
 /// screen for each command that they do not know. A token of `o200k_base` is 3.7 to 4.1 bytes here.
@@ -29,6 +29,63 @@ fn wrong(line: &str) -> Option<Failure> {
     match read(words(line)) {
         Err(Stop::Wrong(failure)) => Some(*failure),
         _ => None,
+    }
+}
+
+fn document() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../../docs/openapi.json")).unwrap()
+}
+
+/// The help of `toposctl issue create-many` has the fields of an entry in place of flags.
+#[test]
+fn a_batch_names_every_field_of_a_new_issue() {
+    let leaves = leaves();
+    let help = leaves
+        .iter()
+        .find(|(path, _)| path == "toposctl issue create-many");
+    let help = help.unwrap().1.clone().render_help().to_string();
+    let words: Vec<_> = help.split(|c: char| !c.is_alphanumeric()).collect();
+    let document = document();
+    let fields = document["components"]["schemas"]["NewIssue"]["properties"].as_object();
+    // The browser chooses an `id`.
+    for field in fields.unwrap().keys().filter(|field| *field != "id") {
+        assert!(words.contains(&field.as_str()), "{field} is not in: {help}");
+    }
+}
+
+#[test]
+fn an_error_of_the_server_names_the_flag() {
+    let refused = |line: &str, field: &str| {
+        let Ok((_, flags)) = read(words(line)) else {
+            panic!("{line}");
+        };
+        let code = topos_api::FieldCode::InvalidValue;
+        let wrong = topos_api::FieldViolation::new(field, code, "It is wrong.");
+        let failure = Failure::from(topos_api::Problem::invalid(vec![wrong]));
+        failure.text_for(&flags)
+    };
+    let (update, project) = ("t issue update ENG-1", "t project update Login");
+    for (line, field, flag) in [
+        (update, "addLabels[0]", "--add-label"),
+        (update, "removeLabels[1]", "--remove-label"),
+        (update, "descriptionEdits[0].old", "--replace"),
+        (update, "descriptionVersion", "--description-version"),
+        (update, "set.dueDate", "--due"),
+        (update, "expect.status", "--expect"),
+        ("t issue create -T ENG -t x", "labels[0]", "--label"),
+        (project, "teams[0]", "--team"),
+        (project, "startDate", "--start"),
+        (project, "targetDate", "--target"),
+        ("t team update ENG", "cycles.weeks", "--cycle-weeks"),
+        // No flag of this command.
+        (project, "dueDate", "dueDate"),
+        ("t label create bug", "name", "name"),
+    ] {
+        assert_eq!(
+            refused(line, field),
+            format!("{flag}: It is wrong."),
+            "{line}"
+        );
     }
 }
 
@@ -93,7 +150,7 @@ fn the_commands_of_the_skill_file_and_of_the_help_exist() {
 
 #[test]
 fn a_new_field_of_the_filter_is_where_agents_read_of_it() {
-    let document = topos_server::document();
+    let document = document();
     let list = &document["paths"]["/api/v1/issues"]["get"]["parameters"];
     let mut list = list.as_array().unwrap().iter();
     let filter = list.find(|parameter| parameter["name"] == "filter");
@@ -202,7 +259,7 @@ fn a_command_of_another_tracker_gets_the_one_of_this() {
         let failure = wrong(line).expect(line);
         let text = format!("{failure:?}");
         assert!(
-            failure.is(Kind::Usage) && text.contains(there),
+            failure.is(Exit::Usage) && text.contains(there),
             "{line}: {text}"
         );
     }
@@ -247,8 +304,8 @@ fn a_wrong_line_says_what_is_right() {
         ("t frob", "toposctl has no command \"frob\"."),
     ] {
         let failure = wrong(line).expect(line);
-        let shown = serde_json::json!(failure);
-        assert_eq!(shown["message"], message, "{line}");
-        assert_eq!(shown["exitCode"], 2, "{line}");
+        let shown = failure.to_string();
+        assert_eq!(shown.lines().next(), Some(message), "{line}");
+        assert!(failure.is(Exit::Usage), "{line}");
     }
 }

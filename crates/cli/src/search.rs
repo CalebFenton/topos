@@ -4,7 +4,7 @@ use topos_api::{Call, MatchedIn, Ref, SearchPage, SearchQuery, SearchResult, Sim
 use crate::filter::term;
 use crate::input;
 use crate::output::{Text, note, quoted};
-use crate::topos::{Done, Topos};
+use crate::session::{ApiSession, CommandResult};
 
 /// Find issues by words and by meaning, closed ones too. It fills the list up to the limit, so the
 /// last ones may have little to do with the query.
@@ -39,7 +39,7 @@ pub struct Which {
 }
 
 impl Search {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         let Self { words, file, which } = self;
         let SimilarQuery { filter, limit } = which.into();
         let text = match (file, words.as_slice()) {
@@ -52,17 +52,17 @@ impl Search {
             filter,
             limit,
         };
-        print(topos, SearchResult::search(&query)).await
+        print(session, SearchResult::search(&query)).await
     }
 }
 
 /// Prints what is found, and says when the server has not read every text yet.
-pub async fn print(topos: &Topos, call: Call<SearchPage>) -> Done {
-    let answer = topos.answer(call).await?;
+pub async fn print(session: &ApiSession, call: Call<SearchPage>) -> CommandResult {
+    let answer = session.answer(call).await?;
     let pending = answer.value["pendingVectors"].as_u64().unwrap_or_default();
     let is_empty = answer.value["items"].as_array().is_some_and(Vec::is_empty);
-    topos.print(answer, SearchPage::text);
-    if topos.json() {
+    session.print(answer, SearchPage::text);
+    if session.json() {
         return Ok(());
     }
     if is_empty {

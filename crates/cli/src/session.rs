@@ -2,12 +2,13 @@ use clap::Args;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
-use topos_api::{Answer, Call, Client, ClientError, Method, Page, Ref, Request};
+use topos_api::{Answer, Call, Client, ClientError, Method, Page, Ref};
+use uuid::Uuid;
 
 use crate::connection::Connection;
 use crate::failure::Failure;
 use crate::output::{self, Text, note, without_nulls};
+use crate::retry_key;
 
 // The root help names these; the others only point there (`parse::footer`).
 #[derive(Args)]
@@ -35,18 +36,21 @@ impl Options {
     }
 }
 
-pub struct Topos {
+pub struct ApiSession {
     connection: Connection,
     client: Client,
     options: Options,
 }
 
-pub type Done = Result<(), Failure>;
+pub type CommandResult = Result<(), Failure>;
 
-impl Topos {
+impl ApiSession {
     pub fn new(options: Options) -> Result<Self, Failure> {
         let connection = Connection::find()?;
-        let client = Client::new(&connection.server, Some(connection.token.clone()));
+        let client = Client::new(
+            &connection.server,
+            Some(connection.token.expose().to_owned()),
+        );
         let zone = std::env::var("TOPOS_TIME_ZONE").ok();
         Ok(Self {
             client: client.time_zone(zone.filter(|zone| !zone.is_empty())),
@@ -67,7 +71,12 @@ impl Topos {
         self.options.idempotency_key.clone()
     }
 
-    pub fn fields(&self) -> Option<&str> {
+    /// What makes the keys of a command that sends several requests.
+    pub fn command_key(&self) -> String {
+        self.key().unwrap_or_else(|| Uuid::now_v7().to_string())
+    }
+
+    fn fields(&self) -> Option<&str> {
         self.options.fields.as_deref()
     }
 
@@ -80,21 +89,21 @@ impl Topos {
     }
 
     /// Prints what a read or a write answers.
-    pub async fn show<T: DeserializeOwned + Text>(&self, call: Call<T>) -> Done {
+    pub async fn show<T: DeserializeOwned + Text>(&self, call: Call<T>) -> CommandResult {
         let answer = self.answer(call).await?;
         self.print(answer, T::text);
         Ok(())
     }
 
     /// Prints one object with everything.
-    pub async fn view<T: DeserializeOwned + Text>(&self, call: Call<T>) -> Done {
+    pub async fn view<T: DeserializeOwned + Text>(&self, call: Call<T>) -> CommandResult {
         let answer = self.answer(call).await?;
         self.print(answer, T::whole);
         Ok(())
     }
 
     /// Sends a write that answers nothing, and says what it did: `Deleted label bug.`
-    pub async fn done(&self, call: Call<()>, did: &str, what: &str, name: &str) -> Done {
+    pub async fn done(&self, call: Call<()>, did: &str, what: &str, name: &str) -> CommandResult {
         self.answer(call).await?;
         if !self.json() {
             output::line(&format!("{did} {what} {name}."));
@@ -106,7 +115,11 @@ impl Topos {
         Ok(())
     }
 
-    pub async fn list<T: DeserializeOwned + Text>(&self, call: Call<Page<T>>, all: bool) -> Done {
+    pub async fn list<T: DeserializeOwned + Text>(
+        &self,
+        call: Call<Page<T>>,
+        all: bool,
+    ) -> CommandResult {
         let first = call.path.clone();
         let mut call = call;
         let mut items = Vec::new();
@@ -155,19 +168,28 @@ impl Topos {
         let dry = writes && self.dry_run();
         if dry {
             call = call.query(&json!({ "dryRun": true }));
-        } else if self.options.idempotency_key.is_some() {
+        } else if call.key.is_none() {
             call.key = self.key();
         }
-        let answer = self.client.answer(&call).await;
-        let mut answer = answer.map_err(|error| {
-            let mut failure = Failure::from(error);
-            failure.retry_key = failure.retry_key.filter(|_| !dry);
-            failure
-        })?;
+        let answer = self.client.answer(&call).await.map_err(Failure::from);
+        let mut answer =
+            answer.map_err(|failure| if dry { failure.of_dry_run() } else { failure })?;
         if writes {
             self.mark(&mut answer.value);
         }
         Ok(answer)
+    }
+
+    /// Sends one request of a command that takes several. Each has a key of its own, because the
+    /// server takes a key for one request, and all come from `key`, which stands for the command.
+    pub async fn answer_part<T>(
+        &self,
+        call: Call<T>,
+        key: &str,
+        part: &Ref,
+    ) -> Result<Answer<Value>, Failure> {
+        let answer = self.answer(call.key(format!("{key}:{part}"))).await;
+        answer.map_err(|failure| failure.of_command(key))
     }
 
     /// Says beside the result of a write that it was not saved.
@@ -231,16 +253,14 @@ impl Topos {
     /// replay, re-fetches current state via `read` if provided.
     pub async fn create<T: DeserializeOwned + Text>(
         &self,
-        call: Call<T>,
+        mut call: Call<T>,
         again: bool,
         read: Option<fn(&Ref) -> Call<T>>,
-    ) -> Done {
-        let call = if again || call.key.is_some() {
-            call
-        } else {
-            let key = same_command(&call, []);
-            call.key(key)
-        };
+    ) -> CommandResult {
+        if call.key.is_none() && !again {
+            let key = retry_key::of_create(&mut call, []);
+            call.key = self.key().or(Some(key));
+        }
         let mut answer = self.answer(call).await?;
         if answer.replayed {
             if !self.json() {
@@ -254,25 +274,4 @@ impl Topos {
         self.print(answer, T::text);
         Ok(())
     }
-}
-
-/// Deterministic idempotency key hashed from the request path, body, and extra
-/// inputs (such as attached files).
-pub fn same_command<'a>(call: &Request, beside: impl IntoIterator<Item = &'a [u8]>) -> String {
-    let body = call.body.as_ref().map(ToString::to_string);
-    let mut hash = Sha256::new();
-    hash.update(format!("{} {}", call.path, body.unwrap_or_default()));
-    for part in beside {
-        // Hash each part to a fixed 32-byte digest to prevent boundary ambiguity.
-        hash.update(Sha256::digest(part));
-    }
-    format!("cli-{}", hex(&hash.finalize()[..16]))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut hex, byte| {
-        write!(hex, "{byte:02x}").expect("writing to a string");
-        hex
-    })
 }

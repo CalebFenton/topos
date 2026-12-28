@@ -1,8 +1,9 @@
 use clap::{Args, Subcommand};
-use topos_api::{Ref, RelationType};
+use topos_api::{Issue, Ref, RelationType};
 
 use crate::input;
-use crate::topos::{Done, Topos};
+use crate::output::Text as _;
+use crate::session::{ApiSession, CommandResult};
 
 /// How one issue stands to another. `issue get` shows an issue's relations.
 #[derive(Subcommand)]
@@ -42,14 +43,17 @@ fn kind(text: &str) -> Result<RelationType, String> {
 }
 
 impl Command {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         let (relation, call): (_, fn(_, &_, &_) -> _) = match self {
             Self::Create(relation) => (relation, RelationType::add),
             Self::Delete(relation) => (relation, RelationType::remove),
         };
         let Relation { issue, how, others } = relation;
+        let key = session.command_key();
         for other in &others {
-            topos.show(call(how, &issue, other)).await?;
+            let call = call(how, &issue, other);
+            let answer = session.answer_part(call, &key, other).await?;
+            session.print(answer, Issue::text);
         }
         Ok(())
     }

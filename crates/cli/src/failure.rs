@@ -1,16 +1,15 @@
-//! What went wrong, as an exit code, a line of text and a line of JSON.
+//! What went wrong, as an exit code, as text and as a line of JSON.
 
+use std::collections::HashMap;
+use std::fmt;
 use std::process::ExitCode;
 
-use serde::Serialize;
 use serde_json::{Map, Value, json};
-use topos_api::{ClientError, FieldCode, FieldViolation, Problem, ProblemType};
-use uuid::Uuid;
+use topos_api::{ClientError, FieldCode, FieldViolation, Problem};
 
 /// One for each thing that the caller can do next.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Kind {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exit {
     /// No final answer: run it again.
     Error = 1,
     /// Change the command.
@@ -23,196 +22,154 @@ pub enum Kind {
     Conflict = 5,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct Failure {
-    code: Kind,
-    exit_code: u8,
-    message: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    candidates: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    fields: Vec<Wrong>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub retry_key: Option<String>,
-    #[serde(flatten)]
-    server: Box<Server>,
-    /// Beside the message in text, such as the usage of the command, in place of `candidates`.
-    #[serde(skip)]
-    pub about: Option<String>,
+    exit: Exit,
+    cause: Cause,
+    /// Below the message, such as the usage of the command. Text shows it in place of candidates.
+    hint: Option<String>,
+    /// The write may be saved. The same command with this key does not write twice.
+    retry_key: Option<String>,
 }
 
-/// What only an answer of the server has.
-#[derive(Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Server {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    r#type: Option<ProblemType>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    current: Option<Map<String, Value>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    existing: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    retry_after: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    request_id: Option<Uuid>,
+#[derive(Debug)]
+enum Cause {
+    /// No server judged this.
+    Here {
+        detail: String,
+        candidates: Vec<String>,
+    },
+    Server(Box<Problem>),
 }
 
-#[derive(Debug, Serialize)]
-struct Wrong {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    flag: Option<String>,
-    /// The API's name, for what has no flag.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    field: Option<String>,
-    code: FieldCode,
-    message: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    candidates: Vec<String>,
-}
+/// The flag that the help of a command shows, by each of its long names.
+pub type Flags = HashMap<String, String>;
 
 impl Failure {
-    pub fn new(code: Kind, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            exit_code: code as u8,
-            message: message.into(),
+    pub fn new(exit: Exit, detail: impl Into<String>) -> Self {
+        let cause = Cause::Here {
+            detail: detail.into(),
             candidates: Vec::new(),
-            fields: Vec::new(),
+        };
+        Self {
+            exit,
+            cause,
+            hint: None,
             retry_key: None,
-            server: Box::default(),
-            about: None,
         }
     }
 
-    pub fn usage(message: impl Into<String>) -> Self {
-        Self::new(Kind::Usage, message)
+    pub fn usage(detail: impl Into<String>) -> Self {
+        Self::new(Exit::Usage, detail)
     }
 
-    pub fn auth(message: impl Into<String>) -> Self {
-        Self::new(Kind::Auth, message)
+    pub fn auth(detail: impl Into<String>) -> Self {
+        Self::new(Exit::Auth, detail)
     }
 
-    pub fn conflict(message: impl Into<String>) -> Self {
-        Self::new(Kind::Conflict, message)
+    pub fn io(what: &str, error: &impl fmt::Display) -> Self {
+        Self::new(Exit::Error, format!("{what}: {error}."))
     }
 
-    pub fn io(what: &str, error: &impl std::fmt::Display) -> Self {
-        Self::new(Kind::Error, format!("{what}: {error}."))
+    /// With the names that would do.
+    pub fn with_candidates(mut self, names: Vec<String>) -> Self {
+        if let Cause::Here { candidates, .. } = &mut self.cause {
+            *candidates = names;
+        }
+        self
     }
 
-    /// With the names that would do, and what text shows in their place.
-    pub fn with(self, candidates: Vec<String>, about: Option<String>) -> Self {
+    pub fn with_hint(self, hint: Option<String>) -> Self {
+        Self { hint, ..self }
+    }
+
+    /// Of a request that is a part of a command: the key of the whole command is what helps.
+    pub fn of_command(mut self, key: &str) -> Self {
+        if let Some(retry_key) = &mut self.retry_key {
+            key.clone_into(retry_key);
+        }
+        self
+    }
+
+    /// Of a dry run, which saves nothing.
+    pub fn of_dry_run(self) -> Self {
         Self {
-            candidates,
-            about,
+            retry_key: None,
             ..self
         }
     }
 
-    /// With one more sentence, unless it is empty.
-    pub fn also(mut self, more: &str) -> Self {
-        if !more.is_empty() {
-            self.message = format!("{} {more}", self.message);
-        }
-        self
+    pub fn is(&self, exit: Exit) -> bool {
+        self.exit == exit
     }
 
-    pub fn is(&self, code: Kind) -> bool {
-        self.code == code
-    }
-
-    /// Writes the flags of the command where the server wrote names of the API.
-    pub fn in_flags(mut self, flags: &[String]) -> Self {
-        self.message = with_flags(&self.message, flags);
-        for wrong in &mut self.fields {
-            wrong.message = with_flags(&wrong.message, flags);
-            wrong.flag = wrong.field.as_ref().and_then(|name| flag(name, flags));
-            if wrong.flag.is_some() {
-                wrong.field = None;
-            }
-        }
-        if !self.fields.is_empty() {
-            let all: Vec<_> = self.fields.iter().map(Wrong::text).collect();
-            self.message = all.join(" ");
-        }
-        if let [wrong] = self.fields.as_slice() {
-            self.candidates.clone_from(&wrong.candidates);
-        }
-        self
-    }
-
-    /// One JSON object on stderr when the caller asked for JSON, else text.
-    pub fn report(&self, as_json: bool) -> ExitCode {
+    /// Prints one JSON object on stderr when the caller asked for JSON, else text.
+    pub fn report(self, as_json: bool, flags: &Flags) -> ExitCode {
+        let exit = ExitCode::from(self.exit as u8);
         crate::output::note(&if as_json {
-            json!({ "error": self }).to_string()
+            json!({ "error": self.json() }).to_string()
         } else {
-            format!("toposctl: {}", self.text())
+            format!("toposctl: {}", self.text_for(flags))
         });
-        ExitCode::from(self.exit_code)
+        exit
     }
 
-    fn text(&self) -> String {
-        let mut lines = Vec::new();
-        if self.fields.is_empty() {
-            let listed = self.about.is_none().then_some(self.candidates.as_slice());
-            lines.push(with_names(&self.message, listed.unwrap_or_default()));
+    /// The fields of the server's `Problem`, and what only this program knows.
+    fn json(&self) -> Map<String, Value> {
+        let mut error = Map::from_iter([("exitCode".to_owned(), json!(self.exit as u8))]);
+        for (name, text) in [("retryKey", &self.retry_key), ("hint", &self.hint)] {
+            error.extend(text.iter().map(|text| (name.to_owned(), json!(text))));
         }
-        let fields = self.fields.iter();
-        lines.extend(fields.map(|wrong| with_names(&wrong.text(), &wrong.candidates)));
-        lines.extend(
-            self.server
-                .current
-                .iter()
-                .map(|now| format!("Current: {}", Value::from(now.clone()))),
-        );
-        lines.extend(self.about.clone());
-        if let Some(key) = &self.retry_key {
-            lines.push(format!(
-                "The write may be saved. Run the same command again with --idempotency-key {key}"
-            ));
-        }
-        lines.join("\n")
-    }
-}
-
-impl Wrong {
-    fn text(&self) -> String {
-        let name = self.flag.as_ref().or(self.field.as_ref());
-        match name.filter(|name| !name.is_empty()) {
-            // Such a message names what it did not find; one of many objects needs its place too.
-            Some(name) if self.code != FieldCode::UnknownReference || name.contains('[') => {
-                format!("{name}: {}", self.message)
+        error.extend(match &self.cause {
+            Cause::Here { detail, candidates } => {
+                let mut fields = Map::from_iter([("detail".to_owned(), json!(detail))]);
+                if !candidates.is_empty() {
+                    fields.insert("candidates".to_owned(), json!(candidates));
+                }
+                fields
             }
-            _ => self.message.clone(),
+            Cause::Server(problem) => match json!(problem) {
+                Value::Object(fields) => fields,
+                _ => unreachable!("a struct is an object"),
+            },
+        });
+        error
+    }
+
+    /// For a person or an agent at the command line, with the flag of the command in place of the
+    /// field of the API.
+    pub fn text_for(mut self, flags: &Flags) -> String {
+        if let Cause::Server(problem) = &mut self.cause {
+            for violation in &mut problem.violations {
+                if let Some(flag) = flag(&violation.field, flags) {
+                    violation.field = flag;
+                }
+            }
+        }
+        match &self.retry_key {
+            Some(key) => format!(
+                "{self}\nThe write may be saved. Run the same command again with \
+                 --idempotency-key {key}"
+            ),
+            None => self.to_string(),
         }
     }
 }
 
-fn with_names(message: &str, names: &[String]) -> String {
-    if names.is_empty() {
-        message.to_owned()
-    } else {
-        format!("{message} Available: {}", names.join(", "))
-    }
-}
-
-impl From<FieldViolation> for Wrong {
-    fn from(error: FieldViolation) -> Self {
-        let FieldViolation {
-            field,
-            code,
-            message,
-            mut candidates,
-            allowed,
-        } = error;
-        candidates.extend(allowed);
-        Self {
-            flag: None,
-            field: Some(field),
-            code,
-            message,
-            candidates,
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.cause {
+            Cause::Here { detail, candidates } => {
+                f.write_str(detail)?;
+                if self.hint.is_none() && !candidates.is_empty() {
+                    write!(f, " Available: {}", candidates.join(", "))?;
+                }
+            }
+            Cause::Server(problem) => problem.fmt(f)?,
+        }
+        match &self.hint {
+            Some(hint) => write!(f, "\n{hint}"),
+            None => Ok(()),
         }
     }
 }
@@ -221,25 +178,19 @@ impl From<Problem> for Failure {
     fn from(problem: Problem) -> Self {
         let unknown = |wrong: &FieldViolation| wrong.code == FieldCode::UnknownReference;
         let wrong = &problem.violations;
-        let code = match problem.status {
-            401 | 403 => Kind::Auth,
-            404 => Kind::NotFound,
-            409 => Kind::Conflict,
-            429 | 500.. => Kind::Error,
-            _ if !wrong.is_empty() && wrong.iter().all(unknown) => Kind::NotFound,
-            _ => Kind::Usage,
+        let exit = match problem.status {
+            401 | 403 => Exit::Auth,
+            404 => Exit::NotFound,
+            409 => Exit::Conflict,
+            429 | 500.. => Exit::Error,
+            _ if !wrong.is_empty() && wrong.iter().all(unknown) => Exit::NotFound,
+            _ => Exit::Usage,
         };
         Self {
-            candidates: problem.candidates,
-            fields: problem.violations.into_iter().map(Wrong::from).collect(),
-            server: Box::new(Server {
-                r#type: Some(problem.r#type),
-                current: problem.current,
-                existing: problem.existing,
-                retry_after: problem.retry_after,
-                request_id: Some(problem.request_id).filter(|id| !id.is_nil()),
-            }),
-            ..Self::new(code, problem.detail)
+            exit,
+            cause: Cause::Server(Box::new(problem)),
+            hint: None,
+            retry_key: None,
         }
     }
 }
@@ -253,34 +204,29 @@ impl From<ClientError> for Failure {
                 key,
                 problem,
             } => {
-                let failure = problem.map(|problem| Self::from(*problem));
+                let failure = match problem {
+                    // The reason is its detail, and which request that was.
+                    Some(problem) => Self::from(Problem {
+                        detail: reason,
+                        ..*problem
+                    }),
+                    None => Self::new(Exit::Error, reason),
+                };
                 Self {
-                    message: reason,
                     retry_key: key,
-                    ..failure.unwrap_or_else(|| Self::new(Kind::Error, ""))
+                    ..failure
                 }
             }
         }
     }
 }
 
-/// `addLabels[0]` is `--add-label`, when the command has that flag.
-fn flag(field: &str, flags: &[String]) -> Option<String> {
+/// `addLabels[0]` is `--add-label`, which takes `--add-labels` too.
+fn flag(field: &str, flags: &Flags) -> Option<String> {
     let field = field.strip_prefix("set.").unwrap_or(field);
     let name = field.split(['[', '.']).next().unwrap_or_default();
-    let name = match name {
-        "addLabels" => "add-label",
-        "descriptionEdits" => "replace",
-        "dueDate" => "due",
-        "labels" => "label",
-        "removeLabels" => "remove-label",
-        "startDate" => "start",
-        "targetDate" => "target",
-        "teams" => "team",
-        name => &kebab_case(name),
-    };
-    let known = flags.iter().any(|flag| flag == name);
-    known.then(|| format!("--{name}"))
+    let flag = flags.get(&kebab_case(name))?;
+    Some(format!("--{flag}"))
 }
 
 /// `descriptionVersion` as `description-version`.
@@ -295,22 +241,10 @@ fn kebab_case(name: &str) -> String {
     kebab
 }
 
-/// Replaces each name of a field in backticks.
-fn with_flags(text: &str, flags: &[String]) -> String {
-    let mut parts = text.split('`');
-    let mut done = parts.next().unwrap_or_default().to_owned();
-    while let Some(name) = parts.next() {
-        match flag(name, flags) {
-            Some(flag) => done.push_str(&flag),
-            None => done.extend(["`", name, "`"]),
-        }
-        done.push_str(parts.next().unwrap_or_default());
-    }
-    done
-}
-
 #[cfg(test)]
 mod tests {
+    use topos_api::ProblemType;
+
     use super::*;
 
     #[test]
@@ -318,55 +252,28 @@ mod tests {
         let wrong = |code| FieldViolation::new("status", code, "It is wrong.");
         let invalid =
             |codes: &[FieldCode]| Problem::invalid(codes.iter().map(|code| wrong(*code)).collect());
+        let of = |r#type| Problem::new(r#type, "");
         let (unknown, value) = (FieldCode::UnknownReference, FieldCode::InvalidValue);
-        for (problem, code) in [
-            (Problem::new(ProblemType::MalformedRequest, ""), Kind::Usage),
-            (Problem::new(ProblemType::MethodNotAllowed, ""), Kind::Usage),
-            (Problem::new(ProblemType::TooLarge, ""), Kind::Usage),
-            (
-                Problem::new(ProblemType::UnsupportedMediaType, ""),
-                Kind::Usage,
-            ),
-            (
-                Problem::new(ProblemType::IdempotencyKeyReused, ""),
-                Kind::Usage,
-            ),
-            (invalid(&[value]), Kind::Usage),
-            (invalid(&[unknown, value]), Kind::Usage),
-            (invalid(&[unknown, unknown]), Kind::NotFound),
-            (Problem::new(ProblemType::NotFound, ""), Kind::NotFound),
-            (Problem::new(ProblemType::Unauthenticated, ""), Kind::Auth),
-            (Problem::new(ProblemType::Forbidden, ""), Kind::Auth),
-            (Problem::new(ProblemType::ValueChanged, ""), Kind::Conflict),
-            (
-                Problem::new(ProblemType::AlreadyClaimed, ""),
-                Kind::Conflict,
-            ),
-            (Problem::new(ProblemType::RateLimited, ""), Kind::Error),
-            (Problem::new(ProblemType::Internal, ""), Kind::Error),
-            (Problem::new(ProblemType::Unavailable, ""), Kind::Error),
+        for (problem, exit) in [
+            (of(ProblemType::MalformedRequest), Exit::Usage),
+            (of(ProblemType::MethodNotAllowed), Exit::Usage),
+            (of(ProblemType::TooLarge), Exit::Usage),
+            (of(ProblemType::UnsupportedMediaType), Exit::Usage),
+            (of(ProblemType::IdempotencyKeyReused), Exit::Usage),
+            (invalid(&[value]), Exit::Usage),
+            (invalid(&[unknown, value]), Exit::Usage),
+            (invalid(&[unknown, unknown]), Exit::NotFound),
+            (of(ProblemType::NotFound), Exit::NotFound),
+            (of(ProblemType::Unauthenticated), Exit::Auth),
+            (of(ProblemType::Forbidden), Exit::Auth),
+            (of(ProblemType::ValueChanged), Exit::Conflict),
+            (of(ProblemType::AlreadyClaimed), Exit::Conflict),
+            (of(ProblemType::RateLimited), Exit::Error),
+            (of(ProblemType::Internal), Exit::Error),
+            (of(ProblemType::Unavailable), Exit::Error),
         ] {
             let of = problem.r#type;
-            assert_eq!(Failure::from(problem).code, code, "{of:?}");
+            assert_eq!(Failure::from(problem).exit, exit, "{of:?}");
         }
-    }
-
-    #[test]
-    fn an_error_names_the_flag_and_not_the_field() {
-        let flags = ["add-label", "description-version", "replace"].map(str::to_owned);
-        let errors = vec![
-            FieldViolation::new("addLabels[0]", FieldCode::InvalidValue, "It is empty."),
-            FieldViolation::new(
-                "descriptionVersion",
-                FieldCode::Required,
-                "Send its `descriptionVersion`, or `descriptionEdits`, `x`.",
-            ),
-        ];
-        let failure = Failure::from(Problem::invalid(errors)).in_flags(&flags);
-        assert_eq!(
-            failure.text(),
-            "--add-label: It is empty.\n\
-             --description-version: Send its --description-version, or --replace, `x`."
-        );
     }
 }

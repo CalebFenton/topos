@@ -1,12 +1,8 @@
 use super::*;
 
-fn operations() -> Vec<Operation> {
-    all(&topos_server::document(), &["agent"])
-}
-
 #[test]
 fn a_tool_has_one_meaning_for_each_argument() {
-    for operation in operations() {
+    for operation in OPERATIONS.iter() {
         let fields = operation.schema["properties"].as_object().unwrap();
         let body = operation.example.iter().filter_map(Value::as_object);
         for name in body.flat_map(Map::keys) {
@@ -22,8 +18,8 @@ fn a_tool_has_one_meaning_for_each_argument() {
 
 #[test]
 fn every_operation_can_be_called_with_its_example() {
-    let document = topos_server::document();
-    for operation in operations() {
+    let document: Value = serde_json::from_str(DOCUMENT).unwrap();
+    for operation in OPERATIONS.iter() {
         let path = format!("/api/v1{}", operation.path);
         let method = format!("{:?}", operation.method).to_lowercase();
         let spec = &document["paths"][&path][&method];
@@ -55,48 +51,7 @@ fn every_operation_can_be_called_with_its_example() {
 }
 
 #[test]
-fn an_operation_that_this_build_does_not_know_is_a_tool() {
-    let mut document = topos_server::document();
-    let token = json!([{ "token": [] }]);
-    let bytes = json!({ "content": { "application/octet-stream": {} } });
-    let lines = json!({ "content": { "application/x-ndjson": {} } });
-    let done = json!({ "204": { "description": "Done." } });
-    let lamp = json!([{ "name": "lamp", "in": "path", "required": true }]);
-    document["paths"]["/api/v1/lamps/{lamp}"] = json!({
-        "put": { "operationId": "lightLamp", "security": token, "responses": done,
-                 "parameters": lamp },
-        "post": { "operationId": "sendBytes", "security": token, "responses": done,
-                  "parameters": lamp, "requestBody": bytes },
-        "get": { "operationId": "readBytes", "security": token,
-                 "responses": { "200": bytes } },
-        "patch": { "operationId": "readLines", "security": token,
-                   "responses": { "200": lines } },
-        "delete": { "operationId": "inABrowser", "security": [{ "session": [] }],
-                    "responses": done },
-    });
-    let all = all(&document, &["agent"]);
-    let new = all.iter().filter(|o| o.path == "/lamps/{lamp}");
-    let [light, read, send] = new.collect::<Vec<_>>()[..] else {
-        panic!("three of the five are tools");
-    };
-    let lamp = Map::from_iter([("lamp".to_owned(), json!("a/b"))]);
-    assert_eq!(light.call(lamp.clone()).unwrap().path, "/lamps/a%2Fb");
-    assert!(read.schema["properties"]["saveTo"].is_object());
-    assert_eq!(send.schema["required"], json!(["lamp", "path"]));
-    assert_eq!(send.call(lamp.clone()).unwrap_err(), "`path` is missing.");
-    let mut with_file = lamp;
-    with_file.insert("path".to_owned(), "Cargo.toml".into());
-    let call = send.call(with_file).unwrap();
-    assert!(call.file.as_ref().unwrap().starts_with(b"[package]"));
-}
-
-#[test]
 fn a_caller_is_offered_what_the_document_allows_it() {
-    let offered = |caller: &[&str]| {
-        let all = all(&topos_server::document(), caller).into_iter();
-        let allowed = all.filter(|operation| operation.allowed);
-        allowed.map(|operation| operation.name).collect::<Vec<_>>()
-    };
     let cases: [(&[&str], [bool; 4]); 4] = [
         (&["read_only"], [true, false, false, false]),
         (&["agent"], [true, true, false, false]),
@@ -104,57 +59,39 @@ fn a_caller_is_offered_what_the_document_allows_it() {
         (&["person", "admin"], [true, true, true, true]),
     ];
     for (caller, expected) in cases {
-        let offered = offered(caller);
-        let has = |name: &str| offered.iter().any(|known| known == name);
         let found = [
             "getIssue",
             "createIssue",
             "followIssue",
             "createInvitations",
         ]
-        .map(has);
+        .map(|name| Operation::find(name).unwrap().allows(caller));
         assert_eq!(found, expected, "{caller:?}");
-        assert!(!has("createToken"), "{caller:?}: only a browser can");
     }
 }
 
 #[test]
 fn a_missing_part_of_the_path_is_named() {
-    let all = operations();
-    let read = all.iter().find(|o| o.name == "getIssue").unwrap();
+    let read = Operation::find("getIssue").unwrap();
     assert_eq!(read.call(Map::new()).unwrap_err(), "`issue` is missing.");
 }
 
 #[test]
-fn a_command_line_says_what_json_says() {
-    let all = operations();
-    let arguments = |name: &str, pairs: &[(&str, &str)]| {
-        let operation = all.iter().find(|o| o.name == name).unwrap();
-        let pairs = pairs
-            .iter()
-            .map(|(name, text)| ((*name).to_owned(), (*text).to_owned()));
-        Value::Object(operation.arguments(pairs.collect()))
-    };
-    let edit = [
-        ("issue", "ENG-1"),
-        ("title", "404"),
-        ("assignee", "null"),
-        ("estimate", "3"),
-        ("addLabels", "bug"),
-        ("addLabels", "true"),
-        ("removeLabels", r#"["a b", "c"]"#),
-        ("expect", r#"{"assignee": "ann"}"#),
-        ("no_such_field", "x"),
-    ];
-    assert_eq!(
-        arguments("updateIssue", &edit),
-        json!({ "issue": "ENG-1", "title": "404", "assignee": null, "estimate": 3,
-                "addLabels": ["bug", "true"], "removeLabels": ["a b", "c"],
-                "expect": { "assignee": "ann" }, "no_such_field": "x" })
-    );
-    let status = [("team", "ENG"), ("name", "null"), ("review", "true")];
-    assert_eq!(
-        arguments("createStatus", &status),
-        json!({ "team": "ENG", "name": "null", "review": true })
+fn a_file_goes_by_its_path() {
+    let send = Operation::find("uploadFile").unwrap();
+    assert_eq!(send.schema["required"], json!(["path"]));
+    assert_eq!(send.call(Map::new()).unwrap_err(), "`path` is missing.");
+    let read = Operation::find("getFileContent").unwrap();
+    assert!(read.schema["properties"]["saveTo"].is_object());
+}
+
+#[test]
+fn an_operation_has_the_names_that_models_write() {
+    for name in ["createLabel", "create_label", "topos_create_label"] {
+        assert_eq!(Operation::find(name).unwrap().name, "createLabel", "{name}");
+    }
+    assert!(
+        Operation::find("createToken").is_none(),
+        "only a browser can"
     );
 }

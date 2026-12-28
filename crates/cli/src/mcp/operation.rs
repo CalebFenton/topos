@@ -1,12 +1,22 @@
-//! Converts OpenAPI operations into flat-argument tools shared by `toposctl mcp`
-//! and `toposctl call`.
+//! The operations of `docs/openapi.json` as tools with flat arguments, for `toposctl mcp`.
 
 use std::path::Path;
+use std::sync::LazyLock;
 
 use serde_json::{Map, Value, json};
-use topos_api::{Answer, Call, Client, ClientError, Method, Problem, ProblemType};
+use topos_api::{Answer, Call, Client, Method};
 
-use crate::topos::same_command;
+use crate::failure::Failure;
+use crate::retry_key;
+
+/// The document of the commit that this program is built from. A test of the server keeps it as
+/// the server answers it.
+const DOCUMENT: &str = include_str!("../../../../docs/openapi.json");
+
+static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
+    let document = serde_json::from_str(DOCUMENT).expect("docs/openapi.json is JSON");
+    all(&document)
+});
 
 /// Operations that receive an automatic deterministic idempotency key so
 /// identical retries within a day do not create duplicates.
@@ -29,17 +39,20 @@ enum Body {
 #[derive(Debug)]
 pub struct Operation {
     pub name: String,
-    pub about: String,
-    pub method: Method,
+    about: String,
+    /// `create_issue` of `createIssue`, behind `topos_`.
+    pub tool: String,
+    method: Method,
     /// Path relative to `/api/v1`.
     path: String,
     in_query: Vec<String>,
     body: Body,
-    pub allowed: bool,
+    /// Each is a set of what a token must be: a kind, and `admin`.
+    callers: Vec<Vec<String>>,
     gives_file: bool,
     /// Flattened JSON Schema (`$ref`-free) combining path, query, and body parameters.
     pub schema: Map<String, Value>,
-    pub example: Option<Value>,
+    example: Option<Value>,
 }
 
 pub enum Answered {
@@ -48,21 +61,22 @@ pub enum Answered {
     File(String),
 }
 
-/// Extracts all token-authenticated JSON/file operations under `/api/v1`,
-/// marking `allowed` against `caller` security scopes.
-pub fn all(document: &Value, caller: &[&str]) -> Vec<Operation> {
+/// What a token can call. The rest is for browsers, for GitHub, or for nobody in particular.
+fn all(document: &Value) -> Vec<Operation> {
     let mut all = Vec::new();
     for (path, item) in document["paths"].as_object().into_iter().flatten() {
         let Some(path) = path.strip_prefix("/api/v1") else {
             continue;
         };
         for (method, spec) in item.as_object().into_iter().flatten() {
-            let keys = spec["security"].as_array().into_iter().flatten();
-            let asked: Vec<_> = keys.filter_map(|key| key["token"].as_array()).collect();
-            let is = |word: &Value| caller.iter().any(|mine| word == mine);
-            let allowed = asked.iter().any(|words| words.iter().all(is));
-            if !asked.is_empty() {
-                all.extend(Operation::new(document, path, method, spec, allowed));
+            let ways = spec["security"].as_array().into_iter().flatten();
+            let callers = ways.filter_map(|way| {
+                let words = way.get("token")?.as_array()?.iter();
+                Some(words.filter_map(Value::as_str).map(str::to_owned).collect())
+            });
+            let callers: Vec<_> = callers.collect();
+            if !callers.is_empty() {
+                all.push(Operation::new(document, path, method, spec, callers));
             }
         }
     }
@@ -70,49 +84,68 @@ pub fn all(document: &Value, caller: &[&str]) -> Vec<Operation> {
     all
 }
 
-pub fn method(name: &str) -> Option<Method> {
-    Some(match name {
-        "get" => Method::Get,
-        "post" => Method::Post,
-        "put" => Method::Put,
-        "patch" => Method::Patch,
-        "delete" => Method::Delete,
-        _ => return None,
-    })
+/// The names of the operations that `which` chooses, for a sentence.
+pub fn names(which: impl Fn(&Operation) -> bool) -> String {
+    let names = OPERATIONS.iter().filter(|operation| which(operation));
+    let names: Vec<_> = names.map(|operation| operation.name.as_str()).collect();
+    names.join(", ")
+}
+
+/// `create_issue` of `createIssue`.
+fn snake_case(name: &str) -> String {
+    let mut snake = String::with_capacity(name.len() + 4);
+    for letter in name.chars() {
+        if letter.is_ascii_uppercase() {
+            snake.push('_');
+        }
+        snake.push(letter.to_ascii_lowercase());
+    }
+    snake
 }
 
 impl Operation {
-    /// Returns `None` for unsupported HTTP methods or non-JSON/non-octet-stream
-    /// bodies.
+    /// By its name, or by that of its tool: models write `create_label` for `createLabel`.
+    pub fn find(name: &str) -> Option<&'static Self> {
+        let is_named = |operation: &&Self| {
+            operation.name == name
+                || operation.tool == name
+                || operation.tool.strip_prefix("topos_") == Some(name)
+        };
+        OPERATIONS.iter().find(is_named)
+    }
+
+    pub fn allows(&self, caller: &[&str]) -> bool {
+        let is = |word: &String| caller.contains(&word.as_str());
+        self.callers.iter().any(|words| words.iter().all(is))
+    }
+
     fn new(
         document: &Value,
         path: &str,
         method: &str,
         spec: &Value,
-        allowed: bool,
-    ) -> Option<Self> {
-        let method = self::method(method)?;
-        let sent = &spec["requestBody"]["content"];
-        let answers = spec["responses"].as_object().into_iter().flatten();
-        let good = answers.filter(|(status, _)| status.starts_with('2'));
-        let got = good.map(|(_, answer)| &resolve(document, answer)["content"]);
-        let got: Vec<_> = got.filter(|content| !content.is_null()).collect();
-        let gives_file = got.iter().any(|content| !content[BYTES].is_null());
-        let known = |content: &&Value| {
-            content.is_null() || !content["application/json"].is_null() || !content[BYTES].is_null()
+        callers: Vec<Vec<String>>,
+    ) -> Self {
+        let method = match method {
+            "get" => Method::Get,
+            "post" => Method::Post,
+            "put" => Method::Put,
+            "patch" => Method::Patch,
+            "delete" => Method::Delete,
+            other => unreachable!("no operation has the method {other}"),
         };
-        if !got.iter().chain([&sent]).all(known) {
-            return None;
-        }
+        let sent = &spec["requestBody"]["content"];
+        let done = &resolve(document, &spec["responses"]["200"])["content"];
+        let gives_file = !done[BYTES].is_null();
         let mut properties = Map::new();
         let mut required = Vec::new();
         let mut in_query = Vec::new();
         let parameters = spec["parameters"].as_array().into_iter().flatten();
         for parameter in parameters.map(|one| resolve(document, one)) {
-            let name = parameter["name"].as_str()?;
-            match parameter["in"].as_str()? {
-                "path" => {}
-                "query" => in_query.push(name.to_owned()),
+            let name = parameter["name"].as_str().unwrap_or_default();
+            match parameter["in"].as_str() {
+                Some("path") => {}
+                Some("query") => in_query.push(name.to_owned()),
                 // Skip header parameters; the HTTP client supplies them.
                 _ => continue,
             }
@@ -154,8 +187,10 @@ impl Operation {
             unreachable!("made above")
         };
         let text = |name: &str| spec[name].as_str().unwrap_or_default();
-        Some(Self {
-            name: text("operationId").to_owned(),
+        let name = text("operationId").to_owned();
+        Self {
+            tool: format!("topos_{}", snake_case(&name)),
+            name,
             about: format!("{}\n{}", text("summary"), text("description"))
                 .trim_end()
                 .to_owned(),
@@ -163,16 +198,11 @@ impl Operation {
             path: path.to_owned(),
             in_query,
             body,
-            allowed,
+            callers,
             gives_file,
             schema,
             example,
-        })
-    }
-
-    pub fn summary(&self) -> String {
-        let summary = self.about.split("\n\n").next().unwrap_or_default();
-        summary.replace('\n', " ")
+        }
     }
 
     pub fn describe(&self) -> String {
@@ -184,112 +214,27 @@ impl Operation {
         text
     }
 
-    pub fn usage(&self) -> String {
-        let mut lines = vec![format!("{}: {}", self.name, self.about)];
-        let mut example = format!("toposctl call {}", self.name);
-        let fields = self.schema["properties"].as_object();
-        // `--dry-run` sets it.
-        let fields = fields
-            .into_iter()
-            .flatten()
-            .filter(|(name, _)| *name != "dryRun");
-        for (name, schema) in fields {
-            let needed = self.schema["required"].as_array();
-            let needed = needed.is_some_and(|needed| needed.contains(&json!(name)));
-            let kinds = schema["type"].as_array().into_iter().flatten();
-            let kinds: Vec<_> = kinds
-                .chain([&schema["type"]])
-                .filter_map(Value::as_str)
-                .collect();
-            let kind = match (
-                schema["enum"].as_array(),
-                kinds.iter().find(|kind| **kind != "null"),
-            ) {
-                (Some(choices), _) => {
-                    let choices = choices.iter().filter_map(Value::as_str);
-                    format!("One of {}. ", choices.collect::<Vec<_>>().join(", "))
-                }
-                (None, Some(&("integer" | "number"))) => "A number. ".to_owned(),
-                (None, Some(&"boolean")) => "true or false. ".to_owned(),
-                (None, Some(&"array")) => {
-                    format!("Once for each value. {}", json(&schema["items"]))
-                }
-                (None, Some(&"object")) => json(schema),
-                (None, _) => String::new(),
-            };
-            let in_query = self.in_query.contains(name);
-            if self.path.contains(&format!("{{{name}}}")) || (needed && in_query) {
-                example += &shown(name, &schema["example"]);
-            }
-            let needed = if needed { "Needed. " } else { "" };
-            let empties = if kinds.contains(&"null") {
-                "`null` empties it. "
-            } else {
-                ""
-            };
-            let about = schema["description"].as_str().unwrap_or_default();
-            let about = about.replace('\n', " ");
-            lines.push(format!("  {name}=  {needed}{kind}{empties}{about}"));
-        }
-        if self.body == Body::File {
-            example += " path=shot.png";
-        }
-        let body = self.example.iter().filter_map(Value::as_object).flatten();
-        for (name, value) in body {
-            example += &shown(name, value);
-        }
-        lines.push(format!("example: {example}"));
-        lines.join("\n")
-    }
-
-    /// Converts CLI `name=value` pairs to typed JSON using the operation
-    /// schema; repeated keys append to array fields unless the value starts
-    /// with `[`.
-    pub fn arguments(&self, pairs: Vec<(String, String)>) -> Map<String, Value> {
-        let mut arguments = Map::new();
-        for (name, text) in pairs {
-            let schema = &self.schema["properties"][&name];
-            if schema["type"] == "array" && !text.starts_with('[') {
-                let value = typed(&schema["items"], text);
-                let list = arguments.entry(name).or_insert_with(|| json!([]));
-                list.as_array_mut()
-                    .into_iter()
-                    .for_each(|list| list.push(value.clone()));
-            } else {
-                arguments.insert(name, typed(schema, text));
-            }
-        }
-        arguments
-    }
-
     pub async fn run(
         &self,
         client: &Client,
         mut arguments: Map<String, Value>,
-        key: Option<String>,
-    ) -> Result<Answered, ClientError> {
-        let refuse =
-            |why| ClientError::Refused(Problem::new(ProblemType::MalformedRequest, why).into());
+    ) -> Result<Answered, Failure> {
         let save_to = arguments.remove("saveTo").filter(|_| self.gives_file);
-        let mut call = self.call(arguments).map_err(refuse)?;
-        let once = || ONCE.contains(&self.name.as_str());
-        call.key = key.or_else(|| once().then(|| same_command(&call, [])));
+        let mut call = self.call(arguments).map_err(Failure::usage)?;
+        if self.writes_once() {
+            call.key = Some(retry_key::of_create(&mut call, []));
+        }
         if !self.gives_file {
-            return client.answer(&call).await.map(Answered::Json);
+            return Ok(Answered::Json(client.answer(&call).await?));
         }
         let save_to = save_to.as_ref().and_then(Value::as_str).map(Path::new);
         let file = crate::file::fetch(client, &call, save_to).await?;
         Ok(Answered::File(file))
     }
 
-    pub fn guessed(error: &ClientError) -> bool {
-        let codes = [ProblemType::ValidationFailed, ProblemType::MalformedRequest];
-        matches!(error, ClientError::Refused(problem) if codes.contains(&problem.r#type))
-    }
-
     /// Builds a `Call` from flat arguments, forwarding unknown fields so the
     /// server reports them in validation errors.
-    pub fn call(&self, mut arguments: Map<String, Value>) -> Result<Call<Value>, String> {
+    fn call(&self, mut arguments: Map<String, Value>) -> Result<Call<Value>, String> {
         let file = match arguments.remove("path").filter(|_| self.body == Body::File) {
             Some(Value::String(path)) => {
                 let file = crate::file::read(&path).map_err(|why| format!("{path}: {why}"))?;
@@ -328,8 +273,8 @@ impl Operation {
         Ok(call)
     }
 
-    pub fn can_be_dry(&self) -> bool {
-        self.in_query.iter().any(|name| name == "dryRun")
+    pub fn writes_once(&self) -> bool {
+        ONCE.contains(&self.name.as_str())
     }
 
     /// Whether it can answer with the issues that are like the one it writes.
@@ -361,51 +306,6 @@ fn referred<'a>(document: &'a Value, value: &Value) -> Option<&'a Value> {
 /// The document shares parameters and responses: the value itself, or what its `$ref` points at.
 fn resolve<'a>(document: &'a Value, value: &'a Value) -> &'a Value {
     referred(document, value).unwrap_or(value)
-}
-
-fn json(schema: &Value) -> String {
-    match schema["properties"].as_object() {
-        Some(fields) => {
-            let names: Vec<_> = fields.keys().map(String::as_str).collect();
-            format!("JSON with {}. ", names.join(", "))
-        }
-        None if schema["type"] == "object" => "JSON. ".to_owned(),
-        None => String::new(),
-    }
-}
-
-fn shown(name: &str, value: &Value) -> String {
-    let quoted = |text: &str| {
-        let plain = |c: char| c.is_alphanumeric() || "-_.:/@,+".contains(c);
-        if !text.is_empty() && text.chars().all(plain) {
-            format!(" {name}={text}")
-        } else {
-            format!(" {name}='{}'", text.replace('\'', r"'\''"))
-        }
-    };
-    match value {
-        Value::Null => String::new(),
-        Value::String(text) => quoted(text),
-        Value::Array(list) if !list.is_empty() && list.iter().all(Value::is_string) => {
-            let texts = list.iter().filter_map(Value::as_str);
-            texts.map(quoted).collect()
-        }
-        other => quoted(&other.to_string()),
-    }
-}
-
-fn typed(schema: &Value, text: String) -> Value {
-    let kinds = &schema["type"];
-    let is = |kind: &str| {
-        kinds == kind
-            || kinds
-                .as_array()
-                .is_some_and(|all| all.contains(&kind.into()))
-    };
-    if is("string") && !(is("null") && text == "null") {
-        return text.into();
-    }
-    serde_json::from_str(&text).unwrap_or_else(|_| text.into())
 }
 
 /// Strips `null` and empty-array fields to shrink responses, keeping empty

@@ -1,10 +1,10 @@
 use clap::Subcommand;
 use topos_api::{Link, LinkUrl, NewLink, PullRequestState, Ref, Title};
 
-use crate::failure::{Failure, Kind};
+use crate::failure::{Exit, Failure};
 use crate::input::{self, OrNone};
 use crate::output::Text;
-use crate::topos::{Done, Topos};
+use crate::session::{ApiSession, CommandResult};
 
 /// Pull requests and other URLs of an issue. `issue get` shows them too.
 #[derive(Subcommand)]
@@ -14,6 +14,12 @@ pub enum Command {
         /// Key, id or URL.
         #[arg(value_name = "ID", value_parser = input::issue)]
         issue: Ref,
+    },
+    /// Show one link.
+    Get {
+        /// Id of the link.
+        #[arg(value_name = "LINK", value_parser = input::name)]
+        link: Ref,
     },
     /// Link a URL to an issue, or change the title of a link.
     #[command(after_help = "  toposctl link create ENG-12 https://github.com/acme/api/pull/7")]
@@ -42,24 +48,25 @@ fn title(text: &str) -> Result<Title, String> {
 }
 
 impl Command {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         match self {
-            Self::List { issue } => topos.show(Link::list(&issue)).await,
+            Self::List { issue } => session.show(Link::list(&issue)).await,
+            Self::Get { link } => session.show(Link::get(&link)).await,
             Self::Create { issue, url, title } => {
                 let title = input::field(title);
-                topos
+                session
                     .show(Link::create(&issue, &NewLink { url, title }))
                     .await
             }
             Self::Delete { issue, url } => {
-                let links = topos.send(&Link::list(&issue)).await?.items;
+                let links = session.send(&Link::list(&issue)).await?.items;
                 let Some(link) = links.iter().find(|link| link.url == url.as_str()) else {
                     let why = format!("{issue} has no link {}.", url.as_str());
                     let all = links.into_iter().map(|link| link.url).collect();
-                    return Err(Failure::new(Kind::NotFound, why).with(all, None));
+                    return Err(Failure::new(Exit::NotFound, why).with_candidates(all));
                 };
                 let id = link.id.to_string().into();
-                topos
+                session
                     .done(Link::delete(&id), "Deleted", "link", &link.url)
                     .await
             }

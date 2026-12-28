@@ -7,7 +7,7 @@ use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Command, CommandFactory as _, FromArgMatches as _};
 
 use crate::Cli;
-use crate::failure::Failure;
+use crate::failure::{Failure, Flags};
 use crate::filter::mark_terms;
 
 /// Other words for a verb. They work, and the help shows one word for one action.
@@ -74,9 +74,9 @@ const ELSEWHERE: [(&[&str], &str); 12] = [
     ),
 ];
 
-/// Which global flags a command heeds.
+/// The global flags that mean something to a command.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Heeds {
+enum GlobalFlags {
     Nothing,
     Json,
     /// A write that `--dry-run` cannot try.
@@ -84,27 +84,26 @@ enum Heeds {
     Write,
 }
 
-fn heeds(path: &[&str]) -> Heeds {
+fn global_flags(path: &[&str]) -> GlobalFlags {
     match path {
-        ["mcp" | "skill"] => Heeds::Nothing,
-        ["auth", "login" | "logout"] | ["token", "create"] => Heeds::Json,
-        ["file", "upload"] => Heeds::Key,
-        ["call"]
-        | [
+        ["mcp" | "skill"] => GlobalFlags::Nothing,
+        ["auth", "login" | "logout"] | ["token", "create"] => GlobalFlags::Json,
+        ["file", "upload"] => GlobalFlags::Key,
+        [
             _,
             "claim" | "create" | "create-many" | "delete" | "follow" | "merge" | "read" | "remove"
             | "restore" | "unfollow" | "update",
-        ] => Heeds::Write,
-        _ => Heeds::Json,
+        ] => GlobalFlags::Write,
+        _ => GlobalFlags::Json,
     }
 }
 
-const fn footer(heeds: Heeds) -> &'static str {
-    match heeds {
-        Heeds::Nothing => "",
-        Heeds::Json => "Also: -j, --fields (toposctl --help)",
-        Heeds::Key => "Also: -j, --fields, --idempotency-key (toposctl --help)",
-        Heeds::Write => "Also: -j, --fields, --dry-run, --idempotency-key (toposctl --help)",
+const fn footer(flags: GlobalFlags) -> &'static str {
+    match flags {
+        GlobalFlags::Nothing => "",
+        GlobalFlags::Json => "Also: -j, --fields (toposctl --help)",
+        GlobalFlags::Key => "Also: -j, --fields, --idempotency-key (toposctl --help)",
+        GlobalFlags::Write => "Also: -j, --fields, --dry-run, --idempotency-key (toposctl --help)",
     }
 }
 
@@ -149,7 +148,7 @@ fn summary(command: &Command) -> String {
 
 fn leaf(command: Command, path: &[&str]) -> Command {
     let about = command.get_after_help().map(ToString::to_string);
-    let footer = Some(footer(heeds(path)).to_owned()).filter(|footer| !footer.is_empty());
+    let footer = Some(footer(global_flags(path)).to_owned()).filter(|footer| !footer.is_empty());
     let after: Vec<_> = about.into_iter().chain(footer).collect();
     let has_flags = command.get_opts().any(|flag| !flag.is_hide_set());
     let template = if has_flags {
@@ -174,7 +173,7 @@ impl From<Failure> for Stop {
 }
 
 /// Reads the command line; with it the flags of the command, to name them in errors.
-pub fn read(arguments: Vec<OsString>) -> Result<(Cli, Vec<String>), Stop> {
+pub fn read(arguments: Vec<OsString>) -> Result<(Cli, Flags), Stop> {
     let root = tree();
     let arguments = mark_terms(whole(&root, arguments));
     let words: Vec<_> = arguments
@@ -197,11 +196,11 @@ pub fn read(arguments: Vec<OsString>) -> Result<(Cli, Vec<String>), Stop> {
     };
     let cli = Cli::from_arg_matches(&matches)
         .map_err(|error| Failure::usage(first_line(&error.to_string())))?;
-    if cli.options.dry_run && heeds(&path) != Heeds::Write {
+    if cli.options.dry_run && global_flags(&path) != GlobalFlags::Write {
         let why = format!("{} does not take --dry-run.", path.join(" "));
         return Err(Failure::usage(why).into());
     }
-    Ok((cli, long_flags(command)))
+    Ok((cli, names_of_flags(command)))
 }
 
 /// `-j` asks for errors in JSON too, wherever it stands in a line that cannot be read.
@@ -272,6 +271,22 @@ fn long_flags(command: &Command) -> Vec<String> {
     flags.chain(["fields"]).map(str::to_owned).collect()
 }
 
+/// Every name of a flag with the one that the help shows. A flag has the name of its API field as
+/// an alias when it is another, so that an error of the server leads to it.
+fn names_of_flags(command: &Command) -> Flags {
+    let mut names = Flags::new();
+    for flag in command.get_opts() {
+        let Some(shown) = flag.get_long() else {
+            continue;
+        };
+        let others = flag.get_all_aliases().unwrap_or_default();
+        for name in std::iter::once(shown).chain(others) {
+            names.insert(name.to_owned(), shown.to_owned());
+        }
+    }
+    names
+}
+
 fn explain(error: &clap::Error, path: &[&str], command: &Command, words: &[&str]) -> Failure {
     let get = |kind| match error.get(kind) {
         Some(ContextValue::String(text)) => text.clone(),
@@ -319,7 +334,8 @@ fn explain(error: &clap::Error, path: &[&str], command: &Command, words: &[&str]
         }
         _ => first_line(&error.to_string()),
     };
-    Failure::usage(message).with(candidates, about)
+    let failure = Failure::usage(message).with_candidates(candidates);
+    failure.with_hint(about)
 }
 
 /// The flag that the help shows, for one of its names.
@@ -367,7 +383,8 @@ fn no_command(path: &[&str], command: &Command, word: &str, words: &[&str]) -> F
         path.join(" ")
     };
     if word.is_empty() {
-        return Failure::usage(format!("{name} needs a command.")).with(names, all);
+        let failure = Failure::usage(format!("{name} needs a command."));
+        return failure.with_candidates(names).with_hint(all);
     }
     let message = format!("{name} has no command \"{word}\".");
     let mut elsewhere = ELSEWHERE.iter().filter(|_| matches!(path, [] | ["issue"]));
@@ -376,7 +393,8 @@ fn no_command(path: &[&str], command: &Command, word: &str, words: &[&str]) -> F
         let here = here.replace("ID", issue.unwrap_or(&"ID"));
         return Failure::usage(format!("{message} Run: toposctl {here}"));
     }
-    Failure::usage(message).with(names, all)
+    let failure = Failure::usage(message).with_candidates(names);
+    failure.with_hint(all)
 }
 
 fn all_flags(command: &Command) -> String {

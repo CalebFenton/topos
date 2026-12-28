@@ -1,12 +1,11 @@
-use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 
 use serde_json::Value;
 use sqlx::PgPool;
 
-use crate::{Cli, world};
+use crate::{Acme, Cli, Scratch};
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap()
@@ -20,87 +19,105 @@ fn bare(cli: &Cli, arguments: &[&str]) -> Command {
 }
 
 fn login(cli: &Cli, url: &str, token: &str) -> Output {
-    let mut command = bare(cli, &["auth", "login", url]);
-    let command = command.stdin(Stdio::piped());
-    let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command.spawn().unwrap();
-    let mut input = child.stdin.take().unwrap();
-    // It may refuse before it reads.
-    _ = writeln!(input, "{token}");
-    drop(input);
-    child.wait_with_output().unwrap()
+    let signed_out = Cli {
+        login: cli.login.clone(),
+        ..Cli::new("", "")
+    };
+    signed_out.piped(&["auth", "login", url], token)
+}
+
+/// `toposctl` with a file for its login, and no other word of who calls.
+struct Home(Cli, Scratch);
+
+impl Home {
+    fn new(url: &str) -> Self {
+        let scratch = Scratch::new();
+        let mut cli = Cli::new(url, "");
+        cli.login = scratch.path("topos/login.json").into();
+        Self(cli, scratch)
+    }
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn a_login_is_kept_until_the_logout(owner: PgPool) {
-    let server = world::Server::start(owner).await;
-    server.workspace("acme", "caleb").await;
-    let caleb = server.sign_in("caleb@acme.test").await.open("acme");
-    let agent = caleb.token("codex@laptop", "agent").await.token;
-    let person = caleb.token("script", "person").await.token;
-    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{}", std::process::id()));
-    let cli = Cli {
-        login: home.join("topos/login.json"),
-        url: server.url.clone(),
-        token: String::new(),
-    };
-    let script = move || {
-        let page = format!("{}/acme/ENG-1", cli.url);
-        let run = |arguments: &[&str]| bare(&cli, arguments).output().unwrap();
-        assert_eq!(login(&cli, &page, "topos_wrong").status.code(), Some(4));
-        assert_eq!(login(&cli, &page, "").status.code(), Some(2));
-        assert_eq!(login(&cli, "notaurl", &agent).status.code(), Some(2));
+async fn a_wrong_login_is_not_saved(owner: PgPool) {
+    let script = |agent: &Cli| {
+        let Home(cli, _scratch) = Home::new(&agent.url);
+        for (url, token, code) in [
+            (agent.url.as_str(), "topos_wrong", 4),
+            (&agent.url, "", 2),
+            ("notaurl", &agent.token, 2),
+        ] {
+            let refused = login(&cli, url, token);
+            assert_eq!(refused.status.code(), Some(code), "{url} {token}");
+        }
         assert!(!cli.login.exists());
-        assert_eq!(run(&["auth", "status"]).status.code(), Some(4));
+        let status = bare(&cli, &["auth", "status"]).output().unwrap();
+        assert_eq!(status.status.code(), Some(4));
+    };
+    Acme::start(owner).await.run(script).await;
+}
 
-        let done = login(&cli, &page, &agent);
-        let who = "Signed in as caleb in acme, admin, with codex@laptop  agent.\n";
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_login_is_kept_for_its_server_and_its_user(owner: PgPool) {
+    let script = |agent: &Cli| {
+        let Home(cli, _scratch) = Home::new(&agent.url);
+        let run = |arguments: &[&str]| bare(&cli, arguments).output().unwrap();
+        let done = login(&cli, &format!("{}/acme/ENG-1", cli.url), &agent.token);
+        let who = "Signed in as caleb in acme, admin, with test  agent.\n";
         assert_eq!(text(&done.stdout), who);
         assert!(!text(&done.stderr).contains("person"));
         let mode = std::fs::metadata(&cli.login).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         let status = format!(
-            "user: caleb (admin)\nworkspace: acme\nserver: {}\ntoken: codex@laptop  agent\nfrom: {}\n",
+            "user: caleb (admin)\nworkspace: acme\nserver: {}\ntoken: test  agent\nfrom: {}\n",
             cli.url,
             cli.login.display()
         );
         assert_eq!(text(&run(&["auth", "status"]).stdout), status);
-        assert_eq!(text(&run(&["whoami"]).stdout), status);
         let json: Value = serde_json::from_slice(&run(&["me", "-j"]).stdout).unwrap();
-        assert_eq!(
-            (&json["user"], &json["server"]),
-            (&"caleb".into(), &cli.url.as_str().into())
-        );
+        assert_eq!(json["user"], "caleb");
+        assert_eq!(json["server"], cli.url.as_str());
 
         // The token goes to no server but its own.
         let elsewhere = cli.url.replace("127.0.0.1", "localhost");
-        let refused = bare(&cli, &["me"])
-            .env("TOPOS_URL", &elsewhere)
-            .output()
-            .unwrap();
+        let mut command = bare(&cli, &["me"]);
+        let refused = command.env("TOPOS_URL", &elsewhere).output().unwrap();
         assert_eq!(refused.status.code(), Some(4));
         let errors = text(&refused.stderr);
-        assert!(
-            errors.contains(&elsewhere) && errors.contains("TOPOS_TOKEN"),
-            "{errors}"
-        );
+        assert!(errors.contains(&elsewhere), "{errors}");
+        assert!(errors.contains("TOPOS_TOKEN"), "{errors}");
+    };
+    Acme::start(owner).await.run(script).await;
+}
 
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_logout_revokes_the_token(owner: PgPool) {
+    let script = |agent: &Cli| {
+        let Home(cli, _scratch) = Home::new(&agent.url);
+        login(&cli, &cli.url, &agent.token);
+        let logout = || bare(&cli, &["auth", "logout"]).output().unwrap();
         assert_eq!(
-            text(&run(&["auth", "logout"]).stdout),
+            text(&logout().stdout),
             "Signed out. The token is revoked.\n"
         );
         assert!(!cli.login.exists());
-        assert_eq!(text(&run(&["logout"]).stdout), "No login is saved.\n");
-        assert_eq!(
-            login(&cli, &page, &agent).status.code(),
-            Some(4),
-            "it was revoked"
-        );
-
-        assert!(text(&login(&cli, &page, &person).stderr).contains("kind `agent`"));
+        assert_eq!(text(&logout().stdout), "No login is saved.\n");
+        let again = login(&cli, &cli.url, &agent.token);
+        assert_eq!(again.status.code(), Some(4), "it was revoked");
     };
-    tokio::task::spawn_blocking(script).await.unwrap();
-    std::fs::remove_dir_all(home).unwrap();
+    Acme::start(owner).await.run(script).await;
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn the_token_of_a_person_comes_with_a_warning(owner: PgPool) {
+    let acme = Acme::start(owner).await;
+    let person = acme.person().await;
+    let script = move |_: &Cli| {
+        let Home(cli, _scratch) = Home::new(&person.url);
+        let done = login(&cli, &cli.url, &person.token);
+        assert!(text(&done.stderr).contains("kind `agent`"));
+    };
+    acme.run(script).await;
 }
 
 /// None of these may send a request: the saved login is of the workspace where people work.

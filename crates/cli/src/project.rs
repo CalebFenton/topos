@@ -2,9 +2,9 @@ use clap::{Args, Subcommand};
 use jiff::civil::Date;
 use topos_api::{Name, NewProject, Progress, Project, ProjectPatch, ProjectStatus, Ref};
 
-use crate::input::{self, Description, Expected, OrNone, Rewrite, Sure, markdown};
+use crate::input::{self, Confirm, Description, Expected, OrNone, Rewrite, markdown};
 use crate::output::Text;
-use crate::topos::{Done, Topos};
+use crate::session::{ApiSession, CommandResult};
 
 /// Projects group issues of several teams. Their issues: issue list --project NAME.
 #[derive(Subcommand)]
@@ -26,8 +26,8 @@ pub enum Command {
         name: Name,
         /// Team keys (required).
         #[arg(
-            short = 'T', long, value_name = "KEY,...", value_delimiter = ',', required = true,
-            value_parser = input::name
+            short = 'T', long, alias = "teams", value_name = "KEY,...", value_delimiter = ',',
+            required = true, value_parser = input::name
         )]
         team: Vec<Ref>,
         #[command(flatten)]
@@ -43,7 +43,7 @@ pub enum Command {
         #[arg(value_name = "NAME", value_parser = input::name)]
         project: Ref,
         #[command(flatten)]
-        sure: Sure,
+        confirm: Confirm,
     },
     /// List the replaced descriptions of a project, or print the text of version N.
     Versions {
@@ -65,7 +65,10 @@ pub struct Update {
     #[arg(long)]
     name: Option<Name>,
     /// All its teams, in place of the present ones.
-    #[arg(short = 'T', long, value_name = "KEY,...", value_delimiter = ',', value_parser = input::name)]
+    #[arg(
+        short = 'T', long, alias = "teams", value_name = "KEY,...", value_delimiter = ',',
+        value_parser = input::name
+    )]
     team: Vec<Ref>,
     #[command(flatten)]
     fields: Fields,
@@ -85,18 +88,22 @@ pub struct Fields {
     #[arg(long, value_name = "USER", value_parser = input::or_none(input::name))]
     lead: Option<OrNone<Ref>>,
     /// First day: YYYY-MM-DD or none.
-    #[arg(long, value_name = "DATE", value_parser = input::or_none(input::date))]
+    #[arg(
+        long, alias = "start-date", value_name = "DATE", value_parser = input::or_none(input::date)
+    )]
     start: Option<OrNone<Date>>,
     /// Last day: YYYY-MM-DD or none.
-    #[arg(long, value_name = "DATE", value_parser = input::or_none(input::date))]
+    #[arg(
+        long, alias = "target-date", value_name = "DATE", value_parser = input::or_none(input::date)
+    )]
     target: Option<OrNone<Date>>,
 }
 
 impl Command {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         match self {
-            Self::List => topos.show(Project::list()).await,
-            Self::Get { project } => topos.view(Project::get(&project)).await,
+            Self::List => session.show(Project::list()).await,
+            Self::Get { project } => session.view(Project::get(&project)).await,
             Self::Create {
                 name,
                 team,
@@ -113,24 +120,24 @@ impl Command {
                     target_date: input::field(fields.target),
                     description: markdown(description.text()),
                 };
-                topos.show(Project::create(&project)).await
+                session.show(Project::create(&project)).await
             }
-            Self::Update(update) => update.run(topos).await,
-            Self::Delete { project, sure } => {
-                sure.check(
-                    topos.dry_run(),
+            Self::Update(update) => update.run(session).await,
+            Self::Delete { project, confirm } => {
+                confirm.check(
+                    session.dry_run(),
                     format!("This deletes the project \"{project}\"."),
                 )?;
                 let call = Project::delete(&project);
-                topos
+                session
                     .done(call, "Deleted", "project", project.as_str())
                     .await
             }
             Self::Versions { project, version } => match version {
-                None => topos.show(Project::description_versions(&project)).await,
+                None => session.show(Project::description_versions(&project)).await,
                 Some(version) => {
                     let call = Project::description_version(&project, &version);
-                    topos.view(call).await
+                    session.view(call).await
                 }
             },
         }
@@ -138,7 +145,7 @@ impl Command {
 }
 
 impl Update {
-    async fn run(self, topos: &Topos) -> Done {
+    async fn run(self, session: &ApiSession) -> CommandResult {
         let Self {
             project,
             name,
@@ -160,7 +167,7 @@ impl Update {
             expect: expect.into(),
         };
         input::changes(&patch, "--status or --target")?;
-        topos.show(Project::update(&project, &patch)).await
+        session.show(Project::update(&project, &patch)).await
     }
 }
 

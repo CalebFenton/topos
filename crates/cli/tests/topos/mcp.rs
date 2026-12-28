@@ -4,7 +4,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::{Cli, world};
+use crate::{Acme, Cli, Scratch};
 
 pub struct Session {
     process: Child,
@@ -57,6 +57,12 @@ impl Session {
         }
     }
 
+    /// Calls an operation that is no tool.
+    fn other(&mut self, operation: &str, arguments: &Value) -> Result<String, String> {
+        let call = json!({ "operation": operation, "arguments": arguments });
+        self.call("topos_call_operation", call)
+    }
+
     pub fn json(&mut self, tool: &str, arguments: Value) -> Value {
         serde_json::from_str(&self.call(tool, arguments).unwrap()).unwrap()
     }
@@ -70,198 +76,275 @@ impl Session {
     }
 }
 
-#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn an_agent_works_with_nothing_but_the_tools(owner: PgPool) {
-    let server = world::Server::start(owner).await;
-    let agent = server.acme().await;
-    let cli = Cli {
-        login: "/nonexistent".into(),
-        url: server.url.clone(),
-        token: agent.token.clone(),
-    };
-    let caleb = server.sign_in("caleb@acme.test").await.open("acme");
-    let reader = Cli {
-        login: cli.login.clone(),
-        url: cli.url.clone(),
-        token: caleb.token("reviewer", "read_only").await.token,
-    };
-    let script = move || {
-        let mut session = Session::start(&cli);
-        shows_few_tools(&mut session);
-        files_and_finishes(&mut session);
-        reaches_the_other_operations(&mut session);
-        sends_and_reads_a_file(&mut session);
+/// Runs a script with a session of the agent.
+async fn run(acme: &Acme, script: impl FnOnce(&mut Session) + Send + 'static) {
+    let script = move |cli: &Cli| {
+        let mut session = Session::start(cli);
+        script(&mut session);
         session.end();
-        writes_nothing_with_a_token_that_reads(&reader);
-        speaks_with_older_clients(&cli);
     };
-    let head = tokio::task::spawn_blocking(script).await;
-    head.unwrap();
+    acme.run(script).await;
 }
 
-fn shows_few_tools(session: &mut Session) {
-    let about = session.ask("server/discover", json!({}));
-    let about = about["instructions"].as_str().unwrap();
-    assert!(about.contains("Topos"), "{about}");
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_client_sees_the_instructions_and_few_tools(owner: PgPool) {
+    let script = |session: &mut Session| {
+        let about = session.ask("server/discover", json!({}));
+        let about = about["instructions"].as_str().unwrap();
+        assert!(about.contains("Topos"), "{about}");
+        let listed = session.ask("tools/list", json!({}));
+        let tools = listed["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 12);
+        assert!(listed["ttlMs"].as_u64().unwrap() > 0);
+        for tool in tools {
+            assert!(
+                tool["name"].as_str().unwrap().starts_with("topos_"),
+                "{tool}"
+            );
+        }
+        let find = |name: &str| tools.iter().find(|tool| tool["name"] == name).unwrap();
+        let create = find("topos_create_issue");
+        assert_eq!(create["inputSchema"]["required"], json!(["team", "title"]));
+        assert_eq!(create["annotations"]["readOnlyHint"], false);
+        assert_eq!(
+            find("topos_search_issues")["annotations"]["readOnlyHint"],
+            true
+        );
+        let others = find("topos_call_operation")["description"]
+            .as_str()
+            .unwrap();
+        for name in ["createMilestone", "mergeIssue", "listChanges", "uploadFile"] {
+            assert!(others.contains(name), "{others}");
+        }
+        for name in [
+            "createToken",
+            "createInvitations",
+            "followIssue",
+            "createIssue,",
+        ] {
+            assert!(!others.contains(name), "{others}");
+        }
+    };
+    run(&Acme::start(owner).await, script).await;
+}
+
+/// Models write the same arguments in another order, and add `fields`, when they try again.
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn the_same_issue_in_other_words_of_json_is_one_issue(owner: PgPool) {
+    let script = |cli: &Cli| {
+        let mut session = Session::start(cli);
+        let first = json!({ "title": "Once", "team": "ENG", "priority": "low" });
+        let made = session.json("topos_create_issue", first);
+        assert_eq!(made["key"], "ENG-1");
+        assert!(made.get("assignee").is_none(), "no null: {made}");
+        let again = json!({ "fields": "key", "priority": "low", "team": "ENG", "title": "Once" });
+        let again = json!({ "name": "topos_create_issue", "arguments": again });
+        let again = session.ask("tools/call", again);
+        assert_eq!(again["content"][0]["text"], r#"{"key":"ENG-1"}"#);
+        let then = again["content"][1]["text"].as_str().unwrap();
+        assert!(then.contains("created before"), "{then}");
+        session.end();
+        let create = "issue create -T ENG -t Once -r low";
+        assert_eq!(cli.text(create), "ENG-1  Backlog  low  -  Once");
+        assert_eq!(cli.text("issue list").lines().count(), 1);
+    };
+    Acme::start(owner).await.run(script).await;
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn an_issue_is_claimed_once(owner: PgPool) {
+    let script = |session: &mut Session| {
+        let claim = json!({ "issue": "ENG-1" });
+        let claimed = session.json("topos_claim_issue", claim.clone());
+        assert_eq!(claimed["status"], "In Progress");
+        let taken = session.call("topos_claim_issue", claim).unwrap_err();
+        assert!(taken.contains("In Progress already"), "{taken}");
+    };
+    run(&Acme::with(owner, ["One"]).await, script).await;
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_refused_update_says_what_is_right(owner: PgPool) {
+    let script = |session: &mut Session| {
+        let mut refused = |arguments: Value| {
+            let answer = session.call("topos_update_issue", arguments);
+            answer.unwrap_err()
+        };
+        let expect = json!({ "issue": "ENG-1", "priority": "low", "expect": { "status": "Done" } });
+        let changed = refused(expect);
+        assert!(
+            changed.contains(r#"current: {"status":"Backlog"}"#),
+            "{changed}"
+        );
+        let unknown = refused(json!({ "issue": "ENG-1", "status": "Dnoe", "heading": "x" }));
+        assert!(unknown.contains("heading"), "{unknown}");
+        let wrong = refused(json!({ "issue": "ENG-1", "status": "Dnoe" }));
+        assert!(wrong.contains("Available: Done"), "{wrong}");
+    };
+    run(&Acme::with(owner, ["One"]).await, script).await;
+}
+
+/// The tool does not show it, and `topos_describe_operation` does.
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_tool_takes_the_arguments_that_it_leaves_out(owner: PgPool) {
+    let script = |session: &mut Session| {
+        let about = json!({ "operation": "updateIssue" });
+        let about = session.call("topos_describe_operation", about).unwrap();
+        assert!(about.contains(r#""rankAfter":"#), "{about}");
+        let first = json!({ "issue": "ENG-2", "rankAfter": null });
+        session.call("topos_update_issue", first).unwrap();
+        let ranked = json!({ "sort": "rank", "fields": "key" });
+        let ranked = session.json("topos_list_issues", ranked);
+        let keys = json!([{ "key": "ENG-2" }, { "key": "ENG-1" }]);
+        assert_eq!(ranked["items"], keys);
+    };
+    run(&Acme::with(owner, ["One", "Two"]).await, script).await;
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_comment_is_read_as_it_was_written(owner: PgPool) {
+    let script = |session: &mut Session| {
+        let text = "Run `make $TARGET` and \"wait\".\n\n- then look";
+        let comment = json!({ "issue": "ENG-1", "body": text });
+        session.call("topos_create_comment", comment).unwrap();
+        let whole = session.json("topos_get_issue_context", json!({ "issue": "eng-1" }));
+        assert_eq!(whole["comments"][0]["body"], text);
+    };
+    run(&Acme::with(owner, ["One"]).await, script).await;
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_list_without_a_match_is_an_empty_list(owner: PgPool) {
+    let script = |session: &mut Session| {
+        let none = json!({ "filter": "priority:urgent" });
+        assert_eq!(session.json("topos_list_issues", none)["items"], json!([]));
+    };
+    run(&Acme::with(owner, ["One"]).await, script).await;
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn an_operation_without_a_tool_is_called_by_its_name(owner: PgPool) {
+    let script = |session: &mut Session| {
+        session
+            .other("createLabel", &json!({ "name": "a/b" }))
+            .unwrap();
+        let painted = json!({ "label": "a/b", "color": "#d97706" });
+        let painted = session.other("update_label", &painted).unwrap();
+        assert!(painted.contains("#d97706"), "{painted}");
+        let gone = session.other("deleteLabel", &json!({ "label": "a/b" }));
+        assert_eq!(gone.unwrap(), "Done.");
+    };
+    run(&Acme::start(owner).await, script).await;
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_guess_gets_what_the_operation_takes(owner: PgPool) {
+    let script = |session: &mut Session| {
+        let guessed = json!({ "project": "Login", "title": "Beta" });
+        let guessed = session.other("createMilestone", &guessed).unwrap_err();
+        assert!(guessed.contains("title"), "{guessed}");
+        assert!(guessed.contains("targetDate"), "{guessed}");
+        let unknown = session.other("make_milestone", &json!({})).unwrap_err();
+        assert!(unknown.contains("createMilestone"), "{unknown}");
+        let direct = session.call("createLabel", json!({ "name": "c" }));
+        let direct = direct.unwrap_err();
+        assert!(direct.contains("`topos_call_operation`"), "{direct}");
+        let listed = session.other("listLabels", &json!({})).unwrap();
+        assert!(!listed.contains("\"c\""), "{listed}");
+    };
+    run(&Acme::start(owner).await, script).await;
+}
+
+/// Models route one general tool through the other.
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn an_operation_is_described_through_either_tool(owner: PgPool) {
+    let script = |session: &mut Session| {
+        let about = json!({ "operation": "mergeIssue" });
+        let through = ["topos_describe_operation", "describe_operation"]
+            .map(|name| session.other(name, &about).unwrap());
+        let direct = session.call("topos_describe_operation", about).unwrap();
+        assert!(direct.contains(r#""into":"#), "{direct}");
+        assert_eq!(through, [direct.as_str(), &direct]);
+    };
+    run(&Acme::start(owner).await, script).await;
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_file_is_sent_from_a_path_and_saved_to_one(owner: PgPool) {
+    let script = |session: &mut Session| {
+        let scratch = Scratch::new();
+        let log = scratch.file("run.log", b"panicked\n");
+        let sent = session
+            .other("uploadFile", &json!({ "path": log }))
+            .unwrap();
+        let sent: Value = serde_json::from_str(&sent).unwrap();
+        let markdown = sent["markdown"].as_str().unwrap();
+        assert!(markdown.starts_with("[run.log]("), "{markdown}");
+        let read = session.other("getFileContent", &json!({ "file": sent["id"] }));
+        assert_eq!(read.unwrap(), "panicked\n");
+        let copy = scratch.path("copy.log");
+        let save = json!({ "file": sent["id"], "saveTo": copy });
+        let saved = session.other("getFileContent", &save).unwrap();
+        assert!(saved.starts_with("Saved 9 bytes"), "{saved}");
+        assert_eq!(std::fs::read(&copy).unwrap(), b"panicked\n");
+        let none = json!({ "path": "/nonexistent/x.log" });
+        let none = session.other("uploadFile", &none).unwrap_err();
+        assert!(none.starts_with("/nonexistent/x.log: "), "{none}");
+        assert!(none.contains("uploadFile: "), "{none}");
+    };
+    run(&Acme::start(owner).await, script).await;
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_token_that_reads_is_offered_no_write_and_refused_one(owner: PgPool) {
+    let acme = Acme::start(owner).await;
+    let reader = acme.caleb().await.token("reviewer", "read_only").await;
+    let reader = acme.cli(&reader);
+    let script = move |_: &Cli| {
+        let mut session = Session::start(&reader);
+        let listed = session.ask("tools/list", json!({})).to_string();
+        assert!(listed.contains("topos_get_issue_context"), "{listed}");
+        for write in ["topos_create_issue", "topos_claim_issue", "createLabel"] {
+            assert!(!listed.contains(write), "{write}: {listed}");
+        }
+        let new = json!({ "team": "ENG", "title": "By a reviewer" });
+        let refused = session.call("topos_create_issue", new).unwrap_err();
+        assert!(refused.contains("This token only reads"), "{refused}");
+        let refused = session.other("createLabel", &json!({ "name": "x" }));
+        assert!(refused.unwrap_err().contains("This token only reads"));
+        session.end();
+    };
+    acme.run(script).await;
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_client_with_a_handshake_is_served_too(owner: PgPool) {
+    let script = |session: &mut Session| {
+        let hello = json!({ "protocolVersion": "2025-06-18", "capabilities": {},
+                            "clientInfo": { "name": "test", "version": "1" } });
+        let hello = session.exchange("initialize", &hello);
+        assert_eq!(hello["protocolVersion"], "2025-06-18");
+        let ready = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+        writeln!(session.input, "{ready}").unwrap();
+        let who = json!({ "name": "topos_call_operation", "arguments": { "operation": "getMe" } });
+        let who = session.exchange("tools/call", &who);
+        let who = who["content"][0]["text"].as_str().unwrap();
+        assert!(who.contains("caleb"), "{who}");
+    };
+    run(&Acme::start(owner).await, script).await;
+}
+
+/// No tool may be missing because the server is away.
+#[test]
+fn the_tools_are_there_without_a_server() {
+    let mut session = Session::start(&Cli::new("http://127.0.0.1:1", "topos_x"));
     let listed = session.ask("tools/list", json!({}));
-    let tools = listed["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 11);
-    assert!(listed["ttlMs"].as_u64().unwrap() > 0);
-    let find = |name: &str| tools.iter().find(|tool| tool["name"] == name).unwrap();
-    let create = find("createIssue");
-    assert_eq!(create["inputSchema"]["required"], json!(["team", "title"]));
-    assert_eq!(create["annotations"]["readOnlyHint"], false);
-    assert_eq!(find("searchIssues")["annotations"]["readOnlyHint"], true);
-    let update = &find("updateIssue")["inputSchema"];
-    assert_eq!(update["required"], json!(["issue"]));
-    assert!(update["properties"]["expect"].is_object());
-    let others = find("call_operation")["description"].as_str().unwrap();
-    for name in ["createMilestone", "mergeIssue", "listChanges", "uploadFile"] {
-        assert!(others.contains(name), "{others}");
-    }
-    let people = ["createToken", "createInvitations", "followIssue"];
-    for name in ["createSession", "export", "createIssue,"]
-        .into_iter()
-        .chain(people)
-    {
-        assert!(!others.contains(name), "{others}");
-    }
-}
-
-fn files_and_finishes(session: &mut Session) {
-    let new = json!({ "team": "ENG", "title": "Fix the login", "description": "It fails." });
-    let made = session.json("createIssue", new.clone());
-    assert_eq!(made["key"], "ENG-1");
-    assert!(made.get("assignee").is_none(), "{made}");
-    let again = json!({ "name": "createIssue", "arguments": new });
-    let again = session.ask("tools/call", again);
-    let first = again["content"][0]["text"].as_str().unwrap();
-    let first: Value = serde_json::from_str(first).unwrap();
-    assert_eq!(first["key"], "ENG-1");
-    let then = again["content"][1]["text"].as_str().unwrap();
-    assert!(then.contains("created before"), "{then}");
-
-    let claim = json!({ "issue": "ENG-1", "status": "In Progress",
-                        "expect": { "status": "Backlog" } });
-    session.call("updateIssue", claim.clone()).unwrap();
-    let taken = session.call("updateIssue", claim).unwrap_err();
-    assert!(
-        taken.contains("status") && taken.contains("In Progress"),
-        "{taken}"
-    );
-    let wrong = json!({ "issue": "ENG-1", "status": "Dnoe", "heading": "x" });
-    let wrong = session.call("updateIssue", wrong).unwrap_err();
-    assert!(wrong.contains("heading"), "{wrong}");
-    let wrong = json!({ "issue": "ENG-1", "status": "Dnoe" });
-    let wrong = session.call("updateIssue", wrong).unwrap_err();
-    assert!(wrong.contains("Available: Done"), "{wrong}");
-
-    let text = "Run `make $TARGET` and \"wait\".\n\n- then look";
-    let comment = json!({ "issue": "ENG-1", "body": text });
-    session.call("createComment", comment).unwrap();
-    let whole = session.json("getIssueContext", json!({ "issue": "eng-1" }));
-    assert_eq!(whole["comments"][0]["body"], text);
-    let under_way = json!({ "filter": "assignee:none category:started", "fields": "key" });
-    let under_way = session.json("listIssues", under_way);
-    assert_eq!(under_way["items"], json!([{ "key": "ENG-1" }]));
-    let none = session.json("listIssues", json!({ "filter": "priority:urgent" }));
-    assert_eq!(none["items"], json!([]));
-}
-
-fn reaches_the_other_operations(session: &mut Session) {
-    let mut other = |operation: &str, arguments: Value| {
-        let call = json!({ "operation": operation, "arguments": arguments });
-        session.call("call_operation", call)
-    };
-    other("createLabel", json!({ "name": "a/b" })).unwrap();
-    let painted = json!({ "label": "a/b", "color": "#d97706" });
-    assert!(other("updateLabel", painted).unwrap().contains("#d97706"));
-    assert_eq!(
-        other("deleteLabel", json!({ "label": "a/b" })).unwrap(),
-        "Done."
-    );
-    let guessed = json!({ "project": "Login", "title": "Beta" });
-    let guessed = other("createMilestone", guessed).unwrap_err();
-    assert!(
-        guessed.contains("title") && guessed.contains("targetDate"),
-        "{guessed}"
-    );
-    let unknown = other("make_milestone", json!({})).unwrap_err();
-    assert!(unknown.contains("createMilestone"), "{unknown}");
-    let direct = json!({ "name": "c" });
-    let direct = session.call("createLabel", direct).unwrap_err();
-    assert!(direct.contains("`call_operation`"), "{direct}");
-    let mut other = |operation: &str, arguments: Value| {
-        let call = json!({ "operation": operation, "arguments": arguments });
-        session.call("call_operation", call)
-    };
-    assert!(!other("listLabels", json!({})).unwrap().contains("\"c\""));
-    let about = json!({ "operation": "mergeIssue" });
-    let asked = other("describe_operation", about.clone()).unwrap();
-    let about = session.call("describe_operation", about).unwrap();
-    assert!(about.contains(r#""into":"#), "{about}");
-    assert_eq!(asked, about);
-}
-
-fn sends_and_reads_a_file(session: &mut Session) {
-    let mut other = |operation: &str, arguments: Value| {
-        let call = json!({ "operation": operation, "arguments": arguments });
-        session.call("call_operation", call)
-    };
-    let log = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("mcp-{}.log", std::process::id()));
-    std::fs::write(&log, "panicked\n").unwrap();
-    let sent = other("uploadFile", json!({ "path": log })).unwrap();
-    let sent: Value = serde_json::from_str(&sent).unwrap();
-    let markdown = sent["markdown"].as_str().unwrap();
-    assert!(markdown.starts_with("[mcp-"), "{markdown}");
-    let read = json!({ "file": sent["id"] });
-    assert_eq!(other("getFileContent", read).unwrap(), "panicked\n");
-    let copy = log.with_extension("copy");
-    let saved = json!({ "file": sent["id"], "saveTo": copy });
-    let saved = other("getFileContent", saved).unwrap();
-    assert!(saved.starts_with("Saved 9 bytes"), "{saved}");
-    assert_eq!(std::fs::read(&copy).unwrap(), b"panicked\n");
-    let none = other("uploadFile", json!({ "path": "/nonexistent/x.log" })).unwrap_err();
-    assert!(none.starts_with("/nonexistent/x.log: "), "{none}");
-    assert!(none.contains("uploadFile: "), "{none}");
-    for file in [log, copy] {
-        std::fs::remove_file(file).unwrap();
-    }
-}
-
-fn writes_nothing_with_a_token_that_reads(cli: &Cli) {
-    let mut session = Session::start(cli);
-    let listed = session.ask("tools/list", json!({})).to_string();
-    assert!(listed.contains("getIssueContext"), "{listed}");
-    for write in ["createIssue", "createComment", "createLabel"] {
-        assert!(!listed.contains(write), "{write}: {listed}");
-    }
-    let new = json!({ "team": "ENG", "title": "By a reviewer" });
-    let refused = session.call("createIssue", new).unwrap_err();
-    assert!(refused.contains("This token only reads"), "{refused}");
-    let label = json!({ "operation": "createLabel", "arguments": { "name": "x" } });
-    let refused = session.call("call_operation", label).unwrap_err();
-    assert!(refused.contains("This token only reads"), "{refused}");
-    let found = session.json("listIssues", json!({ "filter": "reviewer" }));
-    assert_eq!(found["items"], json!([]));
-    session.end();
-}
-
-fn speaks_with_older_clients(cli: &Cli) {
-    let mut asks = Session::start(cli);
-    asks.ask("server/discover", json!({}));
-    asks.end();
-    let mut session = Session::start(cli);
-    let hello = json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                        "clientInfo": { "name": "test", "version": "1" } });
-    let hello = session.exchange("initialize", &hello);
-    assert_eq!(hello["protocolVersion"], "2025-06-18");
-    let ready = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
-    writeln!(session.input, "{ready}").unwrap();
-    let who = json!({ "name": "call_operation", "arguments": { "operation": "getMe" } });
-    let who = session.exchange("tools/call", &who);
-    let who = who["content"][0]["text"].as_str().unwrap();
-    assert!(who.contains("caleb"), "{who}");
+    assert_eq!(listed["tools"].as_array().unwrap().len(), 12);
+    let new = json!({ "team": "ENG", "title": "x" });
+    let lost = session.call("topos_create_issue", new).unwrap_err();
+    assert!(lost.contains("Send the same arguments again"), "{lost}");
+    let comment = json!({ "issue": "ENG-1", "body": "x" });
+    let lost = session.call("topos_create_comment", comment).unwrap_err();
+    assert!(lost.contains("read before you send it again"), "{lost}");
     session.end();
 }

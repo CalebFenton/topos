@@ -1,45 +1,61 @@
-use crate::Cli;
+use sqlx::PgPool;
 
-pub fn searches_before_it_files(cli: &Cli) {
-    let file = |title: &str, description: &str| {
-        let create = ["issue", "create", title, "--team", "ENG", "--description"];
-        let line = cli.text(&[&create[..], &[description]].concat());
-        line.split_whitespace().next().unwrap().to_owned()
-    };
-    let upload = file(
-        "Uploads stop halfway",
-        "The proxy answers EPIPE after 30 s.",
-    );
-    let dark = file("Dark colors", "White hurts at night.");
-    let found = cli.text(&["search", "epipe"]);
-    assert_eq!(
-        found.lines().take(2).collect::<Vec<_>>(),
-        [
-            format!("{upload}  Backlog  Uploads stop halfway").as_str(),
-            "    in the description: The proxy answers EPIPE after 30 s."
-        ]
-    );
-    let found = cli.text(&["search", "dark"]);
-    let why = "    in the title; description: White hurts at night.";
-    assert_eq!(found.lines().nth(1), Some(why));
-    cli.text(&["comment", "create", &dark, "The logo needs a zebra too"]);
-    let found = cli.text(&["search", "zebra", "colors", "--limit", "1"]);
-    assert!(found.starts_with(&dark), "{found}");
-    assert!(found.contains("in a comment: The logo needs a zebra too"));
+use crate::{Acme, Cli};
 
-    let nearest_is_upload = |arguments: &[&str]| {
-        // Poll until the background embedder finishes indexing the new issues.
-        for _ in 0..crate::world::TRIES {
-            let found = cli.text(arguments);
-            if found.contains("similar 0.") && found.starts_with(&upload) {
-                return;
-            }
-            std::thread::sleep(crate::world::LOOK);
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_hit_says_where_the_words_are(owner: PgPool) {
+    let script = |cli: &Cli| {
+        cli.text("issue create 'Uploads stop' -T ENG -d 'The proxy answers EPIPE after 30 s.'");
+        cli.text("issue create 'Dark colors' -T ENG -d 'White hurts at night.'");
+        cli.text("comment create ENG-2 'The logo needs a zebra too'");
+        for (words, issue, why) in [
+            (
+                "epipe",
+                "ENG-1  Backlog  Uploads stop",
+                "    in the description: The proxy answers EPIPE after 30 s.",
+            ),
+            (
+                "dark",
+                "ENG-2  Backlog  Dark colors",
+                "    in the title; description: White hurts at night.",
+            ),
+            (
+                "zebra colors",
+                "ENG-2  Backlog  Dark colors",
+                "    in a comment: The logo needs a zebra too",
+            ),
+        ] {
+            let found = cli.text(&format!("search {words}"));
+            let lines: Vec<_> = found.lines().take(2).collect();
+            assert_eq!(lines, [issue, why], "{words}");
         }
-        panic!("{upload} is not the nearest after two minutes");
     };
-    let draft = "Sending a big file breaks off in the middle";
-    nearest_is_upload(&["search", draft, "--limit", "1"]);
-    let copy = file(draft, "");
-    nearest_is_upload(&["issue", "similar", &copy, "--limit", "1"]);
+    Acme::start(owner).await.run(script).await;
+}
+
+/// The words of the draft are in no issue.
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_draft_finds_the_issue_that_means_the_same(owner: PgPool) {
+    let acme = Acme::start(owner).await;
+    acme.server.read_issues();
+    let script = |cli: &Cli| {
+        cli.text("issue create 'Uploads stop' -T ENG -d 'The proxy answers EPIPE after 30 s.'");
+        cli.text("issue create 'Dark colors' -T ENG -d 'White hurts at night.'");
+        let draft = "'Sending a big file breaks off in the middle'";
+        let nearest_is_upload = |line: &str| {
+            // Poll until the background embedder has read the new issues.
+            for _ in 0..crate::world::TRIES {
+                let found = cli.text(line);
+                if found.contains("similar 0.") && found.starts_with("ENG-1 ") {
+                    return;
+                }
+                std::thread::sleep(crate::world::LOOK);
+            }
+            panic!("{line}: ENG-1 is not the nearest after two minutes");
+        };
+        nearest_is_upload(&format!("search {draft} --limit 1"));
+        cli.text(&format!("issue create {draft} -T ENG"));
+        nearest_is_upload("issue similar ENG-3 --limit 1");
+    };
+    acme.run(script).await;
 }

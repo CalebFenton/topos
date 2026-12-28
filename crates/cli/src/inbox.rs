@@ -3,7 +3,7 @@ use topos_api::{Followers, InboxState, Notification, NotificationQuery, Notifica
 
 use crate::input;
 use crate::output::{Text, at, by, quoted};
-use crate::topos::{Done, Topos};
+use crate::session::{ApiSession, CommandResult};
 
 /// What your person was told: mentions, assignments, comments on issues that they follow.
 #[derive(Subcommand)]
@@ -26,12 +26,12 @@ pub enum Command {
 }
 
 impl Command {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         match self {
             Self::List { all } => {
                 let unread = (!all).then_some(true);
                 let query = NotificationQuery { unread };
-                topos.show(Notification::list(&query)).await
+                session.show(Notification::list(&query)).await
             }
             Self::Read { issues, undo } => {
                 let patch = NotificationsPatch {
@@ -39,7 +39,7 @@ impl Command {
                     issues: input::some(issues),
                     until: None.into(),
                 };
-                topos.show(Notification::update(&patch)).await
+                session.show(Notification::update(&patch)).await
             }
         }
     }

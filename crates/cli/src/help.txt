@@ -18,20 +18,21 @@ All commands:
   issue      list get create update claim delete restore merge similar versions activity follow unfollow create-many
   search     QUERY
   comment    list create get update delete restore versions
-  link       list create delete
+  link       list get create delete
   relation   create delete: blocks blocked_by duplicate_of duplicated_by related
   file       upload get delete restore
   project    list get create update delete versions
   team       list get create update: get shows its statuses
-  status, label, view, milestone  list create update delete
+  status, label, view, milestone  list get create update delete
   cycle      list get
   user       list get update remove
   inbox      list read
-  token      list delete
+  token      list get delete
+  favorite   list create delete
+  workspace  get github invitations
   auth       login status logout
   changes, mcp, skill
-  call       any API operation: call --list
 
 Names and URLs work as ids; none clears a field; -d and -b read stdin for -. Everywhere: -j JSON, errors too;
 --fields key,title; --dry-run checks a write; --idempotency-key KEY.
-Exit codes: 0 done; 1 no answer, retry; 2 wrong command; 3 not found; 4 not allowed; 5 conflict.
+Exit: 0 done; 1 no answer, retry; 2 wrong command; 3 not found; 4 not allowed; 5 conflict.

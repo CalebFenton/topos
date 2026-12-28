@@ -1,10 +1,10 @@
 use clap::Subcommand;
 use jiff::civil::Date;
-use topos_api::{Milestone, MilestonePatch, Name, NewMilestone, Position, Ref};
+use topos_api::{Call, Milestone, MilestonePatch, Name, NewMilestone, Position, Ref};
 
-use crate::input::{self, Expected, OrNone, Sure};
+use crate::input::{self, Confirm, Expected, OrNone};
 use crate::output::Text;
-use crate::topos::{Done, Topos};
+use crate::session::{ApiSession, CommandResult};
 
 /// The milestones of a project. To plan an issue use issue update --project NAME --milestone NAME.
 #[derive(Subcommand)]
@@ -14,6 +14,15 @@ pub enum Command {
         /// Project.
         #[arg(value_parser = input::name)]
         project: Ref,
+    },
+    /// Show one milestone.
+    Get {
+        /// Project.
+        #[arg(value_parser = input::name)]
+        project: Ref,
+        /// Milestone.
+        #[arg(value_name = "NAME", value_parser = input::name)]
+        milestone: Ref,
     },
     /// Add a milestone to a project.
     #[command(
@@ -26,7 +35,7 @@ pub enum Command {
         /// Name.
         name: Name,
         /// Day: YYYY-MM-DD.
-        #[arg(long, value_name = "DATE", value_parser = input::date)]
+        #[arg(long, alias = "target-date", value_name = "DATE", value_parser = input::date)]
         target: Option<Date>,
         /// Place in the order; 0 is first (default: last).
         #[arg(long, value_name = "N", value_parser = input::number::<u32>)]
@@ -44,7 +53,10 @@ pub enum Command {
         #[arg(long = "name", value_name = "NEW")]
         name: Option<Name>,
         /// Day: YYYY-MM-DD or none.
-        #[arg(long, value_name = "DATE", value_parser = input::or_none(input::date))]
+        #[arg(
+            long, alias = "target-date", value_name = "DATE",
+            value_parser = input::or_none(input::date)
+        )]
         target: Option<OrNone<Date>>,
         /// Place in the order; 0 is first.
         #[arg(long, value_name = "N", value_parser = input::number::<u32>)]
@@ -61,14 +73,24 @@ pub enum Command {
         #[arg(value_name = "NAME", value_parser = input::name)]
         milestone: Ref,
         #[command(flatten)]
-        sure: Sure,
+        confirm: Confirm,
     },
 }
 
 impl Command {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         match self {
-            Self::List { project } => topos.show(Milestone::list(&project)).await,
+            Self::List { project } => session.show(Milestone::list(&project)).await,
+            Self::Get { project, milestone } => {
+                session
+                    .show(Call::<Milestone>::get([
+                        "projects",
+                        project.as_str(),
+                        "milestones",
+                        milestone.as_str(),
+                    ]))
+                    .await
+            }
             Self::Create {
                 project,
                 name,
@@ -81,7 +103,7 @@ impl Command {
                     target_date: target.map(Some).into(),
                     position: position.map(Position).into(),
                 };
-                topos.show(Milestone::create(&project, &milestone)).await
+                session.show(Milestone::create(&project, &milestone)).await
             }
             Self::Update {
                 project,
@@ -99,17 +121,17 @@ impl Command {
                 };
                 input::changes(&patch, "--name or --target")?;
                 let call = Milestone::update(&project, &milestone, &patch);
-                topos.show(call).await
+                session.show(call).await
             }
             Self::Delete {
                 project,
                 milestone,
-                sure,
+                confirm,
             } => {
                 let what = format!("This deletes the milestone \"{milestone}\" of \"{project}\".");
-                sure.check(topos.dry_run(), what)?;
+                confirm.check(session.dry_run(), what)?;
                 let call = Milestone::delete(&project, &milestone);
-                topos
+                session
                     .done(call, "Deleted", "milestone", milestone.as_str())
                     .await
             }

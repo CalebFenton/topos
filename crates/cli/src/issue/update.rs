@@ -2,13 +2,13 @@ use clap::Args;
 use topos_api::{
     Category, Field, Issue, IssuePatch, Issues, IssuesPatch, Ref, Status, Team, Title,
 };
-use uuid::Uuid;
 
 use super::Fields;
-use crate::failure::Failure;
+use crate::failure::{Exit, Failure};
 use crate::file::Attached;
 use crate::input::{self, Expected, OrNone, Rewrite, markdown};
-use crate::topos::{Done, Topos};
+use crate::output::{Text as _, note};
+use crate::session::{ApiSession, CommandResult};
 
 #[derive(Args)]
 pub struct Update {
@@ -31,12 +31,15 @@ pub struct Update {
     text: Rewrite,
     /// Labels to add.
     #[arg(
-        long, aliases = ["label", "labels"], value_name = "NAME,...", value_delimiter = ',',
-        value_parser = input::name
+        long, aliases = ["add-labels", "label", "labels"], value_name = "NAME,...",
+        value_delimiter = ',', value_parser = input::name
     )]
     add_label: Vec<Ref>,
     /// Labels to take off.
-    #[arg(long, value_name = "NAME,...", value_delimiter = ',', value_parser = input::name)]
+    #[arg(
+        long, alias = "remove-labels", value_name = "NAME,...", value_delimiter = ',',
+        value_parser = input::name
+    )]
     remove_label: Vec<Ref>,
     #[command(flatten)]
     fields: Fields,
@@ -59,7 +62,7 @@ pub struct Update {
 }
 
 impl Update {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         let Self {
             mut issues,
             status,
@@ -98,17 +101,17 @@ impl Update {
             expect: expect.into(),
         };
         if let Some(category) = category {
-            let status = first_status(topos, &issues, set.team.0.as_ref(), category).await?;
+            let status = first_status(session, &issues, set.team.0.as_ref(), category).await?;
             set.status = Some(status).into();
         }
         if !attached.is_empty() {
-            return attach(topos, &issues, attached, set).await;
+            return attach(session, &issues, attached, set).await;
         }
         input::changes(&set, "--status or --add-label")?;
         if issues.len() == 1 {
-            return topos.show(Issue::update(&issues.remove(0), &set)).await;
+            return session.show(Issue::update(&issues.remove(0), &set)).await;
         }
-        topos
+        session
             .show(Issues::update(&IssuesPatch { issues, set }))
             .await
     }
@@ -116,7 +119,7 @@ impl Update {
 
 /// The name of the status that the category means for all of these issues.
 async fn first_status(
-    topos: &Topos,
+    session: &ApiSession,
     issues: &[Ref],
     to_team: Option<&Ref>,
     category: Category,
@@ -126,7 +129,7 @@ async fn first_status(
         Some(team) => teams.push(team.clone()),
         None => {
             for issue in issues {
-                teams.push(topos.send(&Issue::get(issue)).await?.team.into());
+                teams.push(session.send(&Issue::get(issue)).await?.team.into());
             }
         }
     }
@@ -134,7 +137,7 @@ async fn first_status(
     teams.dedup();
     let mut names = Vec::new();
     for team in &teams {
-        let team = topos.send(&Team::get(team)).await?;
+        let team = session.send(&Team::get(team)).await?;
         names.push(status_of(&team, category)?.name.clone());
     }
     names.dedup();
@@ -150,28 +153,46 @@ async fn first_status(
 
 pub fn status_of(team: &Team, category: Category) -> Result<&Status, Failure> {
     team.first(category).ok_or_else(|| {
-        Failure::conflict(format!("Team {} has no status of this category.", team.key))
+        let why = format!("Team {} has no status of this category.", team.key);
+        Failure::new(Exit::Conflict, why)
     })
 }
 
 /// Uploads attachments and merges them into one issue's description, using
 /// optimistic concurrency when reading the current description.
-async fn attach(topos: &Topos, issues: &[Ref], files: Attached, mut set: IssuePatch) -> Done {
+async fn attach(
+    session: &ApiSession,
+    issues: &[Ref],
+    files: Attached,
+    mut set: IssuePatch,
+) -> CommandResult {
     let [issue] = issues else {
         let why = "--attach is for one issue: a file belongs to the text that names it.";
         return Err(Failure::usage(why));
     };
-    let key = topos.key().unwrap_or_else(|| Uuid::now_v7().to_string());
-    let files = files.upload(topos, &key).await?;
+    let key = session.command_key();
+    let files = files.upload(session, &key).await?;
     let text = if let Field(Some(new)) = &set.description {
         new.as_ref().map(|new| new.0.clone())
     } else {
-        let now = topos.send(&Issue::get(issue)).await?;
+        let now = session.send(&Issue::get(issue)).await?;
+        // The ids of the files come from the key. When all are in the text, an earlier run with
+        // this key was saved, and its request cannot be sent again: the text has changed since.
+        let text = now.description.as_deref().unwrap_or_default();
+        if files.put_into(text) == text {
+            let mut saved = session.answer(Issue::get(issue)).await?;
+            saved.replayed = true;
+            session.print(saved, Issue::text);
+            if !session.json() {
+                note("The first run of this command was saved. This one changed nothing.");
+            }
+            return Ok(());
+        }
         if set.description_version.0.is_none() {
             set.description_version = Some(now.description_version).into();
         }
         now.description
     };
     set.description = markdown(Some(files.put_into(&text.unwrap_or_default())));
-    topos.show(Issue::update(issue, &set).key(key)).await
+    session.show(Issue::update(issue, &set).key(key)).await
 }

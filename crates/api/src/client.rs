@@ -10,13 +10,24 @@ use crate::{
     Call, IDEMPOTENCY_KEY, Method, Problem, Request, TIME_ZONE, TOPOS_SEQ, TOPOS_WORKSPACE,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
     server: String,
     token: Option<String>,
     workspace: Option<String>,
     time_zone: Option<String>,
+}
+
+impl std::fmt::Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Client")
+            .field("server", &self.server)
+            .field("token", &self.token.as_ref().map(|_| "[REDACTED]"))
+            .field("workspace", &self.workspace)
+            .field("time_zone", &self.time_zone)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -64,10 +75,30 @@ const TRIES: u32 = 3;
 /// Cap automatic Retry-After waits so callers decide whether to keep waiting.
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
+/// A browser has limits of its own.
+#[cfg(target_arch = "wasm32")]
+fn http() -> reqwest::Client {
+    reqwest::Client::new()
+}
+
+/// An address that swallows packets, or a server that hangs, is `NoAnswer` and not a wait without
+/// end. The longest answer that a server takes its time for is `GET /changes?wait=30`.
+#[cfg(not(target_arch = "wasm32"))]
+fn http() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_mins(1))
+        .build()
+        .expect("the TLS backend starts, as `reqwest::Client::new` expects too")
+}
+
+/// For the bytes of a file, and for a stream: 25 MB take longer than a minute on a slow line.
+const LONG_TRANSFER: Duration = Duration::from_mins(10);
+
 impl Client {
     pub fn new(server: &str, token: Option<String>) -> Self {
         Self {
-            http: reqwest::Client::new(),
+            http: http(),
             server: server.trim_end_matches('/').to_owned(),
             token,
             workspace: None,
@@ -154,7 +185,7 @@ impl Client {
         call: &Request,
         key: Option<&str>,
     ) -> Result<Result<Answer<Value>, (Problem, Option<Duration>)>, String> {
-        let response = match self.request(call, key).await? {
+        let response = match self.request(call, key, call.file.is_some()).await? {
             Ok(response) => response,
             Err(refused) => return Ok(Err(refused)),
         };
@@ -178,7 +209,7 @@ impl Client {
             key: None,
             problem,
         };
-        match self.request(call, None).await {
+        match self.request(call, None, true).await {
             Ok(Ok(response)) => Ok(response),
             Ok(Err((problem, _))) if matches!(problem.status, 429 | 500 | 503) => {
                 Err(no_answer(problem.detail.clone(), Some(Box::new(problem))))
@@ -199,6 +230,7 @@ impl Client {
         &self,
         call: &Request,
         key: Option<&str>,
+        is_long: bool,
     ) -> Result<Result<Response, (Problem, Option<Duration>)>, String> {
         let method = match call.method {
             Method::Get => reqwest::Method::GET,
@@ -209,6 +241,10 @@ impl Client {
         };
         let url = format!("{}/api/v1{}", self.server, call.path);
         let mut request = self.http.request(method, url);
+        // A browser sets no limit to raise.
+        if is_long && cfg!(not(target_arch = "wasm32")) {
+            request = request.timeout(LONG_TRANSFER);
+        }
         if let Some(token) = &self.token {
             request = request.bearer_auth(token);
         }

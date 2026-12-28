@@ -2,13 +2,12 @@ use clap::{Args, Subcommand};
 use topos_api::{
     Comment, CommentBody, CommentPatch, CommentQuery, CommentVersion, NewComment, Ref,
 };
-use uuid::Uuid;
 
 use crate::failure::Failure;
 use crate::file::Attached;
 use crate::input::{self, Expected};
 use crate::output::{Text, at, by, quoted};
-use crate::topos::{Done, Topos};
+use crate::session::{ApiSession, CommandResult};
 
 /// Comments on issues. `issue get` shows them with their ids.
 #[derive(Subcommand)]
@@ -97,16 +96,16 @@ pub struct Written {
 
 impl Written {
     /// Uploads the files. The key stands for the whole command.
-    async fn ready(self, topos: &Topos) -> Result<(CommentBody, String), Failure> {
+    async fn ready(self, session: &ApiSession) -> Result<(CommentBody, String), Failure> {
         let Self {
             text,
             body,
             body_file,
             attached,
         } = self;
-        let key = topos.key().unwrap_or_else(|| Uuid::now_v7().to_string());
+        let key = session.command_key();
         let text = text.or(body).or(body_file).unwrap_or_default();
-        let text = attached.upload(topos, &key).await?.put_into(&text);
+        let text = attached.upload(session, &key).await?.put_into(&text);
         let body = CommentBody::try_from(text);
         Ok((
             body.map_err(|_| Failure::usage("The comment is empty."))?,
@@ -116,44 +115,46 @@ impl Written {
 }
 
 impl Command {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         match self {
             Self::List { issue } => {
                 let query = CommentQuery {
                     limit: Some(200),
                     cursor: None,
                 };
-                topos.list(Comment::list(&issue, &query), true).await
+                session.list(Comment::list(&issue, &query), true).await
             }
             Self::Create { issue, body } => {
-                let (body, key) = body.ready(topos).await?;
+                let (body, key) = body.ready(session).await?;
                 let id = None.into();
                 let call = Comment::create(&issue, &NewComment { id, body });
-                topos.show(call.key(key)).await
+                session.show(call.key(key)).await
             }
-            Self::Get { comment } => topos.view(Comment::get(&comment)).await,
+            Self::Get { comment } => session.view(Comment::get(&comment)).await,
             Self::Update {
                 comment,
                 body,
                 expect,
             } => {
-                let (body, key) = body.ready(topos).await?;
+                let (body, key) = body.ready(session).await?;
                 let patch = CommentPatch {
                     body: Some(body).into(),
                     expect: expect.into(),
                 };
-                topos.show(Comment::update(&comment, &patch).key(key)).await
+                session
+                    .show(Comment::update(&comment, &patch).key(key))
+                    .await
             }
             Self::Delete { comment } => {
                 let call = Comment::delete(&comment);
-                topos
+                session
                     .done(call, "Deleted", "comment", comment.as_str())
                     .await
             }
-            Self::Restore { comment } => topos.show(Comment::restore(&comment)).await,
+            Self::Restore { comment } => session.show(Comment::restore(&comment)).await,
             Self::Versions { comment, version } => match version {
-                None => topos.show(CommentVersion::list(&comment)).await,
-                Some(version) => topos.view(CommentVersion::get(&comment, &version)).await,
+                None => session.show(CommentVersion::list(&comment)).await,
+                Some(version) => session.view(CommentVersion::get(&comment, &version)).await,
             },
         }
     }

@@ -1,15 +1,21 @@
 use clap::{Args, Subcommand};
-use topos_api::{GroupBy, Layout, Name, NewView, Ref, Sort, View, ViewPatch};
+use topos_api::{Call, GroupBy, Layout, Name, NewView, Ref, Sort, View, ViewPatch};
 
-use crate::input::{self, Expected, Sure};
+use crate::input::{self, Confirm, Expected};
 use crate::output::Text;
-use crate::topos::{Done, Topos};
+use crate::session::{ApiSession, CommandResult};
 
 /// Saved filters that everybody sees. To list what one shows: issue list --view NAME.
 #[derive(Subcommand)]
 pub enum Command {
     /// List the saved views and their filters.
     List,
+    /// Show one view.
+    Get {
+        /// View.
+        #[arg(value_name = "NAME", value_parser = input::name)]
+        view: Ref,
+    },
     /// Save a filter under a name.
     #[command(
         after_help = "  toposctl view create \"Urgent bugs\" --filter 'label:bug priority:urgent -category:completed,canceled'\n\
@@ -40,7 +46,7 @@ pub enum Command {
         #[arg(value_name = "NAME", value_parser = input::name)]
         view: Ref,
         #[command(flatten)]
-        sure: Sure,
+        confirm: Confirm,
     },
 }
 
@@ -65,9 +71,14 @@ pub struct Look {
 }
 
 impl Command {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         match self {
-            Self::List => topos.show(View::list()).await,
+            Self::List => session.show(View::list()).await,
+            Self::Get { view } => {
+                session
+                    .show(Call::<View>::get(["views", view.as_str()]))
+                    .await
+            }
             Self::Create { name, look } => {
                 let new = NewView {
                     id: None.into(),
@@ -77,7 +88,7 @@ impl Command {
                     group_by: look.group_by.into(),
                     layout: look.layout.into(),
                 };
-                topos.show(View::create(&new)).await
+                session.show(View::create(&new)).await
             }
             Self::Update {
                 view,
@@ -94,12 +105,12 @@ impl Command {
                     expect: expect.into(),
                 };
                 input::changes(&patch, "--name or --filter")?;
-                topos.show(View::update(&view, &patch)).await
+                session.show(View::update(&view, &patch)).await
             }
-            Self::Delete { view, sure } => {
+            Self::Delete { view, confirm } => {
                 let what = format!("This deletes the view \"{view}\" for everybody.");
-                sure.check(topos.dry_run(), what)?;
-                topos
+                confirm.check(session.dry_run(), what)?;
+                session
                     .done(View::delete(&view), "Deleted", "view", view.as_str())
                     .await
             }

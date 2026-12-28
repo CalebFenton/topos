@@ -5,7 +5,8 @@ use uuid::Uuid;
 use super::Fields;
 use crate::file::Attached;
 use crate::input::{self, Description, markdown};
-use crate::topos::{Done, Topos, same_command};
+use crate::retry_key;
+use crate::session::{ApiSession, CommandResult};
 
 #[derive(Args)]
 pub struct Create {
@@ -48,7 +49,7 @@ pub struct Create {
 }
 
 impl Create {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         let Self {
             bare_title,
             team,
@@ -90,14 +91,14 @@ impl Create {
             let key = if new {
                 Uuid::now_v7().to_string()
             } else {
-                same_command(&call, attached.bytes())
+                retry_key::of_create(&mut call, attached.bytes())
             };
-            let key = topos.key().unwrap_or(key);
-            let files = attached.upload(topos, &key).await?;
+            let key = session.key().unwrap_or(key);
+            let files = attached.upload(session, &key).await?;
             issue.description = markdown(Some(files.put_into(&text.unwrap_or_default())));
             call = self::call(&issue).key(key);
         }
-        topos.create(call, new, Some(Issue::get)).await
+        session.create(call, new, Some(Issue::get)).await
     }
 }
 

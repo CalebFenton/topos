@@ -1,17 +1,23 @@
 use clap::Subcommand;
-use topos_api::{Me, Ref, Token};
+use topos_api::{Call, Me, Ref, Token};
 
 use crate::failure::Failure;
 use crate::input;
 use crate::login::token_text;
 use crate::output::{Text, at};
-use crate::topos::{Done, Topos};
+use crate::session::{ApiSession, CommandResult};
 
 /// Your API tokens. A person makes one in the browser, on the page Tokens.
 #[derive(Subcommand)]
 pub enum Command {
     /// List your tokens: name, kind, last use.
     List,
+    /// Show one of your tokens.
+    Get {
+        /// Token, or me.
+        #[arg(value_name = "NAME", value_parser = input::name)]
+        token: Ref,
+    },
     /// Revoke one of your tokens. An agent can revoke only its own: me.
     Delete {
         /// Token, or me.
@@ -28,24 +34,29 @@ pub enum Command {
 }
 
 impl Command {
-    pub async fn run(self, topos: &Topos) -> Done {
+    pub async fn run(self, session: &ApiSession) -> CommandResult {
         match self {
-            Self::List => topos.show(Token::list()).await,
+            Self::List => session.show(Token::list()).await,
+            Self::Get { token } => {
+                session
+                    .show(Call::<Token>::get(["tokens", token.as_str()]))
+                    .await
+            }
             Self::Delete { token } => {
                 let call = Token::delete(&token);
-                topos.done(call, "Revoked", "token", token.as_str()).await
+                session.done(call, "Revoked", "token", token.as_str()).await
             }
-            Self::Create { words: _ } => Err(made_by_a_person(topos).await),
+            Self::Create { words: _ } => Err(made_by_a_person(session).await),
         }
     }
 }
 
 /// The server refuses this to every token, so that a stolen one cannot make another.
-pub async fn made_by_a_person(topos: &Topos) -> Failure {
-    match topos.send(&Me::get()).await {
+async fn made_by_a_person(session: &ApiSession) -> Failure {
+    match session.send(&Me::get()).await {
         Ok(me) => Failure::auth(format!(
             "A token cannot make a token. Ask your person to make one at {}/{}/settings/tokens",
-            topos.server(),
+            session.server(),
             me.workspace
         )),
         Err(error) => error.into(),
