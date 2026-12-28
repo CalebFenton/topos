@@ -16,8 +16,7 @@ pulldown-cmark.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 strum.workspace = true
-topos-api.workspace = true
-topos-replica.workspace = true
+topos-api = { workspace = true, features = ["replica"] }
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys.workspace = true

@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 use topos_api::Filter;
 use topos_api::filter::Completion;
-use topos_replica::Listing;
+use topos_api::replica::Listing;
 
 use crate::issue_list::{Screen, read_filter};
 use crate::platform;
@@ -106,7 +106,7 @@ pub fn FilterBox(screen: Screen, filter: String) -> Element {
     }
 }
 
-fn filter_errors(replica: &topos_replica::Replica, text: &str) -> Vec<String> {
+fn filter_errors(replica: &topos_api::replica::Replica, text: &str) -> Vec<String> {
     let wrong = read_filter(replica, text).err().unwrap_or_default();
     wrong
         .into_iter()

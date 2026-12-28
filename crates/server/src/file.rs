@@ -1,3 +1,4 @@
+use crate::store::file;
 use axum::body::Body;
 use axum::extract::{Path, Request};
 use axum::http::header::{
@@ -10,7 +11,6 @@ use axum::response::{IntoResponse as _, Response};
 use topos_api::{
     Code, File, FileQuery, NewFile, Problem, Ref, TOPOS_SEQ, TOPOS_WORKSPACE, percent_encoded,
 };
-use topos_store::file;
 use tower_http::services::ServeFile;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;

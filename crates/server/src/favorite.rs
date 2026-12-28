@@ -1,6 +1,6 @@
+use crate::store::favorite::{self, Target};
 use axum::extract::Path;
 use topos_api::{Favorite, Page, Ref};
-use topos_store::favorite::{self, Target};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

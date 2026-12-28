@@ -1,11 +1,11 @@
+use crate::store::file::Stored;
+use crate::store::{Error, WriteTx};
 use axum::extract::{FromRequest, Request};
 use axum::http::{HeaderMap, header};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use topos_api::{Code, Problem};
-use topos_store::file::Stored;
-use topos_store::{Error, WriteTx};
 
 use super::{Answer, Checked, Write, authenticate, check_media_type, matched, retry, text_header};
 use crate::App;

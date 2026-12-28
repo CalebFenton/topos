@@ -1,9 +1,9 @@
 use dioxus::prelude::*;
 use topos_api::filter::Clock;
+use topos_api::replica::{Address, Group, List, Listing, Replica};
 use topos_api::{
     Favorite, FieldError, Filter, Found, IssueId, IssuePatch, IssueRow, Layout, Place, Sort,
 };
-use topos_replica::{Address, Group, List, Listing, Replica};
 
 use crate::board::Board;
 use crate::browse::Browse;

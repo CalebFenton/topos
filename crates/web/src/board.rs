@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use topos_replica::Group;
+use topos_api::replica::Group;
 
 use crate::drag::Held;
 use crate::icons::StatusIcon;

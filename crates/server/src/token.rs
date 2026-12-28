@@ -1,6 +1,6 @@
+use crate::store::token;
 use axum::extract::Path;
 use topos_api::{NewToken, Page, Ref, Token};
-use topos_store::token;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

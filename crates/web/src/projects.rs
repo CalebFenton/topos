@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 
 use dioxus::prelude::*;
 use jiff::civil::Date;
+use topos_api::replica::Replica;
 use topos_api::{
     Favorite, IssueRow, Name, Names, NewProject, Progress, Project, ProjectId, ProjectPatch,
     ProjectStatus, Ref, Team,
 };
-use topos_replica::Replica;
 
 use crate::call::{Failure, use_calls};
 use crate::chooser::{At, Choice, Chooser, Mark, matching};

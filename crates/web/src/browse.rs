@@ -7,8 +7,8 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
+use topos_api::replica::{Group, List, Row};
 use topos_api::{Found, IssueId, Layout};
-use topos_replica::{Group, List, Row};
 
 use crate::text_matches;
 

@@ -2,7 +2,7 @@ pg_version = "18.0"
 # sqlx runs each migration in a transaction unless it starts with `-- no-transaction`.
 assume_in_transaction = true
 # Production has run these. sqlx refuses a changed checksum, so a new rule cannot be satisfied.
-excluded_paths = ["crates/store/migrations/20261224190200_schema.sql"]
+excluded_paths = ["crates/server/migrations/20261224190200_schema.sql"]
 excluded_rules = [
   # `topos-server migrate` sets both for its connection, for every migration.
   "require-lock-timeout",

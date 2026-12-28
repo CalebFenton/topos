@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use dioxus::html::geometry::{ClientPoint, PixelsVector2D};
 use dioxus::prelude::*;
+use topos_api::replica::{Group, Link as Connected, Replica, Row};
 use topos_api::{IssueId, IssueRow, Label, Layout, Sort};
-use topos_replica::{Group, Link as Connected, Replica, Row};
 
 use crate::drag::Held;
 use crate::icons::{Avatar, Dot, Nobody, PriorityIcon, StatusIcon, priority_name};

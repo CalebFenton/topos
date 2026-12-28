@@ -17,7 +17,7 @@ async fn login(server: &Server) -> Agent {
     agent
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_replaced_text_can_be_read(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = login(&server).await;
@@ -59,7 +59,7 @@ async fn a_replaced_text_can_be_read(owner: PgPool) {
     assert!(!log.contains("two"), "the log copies the text: {log}");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_issue_brings_its_team_and_keeps_its_project(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = login(&server).await;
@@ -121,7 +121,7 @@ async fn an_issue_brings_its_team_and_keeps_its_project(owner: PgPool) {
     assert_eq!(agent.get("/projects").await["items"], json!([]));
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_milestone_is_one_of_the_issues_project(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = login(&server).await;
@@ -172,7 +172,7 @@ async fn a_milestone_is_one_of_the_issues_project(owner: PgPool) {
     assert_eq!(agent.head().await, head + 2);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_project_that_cannot_be_is_refused(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = login(&server).await;
@@ -207,7 +207,7 @@ async fn a_project_that_cannot_be_is_refused(owner: PgPool) {
     assert_eq!(agent.head().await, head);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn issues_in_the_trash_do_not_hold_a_project(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = login(&server).await;

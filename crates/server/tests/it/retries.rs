@@ -13,7 +13,7 @@ fn new_issue(title: &str) -> Call<Issue> {
     Issue::create(&new)
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn twenty_equal_requests_with_one_key_make_one_issue(owner: PgPool) {
     // Two servers prove deduplication happens in Postgres, not in-process.
     let servers = [
@@ -50,7 +50,7 @@ async fn twenty_equal_requests_with_one_key_make_one_issue(owner: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn fifty_creates_at_once_get_fifty_keys(owner: PgPool) {
     let servers = [
         Server::start(owner.clone()).await,
@@ -77,7 +77,7 @@ async fn fifty_creates_at_once_get_fifty_keys(owner: PgPool) {
     assert_eq!(agent.count_after(before).await, 50);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_refused_request_leaves_its_key_free(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -88,7 +88,7 @@ async fn a_refused_request_leaves_its_key_free(owner: PgPool) {
     assert_eq!(agent.send(call).await.unwrap().status, "Done");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_key_is_of_one_request(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -107,7 +107,7 @@ async fn a_key_is_of_one_request(owner: PgPool) {
     assert_eq!(again.value["key"], first.key);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_lost_answer_is_given_again(owner: PgPool) {
     use tokio::io::AsyncWriteExt as _;
 
@@ -136,7 +136,7 @@ async fn a_lost_answer_is_given_again(owner: PgPool) {
     assert_eq!(agent.count_after(before).await, 1);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn one_of_many_claims_wins(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = Arc::new(server.acme().await);
@@ -166,7 +166,7 @@ async fn one_of_many_claims_wins(owner: PgPool) {
     assert_eq!(problem.errors[0].field, "expect.owner");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_held_workspace_does_not_stop_the_others(owner: PgPool) {
     let server = Server::start(owner.clone()).await;
     let agent = Arc::new(server.acme().await);
@@ -195,7 +195,7 @@ async fn a_held_workspace_does_not_stop_the_others(owner: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_burst_over_the_limit_is_told_how_long_to_wait(owner: PgPool) {
     let limits = topos_server::Limits {
         per_second: 1.try_into().unwrap(),

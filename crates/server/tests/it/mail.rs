@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio_util::sync::CancellationToken;
 use topos_api::{Code, Method};
+use topos_server::store::Store;
 use topos_server::{Limits, Mail, mail_unread};
-use topos_store::Store;
 
 use crate::inbox::{World, change, waited};
 use crate::world::mails::Mood;
@@ -28,7 +28,7 @@ async fn ten_minutes_later(server: &Server) {
     sqlx::query(tried).execute(&server.owner).await.unwrap();
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn mail_goes_out_once_for_what_stays_unread(owner: PgPool) {
     let world = World::new(owner).await;
     let World {
@@ -94,7 +94,7 @@ async fn mail_goes_out_once_for_what_stays_unread(owner: PgPool) {
     assert!(!told.to_string().contains("Nobody is there"), "{told}");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_mail_server_that_says_nothing_holds_up_nobody(owner: PgPool) {
     let patience = Duration::from_millis(500);
     let server = Server::open(owner, Limits::default(), ROOM, patience).await;
@@ -132,7 +132,7 @@ async fn a_mail_server_that_says_nothing_holds_up_nobody(owner: PgPool) {
     server.sign_in(caleb).await;
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_inbox_that_overflows_is_one_mail(owner: PgPool) {
     let world = World::new(owner).await;
     let World { server, agent, .. } = &world;
@@ -152,7 +152,7 @@ async fn an_inbox_that_overflows_is_one_mail(owner: PgPool) {
     assert_eq!(mails(&world, caleb).await, None);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_workspace_that_cannot_be_written_holds_up_no_other(owner: PgPool) {
     let server = Server::start(owner).await;
     for (slug, name) in [("acme", "caleb"), ("zebra-space", "zebra")] {

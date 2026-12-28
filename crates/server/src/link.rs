@@ -1,6 +1,6 @@
+use crate::store::link;
 use axum::extract::Path;
 use topos_api::{DeleteLink, Link, Page, PutLink, Ref};
-use topos_store::link;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

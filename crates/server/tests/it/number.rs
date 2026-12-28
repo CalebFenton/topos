@@ -19,7 +19,7 @@ async fn create_all(agent: &Agent, issues: Value) -> Result<Value, Problem> {
     agent.request(Method::Post, "/issues/batch", new).await
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_admin_and_their_agent_number_issues_and_the_team_goes_on_from_there(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -52,7 +52,7 @@ async fn an_admin_and_their_agent_number_issues_and_the_team_goes_on_from_there(
     }
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_member_and_their_agent_number_nothing(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -82,7 +82,7 @@ async fn a_member_and_their_agent_number_nothing(owner: PgPool) {
     assert_eq!(made["key"], "ENG-42");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_number_is_given_once_and_for_ever(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;

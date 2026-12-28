@@ -3,7 +3,7 @@ use sqlx::PgPool;
 
 use crate::{Cli, world};
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_dry_run_checks_everything_and_saves_nothing(owner: PgPool) {
     let server = world::Server::start(owner).await;
     let agent = server.acme().await;

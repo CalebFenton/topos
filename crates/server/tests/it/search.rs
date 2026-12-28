@@ -25,7 +25,7 @@ pub async fn file(agent: &Agent, title: &str, description: &str) {
     agent.post("/issues", new).await;
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn words_are_found_at_once_wherever_they_are(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -116,7 +116,7 @@ async fn words_are_found_at_once_wherever_they_are(owner: PgPool) {
     assert_eq!(with_words(&agent, "timeout").await, ["ENG-1"]);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_search_keeps_to_its_filter_its_limit_and_its_workspace(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -169,7 +169,7 @@ async fn a_search_keeps_to_its_filter_its_limit_and_its_workspace(owner: PgPool)
     assert_eq!(refused.unwrap_err().errors[0].field, "q");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_search_follows_the_trash_a_merge_and_a_purge(owner: PgPool) {
     let server = Server::start(owner).await;
     server.read_issues();
@@ -232,7 +232,7 @@ pub async fn all_read(server: &Server) {
     panic!("waited two minutes for the model");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_duplicate_in_other_words_is_found(owner: PgPool) {
     let server = Server::start(owner).await;
     server.read_issues();

@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
+use topos_api::replica::Listing;
 use topos_api::{GroupBy, Layout, Sort, View};
-use topos_replica::Listing;
 
 use crate::issue_list::Screen;
 use crate::platform;

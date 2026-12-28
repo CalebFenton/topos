@@ -1,6 +1,6 @@
+use crate::store::project;
 use axum::extract::Path;
 use topos_api::{DescriptionVersion, NewProject, Page, Project, ProjectPatch, Ref};
-use topos_store::project;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

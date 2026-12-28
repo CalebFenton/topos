@@ -1,7 +1,7 @@
+use crate::store::{Caller, github};
 use axum::body::{Body, Bytes};
 use axum::extract::{FromRequest, FromRequestParts as _, Path, Request};
 use topos_api::{Code, GitHub, GitHubEvent, Heard, Problem};
-use topos_store::{Caller, github};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

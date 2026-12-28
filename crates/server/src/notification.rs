@@ -1,12 +1,12 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
+use crate::store::notification::Digest;
+use crate::store::{Caller, Error, Store, notification, subscription};
 use axum::extract::Path;
 use jiff::SignedDuration;
 use tokio_util::sync::CancellationToken;
 use topos_api::{Followers, InboxState, Notification, NotificationsPatch, Page, Ref};
-use topos_store::notification::Digest;
-use topos_store::{Caller, Error, Store, notification, subscription};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

@@ -8,7 +8,7 @@ use crate::world::{LOOK, Server, TRIES};
 
 /// Without `pg_notify`, or without the connection that listens to it, a follower would hear of a
 /// change only when it looks again by itself, which this server does once a minute.
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_write_wakes_a_follower_at_once(owner: PgPool) {
     let server = Server::that_waits_for_news(owner).await;
     let agent = Arc::new(server.acme().await);

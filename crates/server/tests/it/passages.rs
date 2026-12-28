@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 use topos_api::{Found, MatchedIn, Method, SearchPage, SearchQuery, SimilarQuery};
 use topos_server::Model;
-use topos_store::search::{self, Meaning};
+use topos_server::store::search::{self, Meaning};
 
 use crate::search::{all_read, file, search};
 use crate::world::{Agent, Server, model};
@@ -31,7 +31,7 @@ async fn page(agent: &Agent, q: &str) -> SearchPage {
     agent.send(Found::search(&query)).await.unwrap()
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_fact_deep_in_a_comment_is_found_by_its_meaning(owner: PgPool) {
     let server = Server::start(owner).await;
     server.read_issues();
@@ -84,7 +84,7 @@ async fn a_fact_deep_in_a_comment_is_found_by_its_meaning(owner: PgPool) {
     assert_eq!(count(&server, "passage_vectors").await, 5);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_later_passage_of_a_description_is_found_and_shown(owner: PgPool) {
     let server = Server::start(owner).await;
     server.read_issues();
@@ -108,7 +108,7 @@ async fn a_later_passage_of_a_description_is_found_and_shown(owner: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_issue_that_the_model_has_not_read_is_no_perfect_match(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -131,7 +131,7 @@ async fn an_issue_that_the_model_has_not_read_is_no_perfect_match(owner: PgPool)
     assert_eq!(few.items.len(), 2, "words come first, read or not");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_create_lists_similar_issues_and_is_found_at_once(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -185,7 +185,7 @@ async fn a_create_lists_similar_issues_and_is_found_at_once(owner: PgPool) {
     assert_eq!(wrong.await.unwrap_err().errors[0].field, "similar");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_passage_follows_its_issue_and_the_title(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -217,7 +217,7 @@ async fn a_passage_follows_its_issue_and_the_title(owner: PgPool) {
     assert_eq!(count(&server, lost).await, 0);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_text_that_changes_while_the_model_reads_stays_unread(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -252,7 +252,7 @@ async fn a_text_that_changes_while_the_model_reads_stays_unread(owner: PgPool) {
 
 /// The server of the release before runs until a deploy has swapped it, and again after a
 /// rollback. It asks which workspaces have a text to read, and never sleeps while there is one.
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_passage_is_no_work_for_the_release_before(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;

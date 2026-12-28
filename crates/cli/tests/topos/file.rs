@@ -4,7 +4,7 @@ use crate::{Cli, world};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nand what follows";
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_agent_attaches_and_reads_files(owner: PgPool) {
     let server = world::Server::start(owner).await;
     let agent = server.workspace("acme", "caleb").await;

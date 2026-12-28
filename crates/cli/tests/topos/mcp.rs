@@ -70,7 +70,7 @@ impl Session {
     }
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_agent_works_with_nothing_but_the_tools(owner: PgPool) {
     let server = world::Server::start(owner).await;
     let agent = server.acme().await;

@@ -2,8 +2,8 @@
 //! description or a comment, or that mean the same, for a group below the list's own rows.
 
 use topos_api::filter::Test;
+use topos_api::replica::{Group, List, Replica, Row};
 use topos_api::{Category, Color, Filter, Found, IssueRow, MatchedIn, SearchQuery};
-use topos_replica::{Group, List, Replica, Row};
 
 use crate::lists::words;
 use crate::search::searchable;

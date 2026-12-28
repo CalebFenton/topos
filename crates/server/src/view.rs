@@ -1,6 +1,6 @@
+use crate::store::view;
 use axum::extract::Path;
 use topos_api::{NewView, Page, Ref, View, ViewPatch};
-use topos_store::view;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

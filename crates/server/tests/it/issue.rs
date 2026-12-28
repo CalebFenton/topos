@@ -4,7 +4,7 @@ use topos_api::{FieldCode, Reason};
 
 use crate::world::Server;
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn every_bad_reference_is_reported_at_once(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -38,7 +38,7 @@ async fn every_bad_reference_is_reported_at_once(owner: PgPool) {
     assert_eq!(fields, ["status", "parent", "rank_after"]);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn text_that_nobody_should_send_is_a_422(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -99,7 +99,7 @@ async fn text_that_nobody_should_send_is_a_422(owner: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_description_is_never_replaced_unseen(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -140,7 +140,7 @@ async fn a_description_is_never_replaced_unseen(owner: PgPool) {
     assert!(!log.contains("two"), "the log copies the text: {log}");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_parent_chain_never_returns_to_its_start(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -169,7 +169,7 @@ async fn a_parent_chain_never_returns_to_its_start(owner: PgPool) {
     assert_eq!(parent["sub_issues"], json!({ "total": 1, "closed": 1 }));
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn times_follow_the_category(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;

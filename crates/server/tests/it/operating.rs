@@ -15,7 +15,8 @@ use crate::world::{self, Server};
 #[tokio::test]
 async fn without_a_database_only_health_answers() {
     let nowhere = "postgres://nobody@127.0.0.1:1/none".parse().unwrap();
-    let store = topos_store::Store::new(nowhere, 16, "https://topos.test", Duration::from_secs(1));
+    let store =
+        topos_server::store::Store::new(nowhere, 16, "https://topos.test", Duration::from_secs(1));
     let web = Path::new("/nonexistent");
     let mail = Mail::new(
         "log",
@@ -58,7 +59,7 @@ async fn without_a_database_only_health_answers() {
     }
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn what_no_handler_answers_is_a_problem_too(owner: PgPool) {
     let server = Server::start(owner).await;
     let http = reqwest::Client::new();
@@ -181,7 +182,7 @@ fn serve_with(
     (process, log, url)
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn sigterm_ends_waits_and_finishes_writes(owner: PgPool) {
     let seeded = Server::start(owner.clone()).await;
     let agent = seeded.acme().await;
@@ -243,7 +244,7 @@ async fn sigterm_ends_waits_and_finishes_writes(owner: PgPool) {
     assert!(!all.contains(&agent.token) && !all.contains("written while") && !all.contains('@'));
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_server_that_stops_mails_nothing_twice(owner: PgPool) {
     let seeded = Server::start(owner.clone()).await;
     let agent = seeded.acme().await;
@@ -271,7 +272,7 @@ async fn a_server_that_stops_mails_nothing_twice(owner: PgPool) {
     assert!(noted.fetch_one(&owner).await.unwrap(), "it comes again");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_server_closes_a_cycle_that_is_over(owner: PgPool) {
     let seeded = Server::start(owner.clone()).await;
     let agent = seeded.acme().await;
@@ -301,7 +302,7 @@ async fn a_server_closes_a_cycle_that_is_over(owner: PgPool) {
     assert_eq!(changes["items"][0]["changed"]["state"]["to"], "completed");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_server_that_runs_empties_the_trash(owner: PgPool) {
     let seeded = Server::start(owner.clone()).await;
     let agent = seeded.acme().await;
@@ -326,7 +327,7 @@ async fn a_server_that_runs_empties_the_trash(owner: PgPool) {
     assert_eq!(left["items"].as_array().unwrap().len(), 1);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_workspace_that_cannot_be_pruned_does_not_keep_the_next_from_it(owner: PgPool) {
     let server = Server::start(owner).await;
     // `prune` takes the workspaces in the order in which they were made.
@@ -379,7 +380,7 @@ fn model_that_reads_nothing(at: &Path) -> PathBuf {
     dir
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_fault_of_the_model_stops_no_create(owner: PgPool) {
     let seeded = Server::start(owner.clone()).await;
     let agent = seeded.acme().await;
@@ -409,13 +410,13 @@ async fn a_fault_of_the_model_stops_no_create(owner: PgPool) {
     assert!(process.0.try_wait().unwrap().is_none(), "the server ended");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn after_a_restore_every_follower_is_told_to_read_again(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
     let [key] = agent.issues(["Kept"]).await;
     let head = agent.head().await;
-    topos_store::workspace::after_restore(&server.owner)
+    topos_server::store::workspace::after_restore(&server.owner)
         .await
         .unwrap();
     for follows in ["", "&team=ENG", &format!("&issue={key}")] {
@@ -432,10 +433,10 @@ async fn after_a_restore_every_follower_is_told_to_read_again(owner: PgPool) {
     assert_eq!(agent.issues(["New"]).await, ["ENG-1002"]);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn operator_mints_tokens_and_refuses_duplicates_or_strangers(owner: PgPool) {
     use topos_api::{Name, TokenKind};
-    use topos_store::workspace::{OperatorToken, create_token};
+    use topos_server::store::workspace::{OperatorToken, create_token};
 
     let server = Server::start(owner).await;
     let _ = server.acme().await;

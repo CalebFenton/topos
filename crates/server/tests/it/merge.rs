@@ -25,7 +25,7 @@ fn field<'a>(list: &'a Value, name: &str) -> Vec<&'a str> {
     list.map(|one| one[name].as_str().unwrap()).collect()
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_merge_loses_nothing_and_both_keys_live(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -106,7 +106,7 @@ async fn a_merge_loses_nothing_and_both_keys_live(owner: PgPool) {
     assert!(log.iter().all(|row| row["issue"] == json!(stays)));
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_merge_closes_no_loop(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -154,7 +154,7 @@ async fn a_merge_closes_no_loop(owner: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn in_the_trash_the_parts_are_read_only_and_block_nothing(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;

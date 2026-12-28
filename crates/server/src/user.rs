@@ -1,6 +1,6 @@
+use crate::store::user;
 use axum::extract::Path;
 use topos_api::{Page, Ref, User, UserPatch};
-use topos_store::user;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

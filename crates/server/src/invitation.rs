@@ -1,7 +1,7 @@
+use crate::store::{invitation, workspace};
 use axum::extract::Path;
 use futures_util::future::join_all;
 use topos_api::{Invitation, Invitations, NewInvitations, Page, Ref};
-use topos_store::{invitation, workspace};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

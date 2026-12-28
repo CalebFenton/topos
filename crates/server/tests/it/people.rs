@@ -26,7 +26,7 @@ async fn try_code(server: &Server, id: &Value, code: &str) -> u16 {
     answer.status().as_u16()
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_invited_person_joins_and_makes_a_token(owner: PgPool) {
     let server = Server::start(owner).await;
     let (agent, caleb) = acme(&server).await;
@@ -96,7 +96,7 @@ async fn an_invited_person_joins_and_makes_a_token(owner: PgPool) {
     assert!(!kept.is_empty() && !kept.join("").contains("topos_"));
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_code_dies_after_five_tries(owner: PgPool) {
     let server = Arc::new(Server::start(owner).await);
     server.acme().await;
@@ -148,7 +148,7 @@ async fn a_code_dies_after_five_tries(owner: PgPool) {
     assert_eq!(try_code(&server, &id, &code).await, 422);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn codes_and_strangers_are_limited(owner: PgPool) {
     let server = Server::start(owner.clone()).await;
     server.acme().await;
@@ -184,7 +184,7 @@ async fn codes_and_strangers_are_limited(owner: PgPool) {
     assert_eq!(from("192.0.2.2").await, 422);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_removed_member_is_out_at_once(owner: PgPool) {
     let server = Server::start(owner).await;
     let (agent, caleb) = acme(&server).await;
@@ -250,7 +250,7 @@ async fn a_removed_member_is_out_at_once(owner: PgPool) {
     assert!(old.is_err(), "a token from before works again");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_workspace_always_has_an_admin(owner: PgPool) {
     let server = Server::start(owner).await;
     let (_, caleb) = acme(&server).await;
@@ -281,7 +281,7 @@ async fn a_workspace_always_has_an_admin(owner: PgPool) {
     assert_eq!(admins.filter(|user| user["role"] == "admin").count(), 1);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_member_manages_only_themselves(owner: PgPool) {
     let server = Server::start(owner).await;
     let (_, caleb) = acme(&server).await;
@@ -330,7 +330,7 @@ async fn a_member_manages_only_themselves(owner: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_token_does_what_its_kind_says(owner: PgPool) {
     let server = Server::start(owner).await;
     let (_, caleb) = acme(&server).await;
@@ -392,7 +392,7 @@ async fn a_token_does_what_its_kind_says(owner: PgPool) {
     assert!(client.send(&me).await.is_err());
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_admin_who_is_demoted_while_a_write_waits_does_not_get_it(owner: PgPool) {
     let server = Server::start(owner).await;
     let (_, caleb) = acme(&server).await;
@@ -432,7 +432,7 @@ async fn an_admin_who_is_demoted_while_a_write_waits_does_not_get_it(owner: PgPo
     assert_eq!(caleb.get("/workspace").await["name"], "acme");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_cookie_writes_only_from_the_page_of_topos(owner: PgPool) {
     let server = Server::start(owner).await;
     let (agent, caleb) = acme(&server).await;
@@ -470,7 +470,7 @@ async fn a_cookie_writes_only_from_the_page_of_topos(owner: PgPool) {
     assert_eq!(caleb.get("/me").await["user"], "caleb");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn one_sign_in_opens_every_workspace_of_a_person(owner: PgPool) {
     let server = Server::start(owner).await;
     let (_, caleb) = acme(&server).await;
@@ -505,7 +505,7 @@ async fn one_sign_in_opens_every_workspace_of_a_person(owner: PgPool) {
     assert_eq!(refused.unwrap_err().code, Code::Unauthenticated);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_invitation_ends_when_it_is_withdrawn_declined_or_old(owner: PgPool) {
     let server = Server::start(owner).await;
     let (_, caleb) = acme(&server).await;

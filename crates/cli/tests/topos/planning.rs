@@ -2,7 +2,7 @@ use sqlx::PgPool;
 
 use crate::{Cli, world};
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_agent_plans_with_nothing_but_topos(owner: PgPool) {
     let server = world::Server::start(owner).await;
     let agent = server.workspace("acme", "caleb").await;
@@ -64,7 +64,7 @@ fn files_into_a_project(cli: &Cli) {
     assert!(cli.text(&["issue", "view", "ENG-1"]).contains("\ncycle: 1"));
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_agent_of_an_admin_keeps_the_numbers_of_another_tracker(owner: PgPool) {
     let server = world::Server::start(owner).await;
     let agent = server.acme().await;

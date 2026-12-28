@@ -11,9 +11,9 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use topos_api::{File, Name, TokenKind, Username};
+use topos_server::store::Store;
+use topos_server::store::workspace::{self, NewWorkspace, OperatorToken};
 use topos_server::{Disk, Limits, Mail, Model, Most, read_issues};
-use topos_store::Store;
-use topos_store::workspace::{self, NewWorkspace, OperatorToken};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -142,7 +142,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Serve(options) => serve(options).await,
         Command::Migrate(owner) => {
             let pool = owner.connect().await?;
-            topos_store::migrate(&pool)
+            topos_server::store::migrate(&pool)
                 .await
                 .map_err(anyhow::Error::msg)
         }

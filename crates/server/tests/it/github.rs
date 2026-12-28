@@ -156,7 +156,7 @@ async fn links(agent: &Agent, issue: &str) -> Vec<(Value, Value)> {
         .collect()
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_pull_request_moves_its_issue_from_draft_to_done(owner: PgPool) {
     let server = Server::start(owner).await;
     let (agent, github) = acme(&server).await;
@@ -209,7 +209,7 @@ async fn a_pull_request_moves_its_issue_from_draft_to_done(owner: PgPool) {
     assert_eq!(told, expected);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_event_twice_or_too_late_changes_nothing(owner: PgPool) {
     let server = Server::start(owner).await;
     let (agent, github) = acme(&server).await;
@@ -239,7 +239,7 @@ async fn an_event_twice_or_too_late_changes_nothing(owner: PgPool) {
 }
 
 /// GitHub timestamps have 1-second precision, so same-second events can arrive out of order.
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn two_events_of_one_second_end_with_the_later_state(owner: PgPool) {
     let server = Server::start(owner).await;
     let (agent, github) = acme(&server).await;
@@ -260,7 +260,7 @@ async fn two_events_of_one_second_end_with_the_later_state(owner: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_link_that_somebody_removed_stays_away(owner: PgPool) {
     let server = Server::start(owner).await;
     let (agent, github) = acme(&server).await;
@@ -289,7 +289,7 @@ async fn a_link_that_somebody_removed_stays_away(owner: PgPool) {
     assert_eq!(links(&agent, &issue).await.len(), 1);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn no_link_stays_open_when_its_pull_request_ended(owner: PgPool) {
     let server = Server::start(owner).await;
     let (agent, github) = acme(&server).await;
@@ -320,7 +320,7 @@ async fn no_link_stays_open_when_its_pull_request_ended(owner: PgPool) {
     assert_eq!(status(&agent, &trashed).await, "Done");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_pull_request_names_issues_by_every_key_they_had(owner: PgPool) {
     let server = Server::start(owner).await;
     let (agent, github) = acme(&server).await;
@@ -368,7 +368,7 @@ async fn a_pull_request_names_issues_by_every_key_they_had(owner: PgPool) {
     assert_eq!(links(&agent, &stays).await.len(), 1);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_issue_is_done_when_none_of_its_pull_requests_is_open(owner: PgPool) {
     let server = Server::start(owner).await;
     let (agent, github) = acme(&server).await;
@@ -409,7 +409,7 @@ async fn an_issue_is_done_when_none_of_its_pull_requests_is_open(owner: PgPool) 
     assert_eq!(status(&agent, &other).await, "Backlog");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_branch_of_a_fork_does_not_count(owner: PgPool) {
     let server = Server::start(owner).await;
     let (agent, github) = acme(&server).await;
@@ -427,7 +427,7 @@ async fn a_branch_of_a_fork_does_not_count(owner: PgPool) {
     assert!(settings["last_call_at"].is_string() && settings.get("secret").is_none());
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn only_the_present_secret_of_the_workspace_counts(owner: PgPool) {
     let server = Server::start(owner).await;
     let (agent, github) = acme(&server).await;

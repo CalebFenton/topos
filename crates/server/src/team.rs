@@ -1,6 +1,6 @@
+use crate::store::team;
 use axum::extract::Path;
 use topos_api::{NewTeam, Page, Ref, Team, TeamPatch};
-use topos_store::team;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

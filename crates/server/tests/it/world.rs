@@ -17,9 +17,9 @@ use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use topos_api::{Call, Client, ClientError, File, Method, Problem};
+use topos_server::store::Store;
+use topos_server::store::workspace::{self, NewWorkspace};
 use topos_server::{Disk, Limits, Mail, Model, Most, read_issues};
-use topos_store::Store;
-use topos_store::workspace::{self, NewWorkspace};
 
 use self::mails::Mails;
 

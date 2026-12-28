@@ -1,5 +1,5 @@
+use crate::store::{user, workspace};
 use topos_api::{Me, Workspace, WorkspacePatch};
-use topos_store::{user, workspace};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

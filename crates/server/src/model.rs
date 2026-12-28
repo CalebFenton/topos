@@ -3,13 +3,13 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::store::search::Meaning;
 use anyhow::{Context as _, Error, ensure};
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::Tensor;
 use tokenizers::{Encoding, Tokenizer, TruncationParams};
 use tokio::sync::Semaphore;
-use topos_store::search::Meaning;
 
 #[derive(Clone)]
 pub struct Model(Arc<Loaded>);

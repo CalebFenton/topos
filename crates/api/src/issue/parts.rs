@@ -4,7 +4,7 @@ use super::Issue;
 use crate::problem::{name_of, open_enum};
 use crate::{Call, Category, Code, Comment, File, IssueId, LabelId, Link, Problem, Ref};
 
-/// Auxiliary issue lists stored in separate tables and loaded by `topos_store::issue::add_parts`.
+/// Auxiliary issue lists stored in separate tables and loaded by `store::issue::add_parts` of `topos-server`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Parts {

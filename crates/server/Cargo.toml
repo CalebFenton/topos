@@ -8,13 +8,17 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+base64 = "0.22.1"
 clap.workspace = true
 futures-util.workspace = true
+getrandom = "0.4.4"
 governor = { version = "0.10.4", default-features = false, features = [
   "dashmap",
   "std",
 ] }
+hmac = "0.13.0"
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+jiff-sqlx = { version = "0.2.0", features = ["postgres"] }
 jsonschema = { version = "0.60", default-features = false }
 lettre = { version = "0.11.26", default-features = false, features = [
   "builder",
@@ -25,12 +29,14 @@ lettre = { version = "0.11.26", default-features = false, features = [
 ort = { version = "=2.0.0-rc.15", default-features = false, features = [
   "load-dynamic",
 ] }
+pulldown-cmark.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = "0.1.20"
 serde_urlencoded = "0.7.1"
 sha2 = "0.11.3"
-sqlx.workspace = true
+# Enables sqlx.toml type overrides for query macros.
+sqlx = { workspace = true, features = ["sqlx-toml"] }
 tokenizers = { version = "0.23.2", default-features = false, features = [
   "fancy-regex",
 ] }
@@ -41,10 +47,10 @@ tokio = { workspace = true, features = [
   "rt-multi-thread",
   "signal",
   "sync",
+  "time",
 ] }
 tokio-util.workspace = true
-topos-api = { workspace = true, features = ["schema"] }
-topos-store.workspace = true
+topos-api = { workspace = true, features = ["schema", "sqlx"] }
 tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -53,12 +59,9 @@ utoipa-axum = "0.3.0"
 uuid.workspace = true
 
 [dev-dependencies]
-base64 = "0.22.1"
-hmac = "0.13.0"
 reqwest.workspace = true
 strum = "0.28"
-topos-api = { workspace = true, features = ["client"] }
-topos-replica.workspace = true
+topos-api = { workspace = true, features = ["replica"] }
 tower = { version = "0.5.3", features = ["util"] }
 
 [lints]

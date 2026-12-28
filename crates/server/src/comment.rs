@@ -1,6 +1,6 @@
+use crate::store::comment;
 use axum::extract::Path;
 use topos_api::{Comment, CommentPatch, CommentQuery, CommentVersion, NewComment, Page, Ref};
-use topos_store::comment;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

@@ -7,7 +7,7 @@ use topos_api::{Method, Sort};
 
 use crate::world::Server;
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_walk_returns_each_issue_once_in_every_order(owner: PgPool) {
     let server = Server::start(owner.clone()).await;
     let agent = server.acme().await;
@@ -47,7 +47,7 @@ async fn a_walk_returns_each_issue_once_in_every_order(owner: PgPool) {
     assert_eq!(keys.collect::<HashSet<_>>().len(), 45);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_cursor_belongs_to_its_list(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -81,7 +81,7 @@ async fn a_cursor_belongs_to_its_list(owner: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_list_of_small_things_is_whole_and_in_order(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -119,7 +119,7 @@ async fn a_list_of_small_things_is_whole_and_in_order(owner: PgPool) {
     assert_eq!(limited.await.unwrap_err().errors[0].field, "limit");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_list_leaves_out_long_text_unless_asked(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;

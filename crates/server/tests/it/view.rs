@@ -4,7 +4,7 @@ use topos_api::Method;
 
 use crate::world::Server;
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_view_lists_what_its_filter_and_another_one_match(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -51,7 +51,7 @@ async fn a_view_lists_what_its_filter_and_another_one_match(owner: PgPool) {
     assert_eq!(trashed, ["ENG-1"]);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_view_that_nobody_can_read_is_refused_and_one_that_broke_can_be_mended(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -82,7 +82,7 @@ async fn a_view_that_nobody_can_read_is_refused_and_one_that_broke_can_be_mended
     agent.get("/issues?view=Reviews").await;
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_favorite_is_one_persons_and_goes_with_what_it_names(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;

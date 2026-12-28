@@ -1,12 +1,12 @@
 use std::net::IpAddr;
 
+use crate::store::Session;
 use axum::extract::{FromRequest, Request};
 use axum::http::{HeaderMap, HeaderValue, Method, header};
 use governor::clock::{Clock as _, DefaultClock};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use topos_api::{Code, Problem};
-use topos_store::Session;
 
 use crate::App;
 use crate::outer::Refusal;

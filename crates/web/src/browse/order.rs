@@ -1,7 +1,7 @@
 use std::ops::Range;
 
+use topos_api::replica::Row;
 use topos_api::{IssueId, Layout, Place};
-use topos_replica::Row;
 
 use super::{Browse, issues};
 

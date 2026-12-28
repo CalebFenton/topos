@@ -30,7 +30,7 @@ fn error(output: &Output) -> Value {
     error
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_failure_says_what_to_do_next(owner: PgPool) {
     let server = world::Server::start(owner).await;
     let agent = server.acme().await;

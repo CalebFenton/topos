@@ -3,11 +3,11 @@ use std::time::Duration;
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use serde::de::DeserializeOwned;
+use topos_api::replica::{Edit, Event, Link, Replica, Undone, ask, follow, read, send};
 use topos_api::{
     Answer, Call, Client, ClientError, CommentId, IssueId, IssuePatch, IssueRow, NewView,
     Notification, NotificationsPatch, Ref, View,
 };
-use topos_replica::{Edit, Event, Link, Replica, Undone, ask, follow, read, send};
 
 use crate::keys::{Command, shown};
 use crate::overlay::Commands;

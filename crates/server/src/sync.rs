@@ -2,12 +2,12 @@
 
 use std::time::Duration;
 
+use crate::store::{Bell, sync};
 use axum::body::{Body, Bytes};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use futures_util::stream;
 use topos_api::{SyncEvent, SyncPageQuery, SyncStreamQuery};
-use topos_store::{Bell, sync};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

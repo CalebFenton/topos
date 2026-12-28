@@ -24,6 +24,8 @@ mod piece;
 mod problem;
 mod project;
 mod reference;
+#[cfg(feature = "replica")]
+pub mod replica;
 mod search;
 mod sync;
 mod team;

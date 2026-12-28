@@ -2,7 +2,7 @@
 [extend]
 useDefault = true
 
-# crates/store/src/caller.rs, `new_secret`: 32 random bytes in URL-safe base64.
+# crates/server/src/store/caller.rs, `new_secret`: 32 random bytes in URL-safe base64.
 [[rules]]
 id = "topos-api-token"
 description = "Topos API token"

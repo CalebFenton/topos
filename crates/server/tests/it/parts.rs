@@ -13,7 +13,7 @@ async fn relate(agent: &Agent, path: &str) -> Result<Value, topos_api::Problem> 
     agent.put(&path, Value::Null).await
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_relation_shows_on_both_issues(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -54,7 +54,7 @@ async fn a_relation_shows_on_both_issues(owner: PgPool) {
     assert_eq!((problem.status, problem.candidates.len()), (404, 5));
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn no_chain_of_relations_returns_to_its_start(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -90,7 +90,7 @@ async fn no_chain_of_relations_returns_to_its_start(owner: PgPool) {
     assert_eq!(u8::from(one.is_ok()) + u8::from(two.is_ok()), 1);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_duplicate_is_closed_in_the_same_write(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -122,7 +122,7 @@ async fn a_duplicate_is_closed_in_the_same_write(owner: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_label_leaves_every_issue_when_it_goes(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -150,7 +150,7 @@ async fn a_label_leaves_every_issue_when_it_goes(owner: PgPool) {
     assert_eq!(agent.head().await, head + 2);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_issue_has_one_link_for_each_url(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -199,7 +199,7 @@ async fn an_issue_has_one_link_for_each_url(owner: PgPool) {
     assert_eq!(agent.get(links).await["items"], json!([]));
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_comment_belongs_to_its_author(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -250,7 +250,7 @@ async fn a_comment_belongs_to_its_author(owner: PgPool) {
     assert!(!log.to_string().contains("failed"), "the log has the text");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_agent_signs_its_edit_of_a_comment_and_the_old_text_stays(owner: PgPool) {
     let World {
         server: _server,
@@ -308,7 +308,7 @@ async fn an_agent_signs_its_edit_of_a_comment_and_the_old_text_stays(owner: PgPo
     assert_eq!(waited(&caleb).await, [""; 0], "his own edit is no news");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_deleted_comment_is_read_and_put_back(owner: PgPool) {
     let World {
         server: _server,
@@ -377,7 +377,7 @@ async fn a_deleted_comment_is_read_and_put_back(owner: PgPool) {
     assert_eq!(ops, [("trash", agent), ("restore", agent)]);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn one_call_reads_the_issue_and_what_is_around_it(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;

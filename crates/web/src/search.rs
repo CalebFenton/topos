@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use dioxus::prelude::*;
+use topos_api::replica::Replica;
 use topos_api::{CommentId, Found, IssueId, IssueRow, MatchedIn, SearchQuery};
-use topos_replica::Replica;
 
 use crate::call::use_calls;
 use crate::chooser::{Choice, Mark};

@@ -39,7 +39,7 @@ async fn cycle_of(agent: &Agent, issue: &str) -> Value {
     agent.get(&format!("/issues/{issue}")).await["cycle"].clone()
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_cycle_that_ends_hands_its_open_issues_on(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = weekly(&server).await;
@@ -111,7 +111,7 @@ async fn a_cycle_that_ends_hands_its_open_issues_on(owner: PgPool) {
     assert_eq!(rows, expected);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn no_open_issue_is_in_a_cycle_that_is_over(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = weekly(&server).await;
@@ -156,7 +156,7 @@ async fn no_open_issue_is_in_a_cycle_that_is_over(owner: PgPool) {
     assert_eq!(none["items"], json!([]));
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_schedule_that_cannot_be_is_refused(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -209,7 +209,7 @@ async fn a_schedule_that_cannot_be_is_refused(owner: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_cycle_is_of_one_team_and_counts_no_trash(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = weekly(&server).await;

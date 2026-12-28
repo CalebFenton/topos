@@ -6,7 +6,7 @@ use sqlx::PgPool;
 use crate::mcp::Session;
 use crate::{Cli, world};
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_new_issue_comes_with_those_like_it(owner: PgPool) {
     let server = world::Server::start(owner).await;
     let agent = server.acme().await;

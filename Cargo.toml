@@ -10,9 +10,7 @@ publish = false
 
 [workspace.dependencies]
 topos-api = { path = "crates/api" }
-topos-replica = { path = "crates/replica" }
 topos-server = { path = "crates/server" }
-topos-store = { path = "crates/store" }
 anyhow = "1.0.105"
 # Omit `json`/`query` features so handlers must use Read/Write (crates/server/src/request.rs) instead of Axum's lenient extractors.
 axum = { version = "0.8.9", default-features = false, features = [

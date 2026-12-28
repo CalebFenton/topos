@@ -5,7 +5,7 @@ prek = "0.6.0"
 node = "24.16.0"
 # Keep pinned to the `dioxus` version in Cargo.toml.
 "github:DioxusLabs/dioxus" = "0.7.10"
-# Keep pinned to the `sqlx` version in Cargo.toml (reads/writes crates/store/.sqlx/).
+# Keep pinned to the `sqlx` version in Cargo.toml (reads/writes crates/server/.sqlx/).
 "cargo:sqlx-cli" = { version = "0.9.1", default-features = false, features = "postgres,sqlx-toml" }
 sccache = "0.22.0"
 
@@ -154,18 +154,18 @@ run = "scripts/clippy"
 
 # Extra args pass to `cargo sqlx prepare` (e.g. `mise run sqlx-prepare -- --check`).
 [tasks.sqlx-prepare]
-description = "Rewrite crates/store/.sqlx/, the query cache topos-store compiles against, from its queries and migrations"
+description = "Rewrite crates/server/.sqlx/, the query cache topos-server compiles against, from its queries and migrations"
 depends = ["db"]
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
 export DATABASE_URL=postgres://postgres:topos@127.0.0.1:${TOPOS_POSTGRES_PORT:-54390}/sqlx_prepare
 unset RUSTUP_TOOLCHAIN
-cd crates/store
+cd crates/server
 cargo sqlx database reset -y --force
 # Restore file mtimes that `cargo sqlx prepare` touches and isolate target dir
 # so the main target/ stays warm unless .sqlx/ changed.
-trap "$(stat -c 'touch -d "%y" %n' build.rs src/lib.rs tests/*.rs)" EXIT
+trap "$(stat -c 'touch -d "%y" %n' build.rs src/lib.rs src/main.rs tests/*.rs tests/it/main.rs)" EXIT
 export CARGO_TARGET_DIR=$PWD/../../target/sqlx-prepare
 cargo sqlx prepare "$@"
 """

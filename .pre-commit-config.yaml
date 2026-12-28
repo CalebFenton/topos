@@ -137,10 +137,10 @@ repos:
       # Lint all migrations on any change; .squawk.toml may exclude every one of them.
       - id: squawk
         name: SQL migration lint
-        entry: squawk --no-error-on-unmatched-pattern 'crates/store/migrations/*.sql'
+        entry: squawk --no-error-on-unmatched-pattern 'crates/server/migrations/*.sql'
         language: mise
         additional_dependencies: ["github:sbdchd/squawk@2.74.0"]
-        files: '^(crates/store/migrations/.*\.sql|\.squawk\.toml)$'
+        files: '^(crates/server/migrations/.*\.sql|\.squawk\.toml)$'
         pass_filenames: false
         priority: 10
 
@@ -168,7 +168,7 @@ repos:
         name: clippy
         entry: scripts/clippy
         language: script
-        files: '(\.rs|(^|/)Cargo\.(toml|lock)|^(clippy|rust-toolchain)\.toml|^crates/store/(\.sqlx|migrations)/.*|^scripts/clippy)$'
+        files: '(\.rs|(^|/)Cargo\.(toml|lock)|^(clippy|rust-toolchain)\.toml|^crates/server/(\.sqlx|migrations)/.*|^scripts/clippy)$'
         pass_filenames: false
         require_serial: true
         stages: [pre-push]

@@ -31,7 +31,7 @@ fn login(cli: &Cli, url: &str, token: &str) -> Output {
     child.wait_with_output().unwrap()
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_login_is_kept_until_the_logout(owner: PgPool) {
     let server = world::Server::start(owner).await;
     server.workspace("acme", "caleb").await;

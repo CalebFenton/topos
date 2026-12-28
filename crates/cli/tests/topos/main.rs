@@ -52,7 +52,7 @@ impl Cli {
     }
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_agent_works_with_nothing_but_topos(owner: PgPool) {
     let server = world::Server::start(owner).await;
     server.read_issues();
@@ -182,7 +182,7 @@ fn keeps_text_as_it_is(cli: &Cli) {
     );
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_agent_leaves_and_reads_a_trail(owner: PgPool) {
     let server = world::Server::start(owner).await;
     let agent = server.workspace("acme", "caleb").await;
@@ -252,7 +252,7 @@ fn reads_everything_in_one_call(cli: &Cli) {
     assert_eq!(cli.text(&["comment", "list", "ENG-2"]).lines().count(), 2);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_agent_sees_who_changed_what_and_puts_it_back(owner: PgPool) {
     let server = world::Server::start(owner).await;
     server.acme().await;

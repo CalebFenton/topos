@@ -4,7 +4,7 @@ use topos_api::{Method, Reason};
 
 use crate::world::Server;
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_old_key_keeps_working_and_is_never_given_away(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -34,7 +34,7 @@ async fn an_old_key_keeps_working_and_is_never_given_away(owner: PgPool) {
     assert_eq!(back["key"], "ENG");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_status_goes_only_when_its_issues_have_a_place(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -94,7 +94,7 @@ async fn a_status_goes_only_when_its_issues_have_a_place(owner: PgPool) {
     assert_eq!(log["items"], expected);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn names_are_unique_without_case(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;

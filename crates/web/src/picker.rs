@@ -2,8 +2,8 @@ mod plan;
 
 use dioxus::prelude::*;
 use jiff::civil::Date;
+use topos_api::replica::Replica;
 use topos_api::{IssueId, IssuePatch, IssueRow, Label, Names, Priority, Status, Team, UserId};
-use topos_replica::Replica;
 
 use crate::chooser::{At, Choice, Chooser, Mark, matching};
 use crate::icons::priority_name;

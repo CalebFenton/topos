@@ -5,8 +5,8 @@ use serde_json::json;
 use sqlx::PgPool;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
+use topos_api::replica::{Event, Link, Rows, follow};
 use topos_api::{Client, Parts, SyncEvent};
-use topos_replica::{Event, Link, Rows, follow};
 
 use crate::changes::{are_done, write_from_every_side};
 use crate::lifecycle;
@@ -81,7 +81,7 @@ async fn wire(to: &str, cut: watch::Receiver<u32>) -> String {
     url
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_copy_that_is_cut_off_at_random_ends_with_what_the_server_has(owner: PgPool) {
     let (server, agent) = lifecycle::world(owner).await;
     let (server, agent) = (Arc::new(server), Arc::new(agent));
@@ -123,7 +123,7 @@ async fn a_copy_that_is_cut_off_at_random_ends_with_what_the_server_has(owner: P
     assert_eq!(copy.rows, fresh.rows);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_copy_holds_one_workspace(owner: PgPool) {
     let server = Server::start(owner).await;
     let acme = server.acme().await;
@@ -145,7 +145,7 @@ async fn a_copy_holds_one_workspace(owner: PgPool) {
     assert_eq!(copy.rows.names.teams.len(), 1);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_members_own_rows_reach_every_copy_of_that_member_and_no_other(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -192,7 +192,7 @@ async fn a_members_own_rows_reach_every_copy_of_that_member_and_no_other(owner: 
     assert_eq!(one.loads, 1);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_revoked_token_ends_the_stream(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -208,7 +208,7 @@ async fn a_revoked_token_ends_the_stream(owner: PgPool) {
     until(&copy, |copy| copy.refused.is_some()).await;
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_number_that_leads_nowhere_loads_again(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;

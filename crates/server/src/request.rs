@@ -6,6 +6,7 @@ mod upload;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::store::{Bell, Caller, Error, Retry, Tx, WriteTx};
 use axum::body::{Body, Bytes};
 use axum::extract::{FromRequest, MatchedPath, Request};
 use axum::http::request::Parts;
@@ -21,7 +22,6 @@ use topos_api::{
     Code, FileId, IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, Problem, TIME_ZONE, TOPOS_SEQ,
     TOPOS_WORKSPACE,
 };
-use topos_store::{Bell, Caller, Error, Retry, Tx, WriteTx};
 use uuid::Uuid;
 
 use crate::App;
@@ -274,8 +274,8 @@ impl Reply {
     }
 }
 
-impl From<topos_store::Answer> for Reply {
-    fn from(answer: topos_store::Answer) -> Self {
+impl From<crate::store::Answer> for Reply {
+    fn from(answer: crate::store::Answer) -> Self {
         Self {
             status: answer.status,
             body: answer.body,

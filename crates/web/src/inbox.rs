@@ -2,10 +2,10 @@ use std::iter;
 
 use dioxus::prelude::*;
 use jiff::Timestamp;
+use topos_api::replica::Told;
 use topos_api::{
     Actor, CommentId, IssueId, NotificationReason, NotificationRow, NotificationsPatch, Priority,
 };
-use topos_replica::Told;
 
 use crate::icons::{PriorityIcon, StatusIcon};
 use crate::issue_page::copy;

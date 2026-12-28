@@ -22,8 +22,8 @@ impl From<Problem> for Refusal {
     }
 }
 
-impl From<topos_store::Error> for Refusal {
-    fn from(error: topos_store::Error) -> Self {
+impl From<crate::store::Error> for Refusal {
+    fn from(error: crate::store::Error) -> Self {
         Self(error.into_problem())
     }
 }

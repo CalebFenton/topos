@@ -2,7 +2,7 @@ use sqlx::PgPool;
 
 use crate::{Cli, world};
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_workspace_is_set_up_from_the_shell(owner: PgPool) {
     let server = world::Server::start(owner).await;
     let agent = server.workspace("acme", "caleb").await;

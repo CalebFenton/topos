@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
+use topos_api::replica::{Address, Listing};
 use topos_api::{Names, Ref};
-use topos_replica::{Address, Listing};
 
 use crate::keys::Command;
 use crate::lists::{STAGES, Whose, stages};

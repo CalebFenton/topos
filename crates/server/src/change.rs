@@ -1,8 +1,8 @@
 use std::time::Duration;
 
+use crate::store::change;
 use tokio::time::Instant;
 use topos_api::{Changes, ChangesQuery};
-use topos_store::change;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

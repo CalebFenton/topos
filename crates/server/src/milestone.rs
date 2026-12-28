@@ -1,6 +1,6 @@
+use crate::store::milestone;
 use axum::extract::Path;
 use topos_api::{Milestone, MilestonePatch, NewMilestone, Page, Ref};
-use topos_store::milestone;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

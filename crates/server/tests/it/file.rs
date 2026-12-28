@@ -53,7 +53,7 @@ async fn clean_up(server: &Server) {
     server.disk.sweep(&server.store).await.unwrap();
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn nothing_that_a_file_says_of_itself_makes_it_run(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -94,7 +94,7 @@ async fn nothing_that_a_file_says_of_itself_makes_it_run(owner: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_file_over_the_limit_and_a_cut_one_leave_nothing(owner: PgPool) {
     let most = Most {
         of_file: 1000,
@@ -157,7 +157,7 @@ async fn until(so: impl Fn() -> bool) {
     panic!("it did not happen in two minutes");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_upload_that_is_sent_again_makes_one_file(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -181,7 +181,7 @@ async fn an_upload_that_is_sent_again_makes_one_file(owner: PgPool) {
     assert_eq!(read(&server, &agent, first.id).await.2, b"one");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn the_files_of_a_workspace_have_a_limit_together(owner: PgPool) {
     let most = Most {
         of_file: 10,
@@ -218,7 +218,7 @@ async fn the_files_of_a_workspace_have_a_limit_together(owner: PgPool) {
     agent.upload("six.log", b"6 byte").await.unwrap();
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn only_a_member_reads_a_file(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -259,7 +259,7 @@ async fn only_a_member_reads_a_file(owner: PgPool) {
     assert_eq!(status(&server, &anns_agent, &file).await, 401);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_file_goes_with_the_last_text_that_named_it(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -299,7 +299,7 @@ async fn a_file_goes_with_the_last_text_that_named_it(owner: PgPool) {
     assert_eq!(server.files.all().len(), 1);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_merge_and_a_project_hold_their_files(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -323,7 +323,7 @@ async fn a_merge_and_a_project_hold_their_files(owner: PgPool) {
     assert_eq!(server.files.all().len(), 2);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_file_that_no_text_named_goes_after_30_days(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -351,7 +351,7 @@ async fn a_file_that_no_text_named_goes_after_30_days(owner: PgPool) {
     agent.post(&format!("{deleted}/restore"), Value::Null).await;
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_deleted_and_a_restored_file_is_a_change_of_each_issue_that_named_it(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -402,7 +402,7 @@ async fn a_deleted_and_a_restored_file_is_a_change_of_each_issue_that_named_it(o
     assert_eq!(agent.updated(&other).await, quiet);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn its_uploader_or_an_admin_deletes_a_file(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -439,7 +439,7 @@ async fn its_uploader_or_an_admin_deletes_a_file(owner: PgPool) {
     assert_eq!(server.files.all().len(), 0);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn the_log_has_the_trash_of_a_file_that_no_issue_names(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;

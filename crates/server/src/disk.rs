@@ -7,14 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use crate::store::file::{self, Stored};
+use crate::store::{Error, Store};
 use axum::body::Body;
 use futures_util::StreamExt as _;
 use sha2::{Digest as _, Sha256};
 use tokio::fs;
 use tokio::io::AsyncWriteExt as _;
 use topos_api::{Code, FileId, Problem, WorkspaceId};
-use topos_store::file::{self, Stored};
-use topos_store::{Error, Store};
 use uuid::Uuid;
 
 use crate::outer::Refusal;

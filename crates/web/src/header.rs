@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
+use topos_api::replica::Listing;
 use topos_api::{Favorite, FieldError, Ref};
-use topos_replica::Listing;
 
 use crate::favorites::FavoriteButton;
 use crate::filter_box::FilterBox;

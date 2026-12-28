@@ -1,10 +1,10 @@
 use dioxus::prelude::*;
 use jiff::Timestamp;
+use topos_api::replica::ask;
 use topos_api::{
     Actor, Answer, Client, ClientError, Issue, IssueId, IssuePatch, Markdown as Written, Problem,
     Project, ProjectId, ProjectPatch, Reason, Ref,
 };
-use topos_replica::ask;
 
 use crate::attach::{AttachButton, Attaching, use_attaching};
 use crate::autosave::{Autosave, Saving, Status, Unsaved, use_autosave};

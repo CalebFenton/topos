@@ -1,6 +1,6 @@
+use crate::store::label;
 use axum::extract::Path;
 use topos_api::{Label, LabelPatch, NewLabel, Page, Ref};
-use topos_store::label;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

@@ -1,9 +1,9 @@
+use crate::store::{issue, search};
 use axum::extract::{Path, State};
 use topos_api::{
     CreateIssueQuery, DescriptionVersion, Issue, IssueContext, IssuePatch, IssueQuery, Issues,
     IssuesPatch, MarkRead, MergeIssue, NewIssue, NewIssues, Page, Ref, RelationType,
 };
-use topos_store::{issue, search};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

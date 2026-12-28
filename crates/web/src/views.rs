@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
+use topos_api::replica::{Address, Listing};
 use topos_api::{Name, NewView, Ref, View, ViewId, ViewPatch};
-use topos_replica::{Address, Listing};
 
 use crate::call::{Failure, use_calls};
 use crate::issue_list::Screen;

@@ -1,5 +1,5 @@
+use topos_api::replica::Listing;
 use topos_api::{Category, Color, MatchedIn, Place};
-use topos_replica::Listing;
 
 use super::*;
 

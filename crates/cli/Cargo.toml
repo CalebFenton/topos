@@ -32,7 +32,6 @@ sqlx.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
 tokio-util.workspace = true
 topos-server.workspace = true
-topos-store.workspace = true
 
 [lints]
 workspace = true

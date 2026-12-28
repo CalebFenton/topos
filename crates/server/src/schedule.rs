@@ -1,9 +1,9 @@
 use std::time::Duration;
 
+use crate::store::{Error, Store};
 use jiff::{SignedDuration, Timestamp};
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
-use topos_store::{Error, Store};
 
 use crate::mail::Mail;
 use crate::notification::mail_unread;

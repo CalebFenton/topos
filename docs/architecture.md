@@ -19,18 +19,16 @@ Topos deploys as `Caddy -> topos-server -> PostgreSQL 18` plus a local directory
 
 | Crate | Owns | Key dependencies | Built into |
 | --- | --- | --- | --- |
-| `topos-api` | Request/response types, typed `Call` builders, IDs, handles and `Names` lookup, `Problem`, filter parser and matcher, issue timestamp rules, HTTP `Client` | `serde`, `uuid`, `jiff`; `reqwest` (`client`); `utoipa` (`schema`); `sqlx` (`sqlx`) | server, browser, CLI |
-| `topos-store` | SQL queries, migrations, read/write transactions, RLS tenancy, change log | `topos-api`, `sqlx` | server |
-| `topos-server` | HTTP routes, auth, OpenAPI validation, error mapping, browser sync endpoints, scheduled tasks, local embedding model, static assets | `topos-api`, `topos-store`, `axum`, `utoipa-axum`, `ort` | server |
-| `topos-replica` | Browser workspace replica: confirmed rows, pending edit queue, sync stream reader, undo stack (no `dioxus` dependency) | `topos-api` (`client`) | browser |
-| `topos-web` | Dioxus screens, key bindings, browser-only requests | `topos-replica`, `dioxus` | browser |
+| `topos-api` | Request/response types, typed `Call` builders, IDs, handles and `Names` lookup, `Problem`, filter parser and matcher, issue timestamp rules, HTTP `Client` (`client`), and the browser's workspace replica in `replica/` (`replica`): confirmed rows, pending edit queue, sync stream reader, undo stack | `serde`, `uuid`, `jiff`; `reqwest` (`client`); `futures-util` (`replica`); `utoipa` (`schema`); `sqlx` (`sqlx`) | server, browser, CLI |
+| `topos-server` | HTTP routes, auth, OpenAPI validation, error mapping, browser sync endpoints, scheduled tasks, local embedding model, static assets, and in `store/` SQL queries, migrations, read/write transactions, RLS tenancy, and the change log | `topos-api`, `axum`, `utoipa-axum`, `sqlx`, `ort` | server |
+| `topos-web` | Dioxus screens, key bindings, browser-only requests | `topos-api` (`replica`), `dioxus` | browser |
 | `topos-cli` | CLI commands, compact text output, skill file, MCP server (`toposctl mcp`) | `topos-api` (`client`), `clap`, `rmcp` | CLI |
 
 Structural rules across crates:
 
-- Dependencies flow one way: `web -> replica -> api`, `cli -> api`, and `server -> store -> api`.
-- Isolating `topos-replica` keeps the UI framework replaceable without rewriting state or sync logic.
-- `topos-store` returns `topos-api` types directly; there is no intermediate model layer, repository trait, or service layer.
+- Dependencies flow one way: `web -> api`, `cli -> api`, and `server -> api`. Within `topos-server`, route modules call `store`, and `store` calls none of them.
+- `topos_api::replica` depends on no `dioxus` or `web-sys` type, so the server's tests follow the sync stream with the code that the browser runs, and the UI framework stays replaceable. `topos-cli` does not enable the feature.
+- The store returns `topos-api` types directly; there is no intermediate model layer, repository trait, or service layer.
 - `topos-server` is a single binary with subcommands `serve`, `migrate`, `create-workspace`, `create-token`, `after-restore`, and `openapi`.
 - Features on `topos-api` are strictly additive so any combination of crates compiles in one `cargo` invocation.
 - Files group by resource (`issue.rs`, `team.rs`, `comment.rs`) rather than by architectural layer. Clippy caps functions at 80 lines (`clippy.toml`).
@@ -39,7 +37,7 @@ Structural rules across crates:
 
 A browser edit begins at step 1; a CLI or HTTP API call enters at step 3.
 
-1. `topos-web` enqueues the edit in `topos-replica` and renders the new state immediately.
+1. `topos-web` enqueues the edit in its `Replica` and renders the new state immediately.
 2. The queue sends `PATCH /api/v1/issues/{id}` requests sequentially with an `Idempotency-Key`.
 3. The `Write<IssuePatch>` extractor authenticates the caller (user, workspace, and token or session), enforces rate limits, and validates the request against the OpenAPI schema.
 4. `write.run(async |tx, patch| issue::update(tx, &issue, patch).await)` opens a transaction, locks the workspace row, and replays any stored response for a previously seen `Idempotency-Key` without invoking the closure.
@@ -75,11 +73,11 @@ Measured throughput at 100,000 issues with 20 concurrent clients in one workspac
 
 **Two read primitives.** `names::load` fetches all non-issue objects into `Names` in one query, powering lists, lookups, handle resolution, initial sync, and sync stream refreshes (re-sent whole on any metadata change so embedded handles like project lead usernames never go stale). Issues load as `IssueRow` (foreign keys by ID) via `to_json`/`jsonb_populate_record` so queries do not enumerate columns, and `IssueRow::shown` projects handles using `Names`.
 
-**Replica state and lists.** `topos-replica` stores `Names`, confirmed `IssueRow` entries by ID, `seq`, and the pending `IssuePatch` queue without any Dioxus types, enabling pure `cargo test` unit coverage. Lists sort integer keys from `Sort::rank` rather than comparing rows directly (26 ms vs 58 ms per incoming update at 100,000 issues). Screens derive filtered, sorted, grouped views from the replica and hold no separate row caches or counters. The URL encodes filter, sort, grouping, and layout (`Listing` and `Address` in `topos-replica`), unifying team lists, "My issues", and saved views into one screen. `List` renders as one pane in list layout or one pane per admitted status (`Filter::admits`) in board layout, each virtualized around the viewport; `web/src/browse.rs` handles keyboard navigation, selection, and scrolling independently of the DOM.
+**Replica state and lists.** `Replica` stores `Names`, confirmed `IssueRow` entries by ID, `seq`, and the pending `IssuePatch` queue without any Dioxus types, enabling pure `cargo test` unit coverage. Lists sort integer keys from `Sort::rank` rather than comparing rows directly (26 ms vs 58 ms per incoming update at 100,000 issues). Screens derive filtered, sorted, grouped views from the replica and hold no separate row caches or counters. The URL encodes filter, sort, grouping, and layout (`Listing` and `Address` in `topos_api::replica`), unifying team lists, "My issues", and saved views into one screen. `List` renders as one pane in list layout or one pane per admitted status (`Filter::admits`) in board layout, each virtualized around the viewport; `web/src/browse.rs` handles keyboard navigation, selection, and scrolling independently of the DOM.
 
-**Client-side undo.** `replica/src/undo.rs` keeps the last 100 tab-local actions (issue edits, trashing, view deletions, inbox read/unread toggles). Undo sends normal edits restoring prior values while skipping fields modified remotely since, restores drag position behind the prior neighbor, restores trashed issues, and recreates deleted views with their original IDs. Because these actions are reversible, they skip confirmation prompts; descriptions rely on version history instead.
+**Client-side undo.** `api/src/replica/undo.rs` keeps the last 100 tab-local actions (issue edits, trashing, view deletions, inbox read/unread toggles). Undo sends normal edits restoring prior values while skipping fields modified remotely since, restores drag position behind the prior neighbor, restores trashed issues, and recreates deleted views with their original IDs. Because these actions are reversible, they skip confirmation prompts; descriptions rely on version history instead.
 
-**Per-member state.** Favorites and inbox `notifications` belong to one member and stay out of the workspace change log. Writes call `WriteTx::record_own`, advancing `members.own_seq` and waking streams. Only that member's stream re-sends their favorites and inbox whole (`own` in `store/src/sync.rs`; inbox capped at 500 rows), syncing across tabs in real time. `GET /changes` observes the sequence gap without a row. Trashed issues are not held in the replica and are fetched on demand when opening the trash screen.
+**Per-member state.** Favorites and inbox `notifications` belong to one member and stay out of the workspace change log. Writes call `WriteTx::record_own`, advancing `members.own_seq` and waking streams. Only that member's stream re-sends their favorites and inbox whole (`own` in `server/src/store/sync.rs`; inbox capped at 500 rows), syncing across tabs in real time. `GET /changes` observes the sequence gap without a row. Trashed issues are not held in the replica and are fetched on demand when opening the trash screen.
 
 **Browser write patterns.** Every screen uses one of three helpers depending on where feedback appears:
 
@@ -93,30 +91,30 @@ Authored text (descriptions, comments, new issues) is persisted as a local draft
 
 Resource-specific rules live in each resource's store module and tests (`crates/server/tests/it/`). Every resource inherits these system-wide mechanisms:
 
-- **Caller enforcement.** Only `topos-store` constructs a `Caller` from a verified token or session. Handlers must extract `Read` or `Write` (`server/src/request.rs`) to open a transaction; operations modifying people, tokens, or workspace settings require `Person` or `Admin` witnesses (`store/src/caller.rs`) obtained from a write transaction.
-- **Tenant isolation.** PostgreSQL RLS protects every workspace table using the transaction's workspace setting (queries without one error), all inter-table foreign keys are composite with `workspace_id`, and `topos-server` connects as the unprivileged `topos_app` role. Pre-workspace queries run through narrow owner-owned SQL functions that explicitly name the target workspace on writes. `store/tests/catalog.rs` verifies RLS policies, composite keys, log triggers, and owner functions against PostgreSQL catalogs.
+- **Caller enforcement.** Only the store constructs a `Caller` from a verified token or session. Handlers must extract `Read` or `Write` (`server/src/request.rs`) to open a transaction; operations modifying people, tokens, or workspace settings require `Person` or `Admin` witnesses (`server/src/store/caller.rs`) obtained from a write transaction.
+- **Tenant isolation.** PostgreSQL RLS protects every workspace table using the transaction's workspace setting (queries without one error), all inter-table foreign keys are composite with `workspace_id`, and `topos-server` connects as the unprivileged `topos_app` role. Pre-workspace queries run through narrow owner-owned SQL functions that explicitly name the target workspace on writes. `server/tests/catalog.rs` verifies RLS policies, composite keys, log triggers, and owner functions against PostgreSQL catalogs.
 - **OpenAPI request validation.** `server/src/contract.rs` validates requests against the generated OpenAPI document before deserialization, and `callers` in `server/src/document.rs` declares allowed caller classes used by both contract tests and agent tooling. `Field<T>` in `topos-api` distinguishes omitted fields from `null`.
 - **Single handle resolver.** `Names` in `topos-api` resolves handles and computes suggestions for both server and browser; store functions accept typed IDs.
 - **Mandatory change logging.** `tx.record` diffs API-shaped before/after states, and a commit trigger rejects any modified logged row lacking a log entry.
-- **Single issue mutation path.** `IssuePatch::apply` in `topos-api` executes edits for both server writes and optimistic browser updates; server issue writes converge in `rewrite` (`store/src/issue.rs`).
+- **Single issue mutation path.** `IssuePatch::apply` in `topos-api` executes edits for both server writes and optimistic browser updates; server issue writes converge in `rewrite` (`server/src/store/issue.rs`).
 - **Single filter semantics.** `topos-api` parses filters once; SQL translation and in-memory matching are fuzz-checked against each other in `crates/server/tests/it/filter.rs`.
 - **Idempotency and preconditions.** `Store::write` caches responses by `Idempotency-Key`, `dry_run` rolls the same write back after every check, and `Expect::check` enforces optimistic `expect` preconditions.
-- **Transactional notifications.** `store/src/notification.rs` computes recipients inside the write transaction. A person who created an issue or a comment, or uploaded a file, always hears when an agent rewrites, closes, merges, or trashes it (`News::maker`); this news stays in the inbox while the issue is in the trash. `assignee` identifies the person an issue waits on; agents claim work via `status`, leaving their person following the issue.
+- **Transactional notifications.** `server/src/store/notification.rs` computes recipients inside the write transaction. A person who created an issue or a comment, or uploaded a file, always hears when an agent rewrites, closes, merges, or trashes it (`News::maker`); this news stays in the inbox while the issue is in the trash. `assignee` identifies the person an issue waits on; agents claim work via `status`, leaving their person following the issue.
 - **Generated client surfaces.** Each operation defines one `Call` builder in `topos-api`; `toposctl call` and `toposctl mcp` derive directly from the OpenAPI document (`cli/src/mcp/operation.rs`).
 
 ### Add a resource
 
 Use `label.rs` across crates as the reference implementation (or `comment.rs` for an issue part). The compiler or named tests enforce each step except step 8.
 
-1. **Migration.** Add a new timestamped file in `crates/store/migrations/` (never edit or rename a migration after it runs; `sqlx` verifies checksums, `migrate` applies any missing version regardless of order, and `/readyz` requires all build migrations). Migrations adding foreign keys to live tables (`issues`, `members`, `projects`, ...) must begin with `lock table workspaces in access exclusive mode;` to match the write lock order ([Operating](#operating)). Follow `labels`'s table shape (`workspace_id` default, primary key starting with `workspace_id`, composite foreign keys), then call `workspace_table(...)` and, if synced or logged, `logged_table(...)` (passing ignored columns like `updated_at` as the second argument, or parent column `id => 'issue_id'` for part tables).
+1. **Migration.** Add a new timestamped file in `crates/server/migrations/` (never edit or rename a migration after it runs; `sqlx` verifies checksums, `migrate` applies any missing version regardless of order, and `/readyz` requires all build migrations). Migrations adding foreign keys to live tables (`issues`, `members`, `projects`, ...) must begin with `lock table workspaces in access exclusive mode;` to match the write lock order ([Operating](#operating)). Follow `labels`'s table shape (`workspace_id` default, primary key starting with `workspace_id`, composite foreign keys), then call `workspace_table(...)` and, if synced or logged, `logged_table(...)` (passing ignored columns like `updated_at` as the second argument, or parent column `id => 'issue_id'` for part tables).
 2. **`crates/api/src/<resource>.rs`.** Define the response struct matching table columns, request structs with `#[serde(deny_unknown_fields)]` and OpenAPI `example`, `Call` builders, and add the variant to `ObjectKind`. Field doc comments populate the OpenAPI document.
-3. **`Names` (`crates/api/src/names.rs` and `crates/store/src/names.rs`).** For non-issue resources held whole by the browser, add a field and handle lookup on `Names` and one select to `names::load`. Lists of such resources return all rows and accept no `limit`.
-4. **`crates/store/src/<resource>.rs`.** Implement `Logged` and one function per operation. Load `Names`, destructure request structs exhaustively (`let LabelPatch { name, color, expect } = patch;`) so forgotten fields fail clippy/check, call `expect.check`, write, and call `tx.record` for each changed row. Issue parts pass their team and issue to `tx.record` so changes update `updated_at`, history, and browser streams.
+3. **`Names` (`crates/api/src/names.rs` and `crates/server/src/store/names.rs`).** For non-issue resources held whole by the browser, add a field and handle lookup on `Names` and one select to `names::load`. Lists of such resources return all rows and accept no `limit`.
+4. **`crates/server/src/store/<resource>.rs`.** Implement `Logged` and one function per operation. Load `Names`, destructure request structs exhaustively (`let LabelPatch { name, color, expect } = patch;`) so forgotten fields fail clippy/check, call `expect.check`, write, and call `tx.record` for each changed row. Issue parts pass their team and issue to `tx.record` so changes update `updated_at`, history, and browser streams.
 5. **`crates/server/src/<resource>.rs` and `lib.rs`.** Add one handler per operation, register it in `api()`, and declare `person`, `admin`, or `browser` in `security` when restricting callers beyond the HTTP method default.
 6. **Agent surfaces.** `toposctl call` and `toposctl mcp` read handler and field doc comments from OpenAPI automatically; document every caller rule there. Add a CLI module (`crates/cli/src/<resource>.rs`) with the verbs `list`, `get`, `create`, `update`, and `delete`, register it in `main.rs`, and name it in `help.txt`; `Sure` (`input.rs`) asks for `--yes` where nothing brings the object back, and `heeds` (`parse.rs`) says which global flags a new verb takes.
 7. **Contract sweep (`crates/server/tests/it/contract.rs`).** Seed objects referenced by examples in `seed`, one foreign object in `seed_foreign`, and any new path parameter in `PATH_EXAMPLES` (`document.rs`). Add resource-specific tests beside `contract.rs`.
 8. **Random-write sync tests (`crates/server/tests/it/changes.rs`).** Add creates, updates, and deletes to `write_at_random` (or `move_people` for non-agent operations) and an `assert_same` check below it. Without this manual step, neither `/changes` nor `/sync` follower tests exercise the new resource.
-9. **Query cache.** Run `mise run sqlx-prepare` and commit `crates/store/.sqlx/`.
+9. **Query cache.** Run `mise run sqlx-prepare` and commit `crates/server/.sqlx/`.
 
 ### Add a field to an issue
 
@@ -126,9 +124,9 @@ Issue SQL queries serialize and deserialize `IssueRow` as JSON rather than listi
 2. **`topos-api`:** Add the field to `IssueRow` (matching the column name), `Issue`, `NewIssue`, and `IssuePatch` (`crates/api/src/issue.rs`); and handle it in `IssueRow::shown`, `NewIssue::row`, and `IssuePatch::change` (`crates/api/src/issue/edit.rs`, enforced by exhaustive destructuring). Store referenced objects as IDs on `IssueRow`, handles on `Issue`, and resolve via `misses.check`.
 3. **`topos-cli`:** Add the flag and wiring in `crates/cli/src/issue/create.rs` and `update.rs` (or `Fields` in `issue.rs` for both), and the output line in `issue/show.rs`. `toposctl call` and `toposctl mcp` inherit the `topos-api` field doc comment.
 4. **Filter and sort (if applicable):** Add a `Test` or `Sort` variant in `topos-api` (and extend `Around` in `filter/matches.rs` if non-row state is needed); exhaustive matches enforce parser, in-memory matcher, and SQL updates. Add distinguishing issues to `crates/server/tests/it/filter.rs`.
-5. **Web UI:** Render in `Fields` (`crates/web/src/fields.rs`); edits flow through `Workspace::edit` and `IssuePatch::apply` with no `topos-replica` changes. Add pickable fields to `Field` (`picker.rs`) and `BINDINGS` (`keys.rs`); map ID fields to readable history labels in `phrases` (`history.rs`).
+5. **Web UI:** Render in `Fields` (`crates/web/src/fields.rs`); edits flow through `Workspace::edit` and `IssuePatch::apply` with no replica changes. Add pickable fields to `Field` (`picker.rs`) and `BINDINGS` (`keys.rs`); map ID fields to readable history labels in `phrases` (`history.rs`).
 
-Child collections stored in separate tables (labels, relations, link URLs) live on `Parts` (`crates/api/src/issue/parts.rs`). Add the field to `Parts` and one `select` to `add_parts` (`store/src/issue/parts.rs`), which destructures `Parts` exhaustively.
+Child collections stored in separate tables (labels, relations, link URLs) live on `Parts` (`crates/api/src/issue/parts.rs`). Add the field to `Parts` and one `select` to `add_parts` (`server/src/store/issue/parts.rs`), which destructures `Parts` exhaustively.
 
 ### Add a screen
 
@@ -139,12 +137,12 @@ Use `crates/web/src/tokens.rs` as the template for form screens, labels in `crat
 3. **Writes.** Use one of the three write patterns in [Read path and browser replica](#read-path-and-browser-replica). Only await `calls.ask(call)` manually when a refusal requires custom UI handling (such as a description conflict or reused key).
 4. **Confirmations.** Skip confirmation prompts when undo or trash can reverse the action. Use `Delete` (`delete.rs`) for deletes that no key takes back (comments, files, labels, statuses) and `ConfirmMerge` (`ties.rs`) for merges.
 5. **Keys and navigation.** Add shortcuts to `BINDINGS` (`keys.rs`) and handle them in the page's `run` function; register `G`-chord destinations and palette targets in `places.rs`.
-6. **Per-member replicated data.** Call `tx.record_own(member)` in the store, load the data in `own` (`store/src/sync.rs`) and `sync::page`, and merge in `Rows::merge` (`replica/src/rows.rs`). Send small collections whole; for large collections, track per-row sequence numbers and tombstones.
+6. **Per-member replicated data.** Call `tx.record_own(member)` in the store, load the data in `own` (`server/src/store/sync.rs`) and `sync::page`, and merge in `Rows::merge` (`api/src/replica/rows.rs`). Send small collections whole; for large collections, track per-row sequence numbers and tombstones.
 7. **Browser test.** Add keyboard-driven Playwright coverage in `e2e/`. `mise run release-check` verifies e2e tests on the release build and enforces the 1 MB compressed asset budget.
 
 ## Data model
 
-The schema lives in `crates/store/migrations/`, with table-level constraints documented inline. Cross-table conventions:
+The schema lives in `crates/server/migrations/`, with table-level constraints documented inline. Cross-table conventions:
 
 - IDs are UUIDv7. Every workspace table uses primary key `(workspace_id, id)` and composite foreign keys including `workspace_id`.
 - Historical handles (issue numbers, team keys, usernames) are retained in lookup tables and never reassigned.
@@ -179,12 +177,12 @@ Scheduled loops run as Tokio tasks inside `topos-server` (`server/src/schedule.r
 
 ## Verification
 
-Tests exercise real entry points against the full router, migrated PostgreSQL, the `toposctl` binary, and Playwright without mocking `topos-store`. [AGENTS.md](../AGENTS.md) lists the three check tiers. Rules are proven once at the HTTP layer (`crates/server/tests/it/`); CLI and browser tests verify reachability through each surface.
+Tests exercise real entry points against the full router, migrated PostgreSQL, the `toposctl` binary, and Playwright without mocking the store. [AGENTS.md](../AGENTS.md) lists the three check tiers. Rules are proven once at the HTTP layer (`crates/server/tests/it/`); CLI and browser tests verify reachability through each surface.
 
 Key automated proofs (extend each when adding a resource):
 
 - **Contract sweep** (`server/tests/it/contract.rs`): reads the OpenAPI document and exercises every operation across six caller classes, cross-workspace IDs/handles (no answer, refused or not, holds a name, ID, or secret of another workspace), unknown fields, missing auth, and idempotent replays. What an extractor refuses before the handler runs (wrong types, oversized bodies, unknown parameters and sessions) is tried once per extractor (`EXTRACTORS`), not on every operation.
-- **Catalog test** (`store/tests/catalog.rs`): verifies RLS policies, composite foreign keys, change-log triggers, and that `IssueRow` has a field for each column of `issues`.
+- **Catalog test** (`server/tests/catalog.rs`): verifies RLS policies, composite foreign keys, change-log triggers, and that `IssueRow` has a field for each column of `issues`.
 - **Feed followers** (`changes.rs`, `sync.rs`): apply random concurrent writes while followers consume `/changes` and `/sync/stream` with random disconnects and assert equality with a fresh load.
 - **Filter parity** (`filter.rs`): compares SQL and in-memory filter/sort evaluation on random queries.
 - **Query budget at scale** (`scripts/check-size`, release tier): checks PostgreSQL buffer reads per endpoint at 100,000 issues.
@@ -195,9 +193,9 @@ Expensive checks run outside the default tiers: `mise run search-eval` measures 
 
 Treat any proposal to introduce the following as an architectural regression:
 
-- A second struct layer between `topos-store` and `topos-api`.
+- A second struct layer between the store and `topos-api`.
 - Repository traits, a service layer, or an in-process event bus.
 - A separate browser write router.
 - Hand-maintained field lists for history, change feeds, filters, or CLI output.
 - An embedded rich-text editor, browser IndexedDB/SQLite store, or offline write queue.
-- Tests that mock `topos-store`.
+- Tests that mock the store.

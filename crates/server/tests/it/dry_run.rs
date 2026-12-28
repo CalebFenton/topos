@@ -6,7 +6,7 @@ use topos_api::{Code, FieldCode, Method, Reason};
 
 use crate::world::Server;
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_dry_run_leaves_nothing(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -53,7 +53,7 @@ async fn a_dry_run_leaves_nothing(owner: PgPool) {
     assert!(agent.head().await > head);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_dry_run_is_refused_as_the_write_would_be(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;

@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 use serde::de::DeserializeOwned;
+use topos_api::replica::ask;
 use topos_api::{Answer, Call, Client, ClientError};
-use topos_replica::ask;
 
 use crate::platform;
 

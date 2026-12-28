@@ -25,7 +25,7 @@ async fn versions_kept(agent: &Agent, path: &str) -> Vec<i64> {
     kept.map(|kept| kept["version"].as_i64().unwrap()).collect()
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn the_saves_of_a_person_who_types_are_one_edit_and_those_of_an_agent_are_not(owner: PgPool) {
     let server = Server::start(owner).await;
     let person = server.in_person("acme", "caleb").await;
@@ -65,7 +65,7 @@ async fn the_saves_of_a_person_who_types_are_one_edit_and_those_of_an_agent_are_
     }
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_blank_text_is_not_kept(owner: PgPool) {
     let (_server, agent) = world(owner).await;
     let new = json!({ "team": "ENG", "title": "t", "description": " \n" });

@@ -1,6 +1,6 @@
+use crate::store::cycle;
 use axum::extract::Path;
 use topos_api::{Cycle, Page, Ref};
-use topos_store::cycle;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

@@ -7,8 +7,12 @@ publish.workspace = true
 
 [dependencies]
 bytes.workspace = true
+futures-channel = { workspace = true, optional = true }
+futures-timer = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
 jiff.workspace = true
 reqwest = { workspace = true, optional = true }
+rustc-hash = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 strsim = "0.11.1"
@@ -30,10 +34,25 @@ tokio = { workspace = true, features = ["time"], optional = true }
 # Features are strictly additive so any crate combination shares one cargo build.
 [features]
 client = ["dep:gloo-timers", "dep:reqwest", "dep:tokio"]
+# The workspace that a browser holds; the server's tests follow it too.
+replica = [
+  "client",
+  "dep:futures-channel",
+  "dep:futures-timer",
+  "dep:futures-util",
+  "dep:rustc-hash",
+]
 # Needed by the CLI for HTTPS; browsers handle TLS natively.
 tls = ["client", "reqwest/rustls"]
 schema = ["dep:utoipa"]
 sqlx = ["dep:sqlx"]
+
+[dev-dependencies]
+percent-encoding = "2.3.2"
+
+[[test]]
+name = "replica"
+required-features = ["replica"]
 
 [lints]
 workspace = true

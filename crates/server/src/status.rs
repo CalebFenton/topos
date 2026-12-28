@@ -1,6 +1,6 @@
+use crate::store::status;
 use axum::extract::Path;
 use topos_api::{NewStatus, Page, Ref, Status, StatusDelete, StatusPatch};
-use topos_store::status;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

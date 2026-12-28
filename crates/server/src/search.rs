@@ -2,12 +2,12 @@
 
 use std::time::Duration;
 
+use crate::store::search::{self, Meaning};
+use crate::store::{Caller, Store};
 use axum::extract::{Path, State};
 use futures_util::{StreamExt as _, stream};
 use tokio_util::sync::CancellationToken;
 use topos_api::{Code, Problem, Ref, SearchPage, SearchQuery, SimilarQuery};
-use topos_store::search::{self, Meaning};
-use topos_store::{Caller, Store};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

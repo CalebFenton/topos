@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use strum::VariantArray as _;
 use topos_api::filter::Clock;
+use topos_api::replica::{Link, List, Listing, Replica, Row, follow};
 use topos_api::{GroupBy, Issue, IssueQuery, Layout, Method, Sort};
-use topos_replica::{Link, List, Listing, Replica, Row, follow};
 
 use crate::world::{self, Agent, Server};
 
@@ -292,7 +292,7 @@ fn random_filter(random: &mut impl FnMut(usize) -> usize) -> String {
     filter + &")".repeat(open)
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn the_database_and_the_browser_agree(owner: PgPool) {
     let server = Server::start(owner.clone()).await;
     let mut agent = server.acme().await;
@@ -332,7 +332,7 @@ async fn the_database_and_the_browser_agree(owner: PgPool) {
     assert!(matched > 100, "only {matched} filters matched anything");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_term_that_cannot_be_read_is_named(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;

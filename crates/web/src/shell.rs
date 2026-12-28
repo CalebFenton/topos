@@ -1,9 +1,9 @@
 use dioxus::prelude::*;
+use topos_api::replica::{Address, Replica};
 use topos_api::{
     Category, Color, Favorite, IssueId, Layout, Names, ObjectKind, Project, ProjectId,
     ProjectStatus, View,
 };
-use topos_replica::{Address, Replica};
 
 use crate::browse::Browse;
 use crate::fields::PAGE;

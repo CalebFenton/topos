@@ -74,7 +74,7 @@ pub async fn mark_what_is_read(person: &Browser, number: u32) {
     }
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_agent_tells_its_own_person_once_and_a_person_not_themselves(owner: PgPool) {
     let World {
         server: _server,
@@ -128,7 +128,7 @@ async fn an_agent_tells_its_own_person_once_and_a_person_not_themselves(owner: P
     assert_eq!(waited(&ann).await, theirs, "a mention makes her follow");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_agent_takes_an_issue_and_its_person_hears_of_the_review(owner: PgPool) {
     let World {
         server,
@@ -171,7 +171,7 @@ async fn an_agent_takes_an_issue_and_its_person_hears_of_the_review(owner: PgPoo
     assert_eq!(waited(&caleb).await, ["assigned ENG-2"]);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_pull_request_tells_those_who_follow_its_issue(owner: PgPool) {
     let World {
         server, caleb, ann, ..
@@ -204,7 +204,7 @@ async fn a_pull_request_tells_those_who_follow_its_issue(owner: PgPool) {
     assert_eq!(waited(&caleb).await, [""; 0]);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn those_who_follow_an_issue_hear_of_its_comments_and_its_end(owner: PgPool) {
     let World {
         server: _server,
@@ -294,7 +294,7 @@ async fn those_who_follow_an_issue_hear_of_its_comments_and_its_end(owner: PgPoo
     assert_eq!(waits(&ben).await, [""; 0]);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_person_hears_what_an_agent_does_to_what_they_made(owner: PgPool) {
     let World {
         server,
@@ -383,7 +383,7 @@ async fn a_person_hears_what_an_agent_does_to_what_they_made(owner: PgPool) {
     assert!(!all.to_string().contains("ENG-4"), "he trashed it himself");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_inbox_is_marked_by_its_person_alone(owner: PgPool) {
     let World {
         server,
@@ -430,7 +430,7 @@ async fn an_inbox_is_marked_by_its_person_alone(owner: PgPool) {
     assert_eq!(waits(&ann).await.len(), 2);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_person_marks_the_text_that_they_read(owner: PgPool) {
     let World {
         server: _server,

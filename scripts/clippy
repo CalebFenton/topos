@@ -12,7 +12,7 @@ output=$(mktemp)
 trap 'rm "$output"' EXIT
 {
   cargo clippy --locked --workspace --all-targets -- -D warnings &&
-    cargo clippy --locked -p topos-web -p topos-replica -p topos-api --target wasm32-unknown-unknown -- -D warnings
+    cargo clippy --locked -p topos-web -p topos-api --target wasm32-unknown-unknown -- -D warnings
 } 2>&1 | tee "$output" || {
   ! grep -qE 'too_many_lines|too_many_arguments|cognitive_complexity' "$output" || scripts/size-note >&2
   exit 1

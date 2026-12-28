@@ -9,7 +9,7 @@ use std::fmt;
 use dioxus::prelude::*;
 use dioxus::router::FromHashFragment;
 use topos_api::CommentId;
-use topos_replica::Address;
+use topos_api::replica::Address;
 
 use crate::account::Home as HomePage;
 use crate::comment::{element, of_element};

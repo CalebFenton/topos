@@ -104,7 +104,7 @@ fn lanes() -> BTreeMap<String, Vec<Operation>> {
     lanes
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn every_operation_keeps_the_contract(owner: PgPool) {
     let server = Arc::new(Server::start(owner).await);
     let zebra = server.workspace("zebra-space", "zebra-user").await;

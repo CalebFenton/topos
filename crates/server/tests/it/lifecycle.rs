@@ -84,7 +84,7 @@ fn batch(issues: &Value) -> Call<Issues> {
     call
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_batch_is_created_whole_and_once(owner: PgPool) {
     let (_server, agent) = world(owner).await;
     agent.post("/labels", json!({ "name": "bug" })).await;
@@ -125,7 +125,7 @@ async fn a_batch_is_created_whole_and_once(owner: PgPool) {
     assert_eq!(keys(&agent, "sort=rank&limit=200").await[1..], made);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_batch_with_a_fault_changes_nothing_and_names_it(owner: PgPool) {
     let (_server, agent) = world(owner).await;
     let [one, two] = agent.issues(["one", "two"]).await;
@@ -214,7 +214,7 @@ async fn a_batch_with_a_fault_changes_nothing_and_names_it(owner: PgPool) {
     assert_eq!(agent.head().await, before + 2);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn the_trash_takes_one_issue_and_gives_it_back(owner: PgPool) {
     let (_server, agent) = world(owner).await;
     let [top, middle, low] = agent.issues(["top", "middle", "low"]).await;
@@ -280,7 +280,7 @@ async fn the_trash_takes_one_issue_and_gives_it_back(owner: PgPool) {
     assert_eq!(field(&log, "op"), ["create", "update", "trash", "restore"]);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn after_thirty_days_an_issue_is_erased(owner: PgPool) {
     let (server, agent) = world(owner).await;
     let secret = json!({ "team": "ENG", "title": "hunter2", "description": "hunter2 again" });
@@ -351,7 +351,7 @@ async fn after_thirty_days_an_issue_is_erased(owner: PgPool) {
     assert_eq!(agent.head().await, head + 253);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_move_keeps_every_key_and_no_finished_issue_reopens(owner: PgPool) {
     let (_server, agent) = world(owner).await;
     for (name, category) in [("Shipped", "completed"), ("Later", "backlog")] {
@@ -412,7 +412,7 @@ async fn a_move_keeps_every_key_and_no_finished_issue_reopens(owner: PgPool) {
     assert_eq!(agent.post("/issues", new).await["key"], "CORE-3");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_replaced_text_is_kept_and_an_edit_names_its_place(owner: PgPool) {
     let (server, agent) = world(owner).await;
     let new = json!({ "team": "ENG", "title": "t", "description": "one two two" });
@@ -490,7 +490,7 @@ async fn a_replaced_text_is_kept_and_an_edit_names_its_place(owner: PgPool) {
     drop(server);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_issue_is_where_it_was_put(owner: PgPool) {
     let (_server, agent) = world(owner).await;
     let mut order = keys_of(&agent, 12).await;
@@ -587,7 +587,7 @@ pub async fn assert_all_happened(owner: &PgPool) {
     assert!(counts.iter().all(|(_, count)| *count > 0), "{counts:?}");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_merge_keeps_every_text_of_the_issue_that_goes(owner: PgPool) {
     let (server, agent) = world(owner).await;
     let [stays, goes, last] = agent.issues(["stays", "goes", "last"]).await;
@@ -673,7 +673,7 @@ async fn a_merge_keeps_every_text_of_the_issue_that_goes(owner: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn after_thirty_days_a_deleted_comment_and_file_are_erased(owner: PgPool) {
     let (server, agent) = world(owner).await;
     let [issue] = agent.issues(["one"]).await;
@@ -721,7 +721,7 @@ async fn after_thirty_days_a_deleted_comment_and_file_are_erased(owner: PgPool) 
     );
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn each_key_of_a_merged_issue_reads_the_texts_of_that_issue(owner: PgPool) {
     let (_server, agent) = world(owner).await;
     for (team, title) in [("ENG", "stays"), ("OPS", "goes")] {
@@ -770,7 +770,7 @@ async fn each_key_of_a_merged_issue_reads_the_texts_of_that_issue(owner: PgPool)
     assert_eq!(read("OPS-2").await.unwrap().0, "stays one");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn the_trash_empties_in_writes_of_at_most_200_rows(owner: PgPool) {
     let (server, agent) = world(owner).await;
     agent.issues(["one"]).await;

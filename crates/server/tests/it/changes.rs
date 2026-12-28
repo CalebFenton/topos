@@ -450,7 +450,7 @@ pub fn are_done(writers: &mut JoinSet<()>) -> bool {
     writers.is_empty()
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_follower_ends_with_what_the_server_has(owner: PgPool) {
     let (server, agent) = lifecycle::world(owner).await;
     let (server, agent) = (Arc::new(server), Arc::new(agent));
@@ -511,7 +511,7 @@ async fn a_follower_ends_with_what_the_server_has(owner: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_wait_ends_when_something_happens(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = Arc::new(server.acme().await);
@@ -556,7 +556,7 @@ async fn a_wait_ends_when_something_happens(owner: PgPool) {
     assert_eq!(page["next_after"], head + 2);
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_write_that_changes_nothing_logs_nothing(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
@@ -580,7 +580,7 @@ async fn a_write_that_changes_nothing_logs_nothing(owner: PgPool) {
     assert_eq!(problem.unwrap_err().errors[0].field, "after");
 }
 
-#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_name_from_a_newer_server_reads_as_unknown_after_a_rollback(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
