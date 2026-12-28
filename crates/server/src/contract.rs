@@ -17,6 +17,7 @@ pub struct Contract {
 }
 
 pub struct Operation {
+    id: String,
     body: Option<Validator>,
     query: Validator,
     /// Query parameters with integer schemas, parsed from URL strings before validation.
@@ -123,7 +124,9 @@ impl Operation {
         let media_types = content.as_object().into_iter().flatten();
         let media_types = media_types.map(|(name, _)| name.clone()).collect();
         let answer = &content["application/json"]["schema"];
+        let id = operation["operationId"].as_str();
         Self {
+            id: id.expect("every operation has an ID").to_owned(),
             body: (!body.is_null()).then(|| validator(body.clone())),
             query: validator(query),
             numbers,
@@ -134,6 +137,10 @@ impl Operation {
             replays,
             fields: answer_fields(document, answer),
         }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
     pub fn takes_body(&self) -> bool {

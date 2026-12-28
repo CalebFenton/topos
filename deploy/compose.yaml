@@ -4,9 +4,9 @@ name: topos
 
 x-service: &service
   restart: unless-stopped
-  logging:
-    driver: json-file
-    options: { max-size: 10m, max-file: "5" }
+  # The log of a container outlives it, so a deploy keeps that of the server before it. The host's
+  # journal limits the size. `docker compose logs` reads the running container as before.
+  logging: { driver: journald }
 
 # Keep pinned to the same image as root compose.yaml (used by tests).
 x-postgres: &postgres
@@ -107,13 +107,16 @@ services:
 configs:
   # Buffer and retry safe/idempotent/GitHub requests across server restarts
   # (GitHub does not retry failed webhooks and may deliver duplicates).
-  # trusted_proxies_strict extracts the real client IP for sign-in rate limits.
+  # X-Real-IP is the client of the sign-in limit and of telemetry. Only the hop from the upstream
+  # proxy is trusted, which comes from Docker's own range: a wider one takes a client of the LAN
+  # or the VPN for a proxy, and believes the address that it makes up. With another range, or a
+  # proxy on another host, set TOPOS_TRUSTED_PROXIES to its addresses.
   caddyfile:
     content: |
       {
         admin off
         servers {
-          trusted_proxies static private_ranges
+          trusted_proxies static ${TOPOS_TRUSTED_PROXIES:-172.16.0.0/12} # check-private: allow Docker bridge range
           trusted_proxies_strict
         }
       }
@@ -134,11 +137,13 @@ configs:
         }
       }
 
-  # Init script for an empty data dir: creates unprivileged topos_app (migrations grant privileges).
+  # Init script for an empty data dir: creates the unprivileged roles (migrations grant privileges).
+  # topos_analyst has no password: only `scripts/production query` logs in, on the local socket.
   roles:
     content: |
       \getenv password TOPOS_APP_PASSWORD
       create role topos_app login password :'password'; -- a variable, betterleaks:allow
+      create role topos_analyst login;
 
   # Verify each dump with pg_restore and retain 14. Skips empty DBs so a fresh
   # host does not overwrite or mask dumps to restore. Files are deduplicated

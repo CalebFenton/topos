@@ -6,7 +6,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::App;
-use crate::middleware::{ApiError, RequestContext, request_id};
+use crate::middleware::{ApiError, context};
 use crate::request::{
     ApiResponse, HandlerResult, Nothing, Read, Write, in_time, input, read_body, text_header,
 };
@@ -123,13 +123,12 @@ impl FromRequest<App> for Signed {
         let body: Bytes = read_body(&parts, body, app).await?;
         let caller = app.store.github_caller(&workspace, signature, &body);
         let caller = caller.await?;
-        if let Some(context) = parts.extensions.get::<RequestContext>() {
-            context.set_caller(caller.workspace().0, caller.credential());
-        }
+        let context = context(&parts);
+        context.set_caller(caller.attribution());
         let input = input(&parts, Body::from(body), app).await?;
         Ok(Self {
             app: app.clone(),
-            caller: caller.in_request(request_id(&parts)),
+            caller: caller.in_request(context.request_id),
             event: input.value,
         })
     }

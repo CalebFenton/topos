@@ -7,6 +7,8 @@ usage="scripts/production COMMAND
   rollback            go back to the image before the last deploy
   backup              write a dump now; one is written each day by itself
   restore [DUMP]      put a dump in place of the database, or list the dumps
+  query [SQL]         read telemetry and issues as topos_analyst (docs/telemetry.md);
+                      without SQL, from standard input
   operator ARGS...    run topos-server, such as: operator create-workspace --help
   compose ARGS...     run docker compose, such as: compose logs -f server
 Settings: \${TOPOS_PRODUCTION:-~/.config/topos/production.env} (deploy/production.env.example)"
@@ -53,6 +55,11 @@ resume() {
 }
 
 backup() { compose exec -T backup bash /topos-backup; }
+
+query() {
+  [[ $# -le 1 ]] || die "Put the SQL in quotes, as one argument."
+  compose exec -T postgres psql -U topos_analyst -v ON_ERROR_STOP=1 -P pager=off topos ${1:+-c "$1"}
+}
 
 build() {
   [[ -z $(git status --porcelain) ]] || die "The checkout has changes that are in no commit."
@@ -175,6 +182,6 @@ deploy | rollback | restore)
   compose exec -T server curl -fsS http://127.0.0.1:7310/health
   echo
   ;;
-build | operator | compose | backup) "$command" "$@" ;;
+build | operator | compose | backup | query) "$command" "$@" ;;
 *) die "$usage" ;;
 esac

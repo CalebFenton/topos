@@ -20,6 +20,15 @@ SET client_min_messages = warning;
 SET row_security = off;
 
 --
+-- Name: telemetry; Type: SCHEMA; Schema: -; Owner: postgres
+--
+
+CREATE SCHEMA telemetry;
+
+
+ALTER SCHEMA telemetry OWNER TO postgres;
+
+--
 -- Name: vector; Type: EXTENSION; Schema: -; Owner: -
 --
 
@@ -859,6 +868,80 @@ END;
 
 
 ALTER FUNCTION public.workspaces_needing_embeddings() OWNER TO postgres;
+
+--
+-- Name: events; Type: TABLE; Schema: telemetry; Owner: postgres
+--
+
+CREATE TABLE telemetry.events (
+    request_id uuid NOT NULL,
+    ordinal smallint NOT NULL,
+    workspace_id uuid NOT NULL,
+    user_id uuid,
+    client_session text,
+    occurred_at timestamp with time zone NOT NULL,
+    received_at timestamp with time zone NOT NULL,
+    event_name text NOT NULL,
+    properties jsonb NOT NULL
+);
+
+
+ALTER TABLE telemetry.events OWNER TO postgres;
+
+--
+-- Name: requests; Type: TABLE; Schema: telemetry; Owner: postgres
+--
+
+CREATE TABLE telemetry.requests (
+    id uuid NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    build text NOT NULL,
+    method text NOT NULL,
+    http_route text,
+    operation_id text,
+    path text NOT NULL,
+    query text,
+    status_code smallint NOT NULL,
+    duration_ms integer NOT NULL,
+    response_bytes bigint,
+    seq bigint,
+    replayed boolean NOT NULL,
+    problem_type text,
+    problem_fields text[],
+    problem_detail text,
+    workspace_id uuid,
+    user_id uuid,
+    credential_id uuid,
+    credential_kind text,
+    client_name text,
+    client_surface text,
+    client_command text,
+    client_address inet,
+    user_agent text,
+    client_session text,
+    CONSTRAINT chk_requests_client_surface CHECK ((client_surface = ANY (ARRAY['cli'::text, 'mcp'::text, 'web'::text]))),
+    CONSTRAINT chk_requests_credential_kind CHECK ((credential_kind = ANY (ARRAY['session'::text, 'person'::text, 'agent'::text, 'read_only'::text, 'github'::text])))
+);
+
+
+ALTER TABLE telemetry.requests OWNER TO postgres;
+
+--
+-- Name: prune(); Type: FUNCTION; Schema: telemetry; Owner: postgres
+--
+
+CREATE FUNCTION telemetry.prune() RETURNS void
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'telemetry', 'pg_temp'
+    BEGIN ATOMIC
+ DELETE FROM telemetry.requests
+   WHERE (requests.started_at < (now() - '90 days'::interval));
+ DELETE FROM telemetry.events
+   WHERE (events.occurred_at < (now() - '90 days'::interval));
+END;
+
+
+ALTER FUNCTION telemetry.prune() OWNER TO postgres;
 
 --
 -- Name: changes; Type: TABLE; Schema: public; Owner: postgres
@@ -1769,6 +1852,22 @@ ALTER TABLE ONLY public.workspaces
 
 
 --
+-- Name: events events_pkey; Type: CONSTRAINT; Schema: telemetry; Owner: postgres
+--
+
+ALTER TABLE ONLY telemetry.events
+    ADD CONSTRAINT events_pkey PRIMARY KEY (request_id, ordinal);
+
+
+--
+-- Name: requests requests_pkey; Type: CONSTRAINT; Schema: telemetry; Owner: postgres
+--
+
+ALTER TABLE ONLY telemetry.requests
+    ADD CONSTRAINT requests_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: idx_changes_issue_id_seq; Type: INDEX; Schema: public; Owner: postgres
 --
 
@@ -2123,6 +2222,27 @@ CREATE UNIQUE INDEX uq_tokens_user_id_name ON public.tokens USING btree (workspa
 --
 
 CREATE UNIQUE INDEX uq_views_name ON public.views USING btree (workspace_id, lower(name));
+
+
+--
+-- Name: idx_events_occurred_at; Type: INDEX; Schema: telemetry; Owner: postgres
+--
+
+CREATE INDEX idx_events_occurred_at ON telemetry.events USING btree (occurred_at);
+
+
+--
+-- Name: idx_requests_client_session; Type: INDEX; Schema: telemetry; Owner: postgres
+--
+
+CREATE INDEX idx_requests_client_session ON telemetry.requests USING btree (client_session) WHERE (client_session IS NOT NULL);
+
+
+--
+-- Name: idx_requests_started_at; Type: INDEX; Schema: telemetry; Owner: postgres
+--
+
+CREATE INDEX idx_requests_started_at ON telemetry.requests USING btree (started_at);
 
 
 --
@@ -3202,6 +3322,111 @@ ALTER TABLE ONLY public.views
 
 
 --
+-- Name: changes analyst_reads; Type: POLICY; Schema: public; Owner: postgres
+--
+
+CREATE POLICY analyst_reads ON public.changes FOR SELECT TO topos_analyst USING (true);
+
+
+--
+-- Name: comments analyst_reads; Type: POLICY; Schema: public; Owner: postgres
+--
+
+CREATE POLICY analyst_reads ON public.comments FOR SELECT TO topos_analyst USING (true);
+
+
+--
+-- Name: cycles analyst_reads; Type: POLICY; Schema: public; Owner: postgres
+--
+
+CREATE POLICY analyst_reads ON public.cycles FOR SELECT TO topos_analyst USING (true);
+
+
+--
+-- Name: files analyst_reads; Type: POLICY; Schema: public; Owner: postgres
+--
+
+CREATE POLICY analyst_reads ON public.files FOR SELECT TO topos_analyst USING (true);
+
+
+--
+-- Name: issues analyst_reads; Type: POLICY; Schema: public; Owner: postgres
+--
+
+CREATE POLICY analyst_reads ON public.issues FOR SELECT TO topos_analyst USING (true);
+
+
+--
+-- Name: labels analyst_reads; Type: POLICY; Schema: public; Owner: postgres
+--
+
+CREATE POLICY analyst_reads ON public.labels FOR SELECT TO topos_analyst USING (true);
+
+
+--
+-- Name: links analyst_reads; Type: POLICY; Schema: public; Owner: postgres
+--
+
+CREATE POLICY analyst_reads ON public.links FOR SELECT TO topos_analyst USING (true);
+
+
+--
+-- Name: members analyst_reads; Type: POLICY; Schema: public; Owner: postgres
+--
+
+CREATE POLICY analyst_reads ON public.members FOR SELECT TO topos_analyst USING (true);
+
+
+--
+-- Name: milestones analyst_reads; Type: POLICY; Schema: public; Owner: postgres
+--
+
+CREATE POLICY analyst_reads ON public.milestones FOR SELECT TO topos_analyst USING (true);
+
+
+--
+-- Name: projects analyst_reads; Type: POLICY; Schema: public; Owner: postgres
+--
+
+CREATE POLICY analyst_reads ON public.projects FOR SELECT TO topos_analyst USING (true);
+
+
+--
+-- Name: relations analyst_reads; Type: POLICY; Schema: public; Owner: postgres
+--
+
+CREATE POLICY analyst_reads ON public.relations FOR SELECT TO topos_analyst USING (true);
+
+
+--
+-- Name: statuses analyst_reads; Type: POLICY; Schema: public; Owner: postgres
+--
+
+CREATE POLICY analyst_reads ON public.statuses FOR SELECT TO topos_analyst USING (true);
+
+
+--
+-- Name: teams analyst_reads; Type: POLICY; Schema: public; Owner: postgres
+--
+
+CREATE POLICY analyst_reads ON public.teams FOR SELECT TO topos_analyst USING (true);
+
+
+--
+-- Name: views analyst_reads; Type: POLICY; Schema: public; Owner: postgres
+--
+
+CREATE POLICY analyst_reads ON public.views FOR SELECT TO topos_analyst USING (true);
+
+
+--
+-- Name: workspaces analyst_reads; Type: POLICY; Schema: public; Owner: postgres
+--
+
+CREATE POLICY analyst_reads ON public.workspaces FOR SELECT TO topos_analyst USING (true);
+
+
+--
 -- Name: changes; Type: ROW SECURITY; Schema: public; Owner: postgres
 --
 
@@ -3710,10 +3935,26 @@ CREATE POLICY workspace_isolation ON public.workspaces USING ((id = ( SELECT pub
 ALTER TABLE public.workspaces ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: SCHEMA public; Type: ACL; Schema: -; Owner: pg_database_owner
+--
+
+GRANT USAGE ON SCHEMA public TO topos_analyst;
+
+
+--
+-- Name: SCHEMA telemetry; Type: ACL; Schema: -; Owner: postgres
+--
+
+GRANT USAGE ON SCHEMA telemetry TO topos_app;
+GRANT USAGE ON SCHEMA telemetry TO topos_analyst;
+
+
+--
 -- Name: TABLE members; Type: ACL; Schema: public; Owner: postgres
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.members TO topos_app;
+GRANT SELECT ON TABLE public.members TO topos_analyst;
 
 
 --
@@ -3728,6 +3969,7 @@ GRANT SELECT ON TABLE public.users TO topos_app;
 --
 
 GRANT SELECT,UPDATE ON TABLE public.workspaces TO topos_app;
+GRANT SELECT ON TABLE public.workspaces TO topos_analyst;
 
 
 --
@@ -3758,6 +4000,7 @@ GRANT ALL ON FUNCTION public.authenticate_token(secret_hash bytea) TO topos_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.issues TO topos_app;
+GRANT SELECT ON TABLE public.issues TO topos_analyst;
 
 
 --
@@ -3825,6 +4068,7 @@ GRANT ALL ON FUNCTION public.list_workspaces() TO topos_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.files TO topos_app;
+GRANT SELECT ON TABLE public.files TO topos_analyst;
 
 
 --
@@ -3847,6 +4091,7 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.comment_words TO topos_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.comments TO topos_app;
+GRANT SELECT ON TABLE public.comments TO topos_analyst;
 
 
 --
@@ -3889,10 +4134,35 @@ GRANT ALL ON FUNCTION public.workspaces_needing_embeddings() TO topos_app;
 
 
 --
+-- Name: TABLE events; Type: ACL; Schema: telemetry; Owner: postgres
+--
+
+GRANT INSERT ON TABLE telemetry.events TO topos_app;
+GRANT SELECT ON TABLE telemetry.events TO topos_analyst;
+
+
+--
+-- Name: TABLE requests; Type: ACL; Schema: telemetry; Owner: postgres
+--
+
+GRANT INSERT ON TABLE telemetry.requests TO topos_app;
+GRANT SELECT ON TABLE telemetry.requests TO topos_analyst;
+
+
+--
+-- Name: FUNCTION prune(); Type: ACL; Schema: telemetry; Owner: postgres
+--
+
+REVOKE ALL ON FUNCTION telemetry.prune() FROM PUBLIC;
+GRANT ALL ON FUNCTION telemetry.prune() TO topos_app;
+
+
+--
 -- Name: TABLE changes; Type: ACL; Schema: public; Owner: postgres
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.changes TO topos_app;
+GRANT SELECT ON TABLE public.changes TO topos_analyst;
 
 
 --
@@ -3914,6 +4184,7 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.comment_versions TO topos_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.cycles TO topos_app;
+GRANT SELECT ON TABLE public.cycles TO topos_analyst;
 
 
 --
@@ -3963,6 +4234,7 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.issue_numbers TO topos_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.labels TO topos_app;
+GRANT SELECT ON TABLE public.labels TO topos_analyst;
 
 
 --
@@ -3970,6 +4242,7 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.labels TO topos_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.links TO topos_app;
+GRANT SELECT ON TABLE public.links TO topos_analyst;
 
 
 --
@@ -3977,6 +4250,7 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.links TO topos_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.milestones TO topos_app;
+GRANT SELECT ON TABLE public.milestones TO topos_analyst;
 
 
 --
@@ -4005,6 +4279,7 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_teams TO topos_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.projects TO topos_app;
+GRANT SELECT ON TABLE public.projects TO topos_analyst;
 
 
 --
@@ -4026,6 +4301,7 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.pull_requests TO topos_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.relations TO topos_app;
+GRANT SELECT ON TABLE public.relations TO topos_analyst;
 
 
 --
@@ -4033,6 +4309,7 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.relations TO topos_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.statuses TO topos_app;
+GRANT SELECT ON TABLE public.statuses TO topos_analyst;
 
 
 --
@@ -4047,6 +4324,7 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.team_keys TO topos_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.teams TO topos_app;
+GRANT SELECT ON TABLE public.teams TO topos_analyst;
 
 
 --
@@ -4061,6 +4339,7 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.usernames TO topos_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.views TO topos_app;
+GRANT SELECT ON TABLE public.views TO topos_analyst;
 
 
 --

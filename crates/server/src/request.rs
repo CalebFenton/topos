@@ -26,7 +26,7 @@ use uuid::Uuid;
 use crate::App;
 use crate::contract::{Fields, Operation, Query, decode_query};
 use crate::document::Location;
-use crate::middleware::{ApiError, RequestContext, limited, request_id};
+use crate::middleware::{ApiError, context, limited};
 use crate::session;
 
 pub use self::upload::Upload;
@@ -60,7 +60,8 @@ struct Checked {
     app: App,
     caller: Caller,
     fields: Fields,
-    headers: HeaderMap,
+    /// Without the body. In a box, because every write holds it until its answer.
+    parts: Box<Parts>,
 }
 
 impl<Q> Read<Q> {
@@ -106,12 +107,9 @@ impl<Q> Read<Q> {
     /// Re-authenticate the caller for long-lived requests that may outlive the credential.
     pub async fn renew(&mut self) -> Result<(), ApiError> {
         let Checked {
-            app,
-            caller,
-            headers,
-            ..
+            app, caller, parts, ..
         } = &mut self.request;
-        *caller = look_up(&Method::GET, headers, app).await?;
+        *caller = look_up(parts, app).await?;
         Ok(())
     }
 
@@ -130,7 +128,7 @@ impl<Q> Read<Q> {
     }
 
     pub fn time_zone(&self) -> Result<TimeZone, Problem> {
-        let Some(name) = text_header(&self.request.headers, TIME_ZONE)? else {
+        let Some(name) = text_header(&self.request.parts.headers, TIME_ZONE)? else {
             return Ok(TimeZone::UTC);
         };
         TimeZone::get(name).map_err(|_| {
@@ -159,6 +157,10 @@ impl<B> Write<B> {
 
     pub fn app(&self) -> &App {
         &self.request.app
+    }
+
+    pub fn caller(&self) -> &Caller {
+        &self.request.caller
     }
 
     pub fn query<Q: DeserializeOwned>(&self) -> Result<Q, Problem> {
@@ -342,7 +344,7 @@ impl<Q: DeserializeOwned> FromRequest<App> for Read<Q> {
                 app: app.clone(),
                 caller,
                 fields,
-                headers: parts.headers,
+                parts: Box::new(parts),
             },
             leave_out: &[],
         })
@@ -373,7 +375,7 @@ impl<B: DeserializeOwned> FromRequest<App> for Write<B> {
                 app: app.clone(),
                 caller,
                 fields,
-                headers: parts.headers,
+                parts: Box::new(parts),
             },
             retry,
             dry_run,
@@ -460,7 +462,7 @@ fn matched(parts: &Parts) -> &str {
 
 fn unreadable(status: StatusCode) -> Problem {
     if status == StatusCode::PAYLOAD_TOO_LARGE {
-        let detail = "A body is at most 2 MiB. Split a batch.";
+        let detail = "The body is too large: no operation takes more than 2 MiB. Split a batch.";
         return Problem::new(ProblemType::TooLarge, detail);
     }
     Problem::new(
@@ -500,10 +502,13 @@ fn no_credential() -> Problem {
     Problem::new(ProblemType::Unauthenticated, detail)
 }
 
-async fn look_up(method: &Method, headers: &HeaderMap, app: &App) -> Result<Caller, ApiError> {
+/// Tells the context who it is as soon as that is known, also when the workspace is refused.
+async fn look_up(parts: &Parts, app: &App) -> Result<Caller, ApiError> {
+    let (headers, context) = (&parts.headers, context(parts));
     let workspace = text_header(headers, TOPOS_WORKSPACE)?;
     if let Some(token) = token(headers)? {
         let caller = app.store.authenticate_token(token).await?;
+        context.set_caller(caller.attribution());
         if let Some(workspace) = workspace
             && !workspace.eq_ignore_ascii_case(caller.workspace_slug())
         {
@@ -512,21 +517,25 @@ async fn look_up(method: &Method, headers: &HeaderMap, app: &App) -> Result<Call
         }
         return Ok(caller);
     }
-    let secret = session::secret(method, headers)?.ok_or_else(no_credential)?;
+    let secret = session::secret(&parts.method, headers)?.ok_or_else(no_credential)?;
     let workspace = workspace.ok_or_else(|| {
         let detail = format!("A session is not of one workspace: name it in `{TOPOS_WORKSPACE}`.");
         Problem::new(ProblemType::MalformedRequest, detail)
     })?;
-    Ok(app.store.session_in(secret, workspace).await?)
+    let (session, caller) = app.store.session_in(secret, workspace).await?;
+    let caller = caller.ok_or_else(|| {
+        context.set_caller(session.attribution());
+        let detail = format!("You are not in a workspace \"{workspace}\".");
+        Problem::new(ProblemType::Forbidden, detail)
+    })?;
+    context.set_caller(caller.attribution());
+    Ok(caller)
 }
 
 async fn authenticate(parts: &Parts, app: &App) -> Result<Caller, ApiError> {
-    let caller = look_up(&parts.method, &parts.headers, app).await?;
-    if let Some(context) = parts.extensions.get::<RequestContext>() {
-        context.set_caller(caller.workspace().0, caller.credential());
-    }
+    let caller = look_up(parts, app).await?;
     limited(parts, &app.limiter, &caller.credential())?;
-    Ok(caller.in_request(request_id(parts)))
+    Ok(caller.in_request(context(parts).request_id))
 }
 
 /// Build an idempotency record; omits `fields` because it only shapes the response.

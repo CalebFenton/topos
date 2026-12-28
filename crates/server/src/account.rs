@@ -58,6 +58,7 @@ async fn sign_in(asked: Anonymous<SignIn>) -> HandlerResult {
     let store = &asked.app.store;
     let secret = store.sign_in(&asked.input).await?;
     let session = store.authenticate_session(&secret).await?;
+    asked.context.set_caller(session.attribution());
     let account = store.account(&session).await?;
     Ok(asked.reply(&account).with_cookie(cookie(&secret)))
 }

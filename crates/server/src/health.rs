@@ -20,6 +20,12 @@ pub fn document_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new().routes(routes!(document))
 }
 
+/// Commit that the server was built from, which the deploy build sets at compile time.
+pub const BUILD: &str = match option_env!("TOPOS_BUILD") {
+    Some(commit) => commit,
+    None => "dev",
+};
+
 #[derive(Serialize, ToSchema)]
 struct Health {
     /// `ok`: the process answers.
@@ -43,8 +49,7 @@ struct Readiness {
 async fn alive() -> Response {
     no_store(&Health {
         status: "ok",
-        // Set at compile time by the deploy build.
-        build: option_env!("TOPOS_BUILD").unwrap_or("dev"),
+        build: BUILD,
     })
 }
 

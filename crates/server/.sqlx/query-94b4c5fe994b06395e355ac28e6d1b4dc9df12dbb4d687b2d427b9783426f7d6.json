@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into telemetry.events (request_id, ordinal, workspace_id, user_id,\n               client_session, occurred_at, received_at, event_name, properties)\n             select * from unnest($1::uuid[], $2::int2[], $3::uuid[], $4::uuid[], $5::text[],\n               $6::timestamptz[], $7::timestamptz[], $8::text[], $9::jsonb[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Int2Array",
+        "UuidArray",
+        "UuidArray",
+        "TextArray",
+        "TimestamptzArray",
+        "TimestamptzArray",
+        "TextArray",
+        "JsonbArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "94b4c5fe994b06395e355ac28e6d1b4dc9df12dbb4d687b2d427b9783426f7d6"
+}

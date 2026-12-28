@@ -24,7 +24,8 @@ async fn without_a_database_only_health_answers() {
         Duration::from_secs(1),
     )
     .unwrap();
-    let app = topos_server::router(
+    // Nobody writes the telemetry, which no request notices.
+    let (app, _) = topos_server::router(
         store,
         world::model(),
         mail,
@@ -114,7 +115,7 @@ async fn what_no_handler_answers_is_a_problem_too(owner: PgPool) {
 
 /// Ends with the test, also when that fails: a server that lives on holds the output of the test
 /// open, and whoever reads that waits for ever.
-struct Running(Child);
+pub struct Running(pub Child);
 
 impl Drop for Running {
     fn drop(&mut self) {
@@ -124,7 +125,7 @@ impl Drop for Running {
     }
 }
 
-fn serve(
+pub fn serve(
     owner: &PgPool,
     seeded: &Server,
 ) -> (
@@ -239,7 +240,9 @@ async fn sigterm_ends_waits_and_finishes_writes(owner: PgPool) {
         .iter()
         .find(|line| line.contains("\"method\":\"POST\""))
         .unwrap();
-    assert!(line.contains("\"status\":201") && line.contains("\"route\":\"/api/v1/labels\""));
+    assert!(
+        line.contains("\"status_code\":201") && line.contains("\"http_route\":\"/api/v1/labels\"")
+    );
     let all = lines.join("\n");
     assert!(!all.contains(&agent.token) && !all.contains("written while") && !all.contains('@'));
 }

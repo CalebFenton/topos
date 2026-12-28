@@ -170,7 +170,7 @@ impl Server {
         let files = FilesDir::new();
         let disk = Disk::open(files.0.clone(), storage).unwrap();
         let (kept, stop) = (store.clone(), stopping.clone());
-        let app =
+        let (app, telemetry) =
             topos_server::router(kept, model(), mail.clone(), disk.clone(), limits, web, stop);
         let undocumented = Undocumented::default();
         let note = from_fn_with_state(undocumented.clone(), documented::note);
@@ -178,6 +178,7 @@ impl Server {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { listening.listen().await });
+        tokio::spawn(telemetry);
         tokio::spawn(
             axum::serve(listener, app)
                 .with_graceful_shutdown(stopping.clone().cancelled_owned())

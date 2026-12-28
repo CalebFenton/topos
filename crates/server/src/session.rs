@@ -1,4 +1,4 @@
-use std::net::IpAddr;
+use std::sync::Arc;
 
 use crate::store::Session;
 use axum::extract::{FromRequest, Request};
@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use topos_api::{Problem, ProblemType};
 
 use crate::App;
-use crate::middleware::{ApiError, limited, request_id};
+use crate::middleware::{ApiError, RequestContext, context, limited};
 use crate::request::{ApiResponse, input, text_header};
 
 /// `__Host-` restricts the cookie to HTTPS (or localhost) and this exact host.
@@ -18,6 +18,7 @@ const COOKIE: &str = "__Host-topos_session";
 pub struct Anonymous<B> {
     pub input: B,
     pub app: App,
+    pub context: Arc<RequestContext>,
     success: u16,
 }
 
@@ -48,14 +49,14 @@ impl<B: DeserializeOwned> FromRequest<App> for Anonymous<B> {
 
     async fn from_request(request: Request, app: &App) -> Result<Self, ApiError> {
         let (parts, body) = request.into_parts();
-        // Trust `X-Real-IP` from the reverse proxy; without one, all callers share one bucket.
-        let address = text_header(&parts.headers, "X-Real-IP")?;
-        let address = address.and_then(|text| text.parse::<IpAddr>().ok());
-        limited(&parts, &app.anonymous_limiter, &address)?;
+        let context = context(&parts).clone();
+        // Without an address, all callers share one bucket.
+        limited(&parts, &app.anonymous_limiter, &context.client_address)?;
         let input = input(&parts, body, app).await?;
         Ok(Self {
             input: input.value,
             app: app.clone(),
+            context,
             success: input.success,
         })
     }
@@ -75,11 +76,13 @@ impl<B: DeserializeOwned> FromRequest<App> for SignedIn<B> {
             None => return Err(Problem::new(ProblemType::Unauthenticated, "Sign in first.").into()),
         };
         let session = app.store.authenticate_session(secret).await?;
+        let context = context(&parts);
+        context.set_caller(session.attribution());
         limited(&parts, &app.limiter, &session.id())?;
         let input = input(&parts, body, app).await?;
         Ok(Self {
             input: input.value,
-            session: session.in_request(request_id(&parts)),
+            session: session.in_request(context.request_id),
             app: app.clone(),
             location: input.location,
             success: input.success,

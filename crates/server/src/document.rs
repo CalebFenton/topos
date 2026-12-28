@@ -13,14 +13,21 @@ use self::components::{
 };
 
 /// Mutations excluded from `Idempotency-Key` replay because responses contain secrets
-/// or post-commit side effects; natural uniqueness prevents duplicates.
-const NOT_KEPT: [&str; 3] = ["connectGitHub", "createInvitations", "createToken"];
-
-/// Mutations without `dryRun`: they do more than write to the database, or answer with a secret.
-const NOT_DRY: [&str; 4] = [
+/// or post-commit side effects (natural uniqueness prevents duplicates), or because they write no
+/// row of a workspace.
+const NOT_KEPT: [&str; 4] = [
     "connectGitHub",
     "createInvitations",
     "createToken",
+    "recordTelemetry",
+];
+
+/// Mutations without `dryRun`: they do more than write to the database, or answer with a secret.
+const NOT_DRY: [&str; 5] = [
+    "connectGitHub",
+    "createInvitations",
+    "createToken",
+    "recordTelemetry",
     "uploadFile",
 ];
 
@@ -53,10 +60,10 @@ pub fn finish(openapi: OpenApi) -> Value {
     document
 }
 
-/// Remove internal `/api/v1/sync/` endpoints from the published OpenAPI document.
+/// Remove what only the page of Topos calls from the published OpenAPI document.
 pub fn publish(mut document: Value) -> Value {
     if let Some(paths) = document["paths"].as_object_mut() {
-        paths.retain(|path, _| !path.starts_with("/api/v1/sync/"));
+        paths.retain(|path, _| !path.starts_with("/api/v1/sync/") && path != "/api/v1/telemetry");
     }
     document
 }

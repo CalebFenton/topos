@@ -28,6 +28,7 @@ mod status;
 pub mod store;
 mod sync;
 mod team;
+mod telemetry;
 mod token;
 mod user;
 mod view;
@@ -41,7 +42,7 @@ use std::sync::Arc;
 use crate::store::Store;
 use axum::Router;
 use axum::http::StatusCode;
-use axum::middleware::{from_fn, from_fn_with_state};
+use axum::middleware::from_fn_with_state;
 use governor::Quota;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -52,11 +53,12 @@ use uuid::Uuid;
 use crate::contract::Contract;
 pub use crate::disk::{Disk, StorageLimits};
 pub use crate::mail::Mail;
-use crate::middleware::RateLimiter;
+use crate::middleware::{Observer, RateLimiter};
 pub use crate::model::Model;
 pub use crate::notification::mail_unread;
 pub use crate::schedule::keep_time;
 pub use crate::search::read_issues;
+use crate::telemetry::Telemetry;
 
 #[derive(Clone)]
 pub struct App {
@@ -65,6 +67,7 @@ pub struct App {
     mail: Mail,
     contract: Arc<Contract>,
     disk: Disk,
+    telemetry: Telemetry,
     /// Per-token and per-session rate limiter.
     limiter: Arc<RateLimiter<Uuid>>,
     /// Per-IP rate limiter for unauthenticated requests.
@@ -189,6 +192,7 @@ fn api() -> OpenApiRouter<App> {
                 .merge(status::routes())
                 .merge(sync::routes())
                 .merge(team::routes())
+                .merge(telemetry::routes())
                 .merge(token::routes())
                 .merge(user::routes())
                 .merge(view::routes())
@@ -200,6 +204,8 @@ pub fn document() -> Value {
     document::publish(document::finish(api().into_openapi()))
 }
 
+/// The server, and the task that writes its telemetry. That one ends after the last request, when
+/// the router is gone and everything is written.
 pub fn router(
     store: Store,
     model: Model,
@@ -208,28 +214,36 @@ pub fn router(
     limits: Limits,
     web: &Path,
     stopping: CancellationToken,
-) -> Router {
+) -> (Router, impl Future<Output = ()> + Send + 'static) {
+    let (telemetry, queue) = Telemetry::new(telemetry::WAITING);
+    let writer = queue.write_to(store.clone());
     let (routes, openapi) = api().split_for_parts();
-    let app = App {
+    let observer = Observer {
+        contract: Arc::new(Contract::new(document::finish(openapi))),
+        telemetry: telemetry.clone(),
+    };
+    let state = App {
         store,
         model,
         mail,
         disk,
-        contract: Arc::new(Contract::new(document::finish(openapi))),
+        telemetry,
+        contract: observer.contract.clone(),
         limiter: Arc::new(limiter(
             Quota::per_second(limits.per_second).allow_burst(limits.burst),
         )),
         anonymous_limiter: Arc::new(limiter(Quota::per_minute(limits.sign_ins))),
         stopping,
     };
-    tokio::spawn(schedule::forget_callers(app.clone()));
+    tokio::spawn(schedule::forget_callers(state.clone()));
     let unknown = Router::new().fallback(async || StatusCode::NOT_FOUND);
-    routes
-        .route_layer(from_fn_with_state(app.clone(), middleware::negotiate))
-        .with_state(app)
+    let app = routes
+        .route_layer(from_fn_with_state(state.clone(), middleware::negotiate))
+        .with_state(state)
         .nest("/api", unknown)
         .merge(page::browser(web))
-        .layer(from_fn(middleware::wrap))
+        .layer(from_fn_with_state(observer, middleware::wrap));
+    (app, writer)
 }
 
 fn limiter<K: std::hash::Hash + Eq + Clone>(quota: Quota) -> RateLimiter<K> {

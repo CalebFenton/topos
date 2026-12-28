@@ -30,6 +30,7 @@ pub mod status;
 pub mod subscription;
 pub mod sync;
 pub mod team;
+pub mod telemetry;
 pub mod token;
 mod tx;
 pub mod user;
@@ -45,7 +46,7 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Connection as _, PgPool};
 use topos_api::WorkspaceId;
 
-pub use caller::{Admin, Caller, Person, Session};
+pub use caller::{Admin, Attribution, Caller, Person, Session};
 pub use change_notifier::{ChangeNotifier, ChangeSubscription};
 pub use error::Error;
 pub use tx::{Answer, Retry, Tx, WriteTx};

@@ -31,6 +31,7 @@ mod sign_in;
 mod sync;
 mod team;
 mod team_move;
+mod telemetry;
 mod token;
 mod trash;
 mod versions;

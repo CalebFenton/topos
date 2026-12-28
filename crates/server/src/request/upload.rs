@@ -77,7 +77,7 @@ impl<Q: DeserializeOwned + Send> FromRequest<App> for Upload<Q> {
                 app: app.clone(),
                 caller,
                 fields,
-                headers: parts.headers,
+                parts: Box::new(parts),
             },
             leave_out: &[],
         };

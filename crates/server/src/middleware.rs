@@ -1,6 +1,7 @@
 //! What every request passes on its way in and out: the request ID and the log line, panics, the
 //! `Accept` header, and problem documents.
 
+use std::net::IpAddr;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -21,6 +22,10 @@ use tracing::Instrument as _;
 use uuid::Uuid;
 
 use crate::App;
+use crate::contract::{Contract, Operation};
+use crate::request::text_header;
+use crate::store::Attribution;
+use crate::telemetry::{self, Row, Telemetry};
 
 /// Error response carrying a `Problem` formatted by `wrap`.
 #[derive(Clone, Debug)]
@@ -47,13 +52,17 @@ impl IntoResponse for ApiError {
     }
 }
 
-/// The ID of a request, and what its extractor finds out: who sent it, for the log, and how many
+/// What is known of a request before its answer. The extractor adds who sent it, and how many
 /// requests the caller has left.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct RequestContext {
-    request_id: Uuid,
-    caller: Arc<OnceLock<(Uuid, Uuid)>>,
-    quota: Arc<OnceLock<QuotaState>>,
+    pub request_id: Uuid,
+    /// From `X-Real-IP`, which the reverse proxy overwrites. `None` without a proxy.
+    pub client_address: Option<IpAddr>,
+    /// What the client calls its session: a claim, and no reason to trust it.
+    pub client_session: Option<String>,
+    caller: OnceLock<Attribution>,
+    quota: OnceLock<QuotaState>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -63,14 +72,30 @@ struct QuotaState {
 }
 
 impl RequestContext {
-    pub fn set_caller(&self, workspace: Uuid, credential: Uuid) {
-        let _ = self.caller.set((workspace, credential));
+    fn new(headers: &HeaderMap) -> Self {
+        let address = text_header(headers, "X-Real-IP").ok().flatten();
+        Self {
+            request_id: Uuid::now_v7(),
+            client_address: address.and_then(|address| address.parse().ok()),
+            client_session: telemetry::client_session(headers),
+            caller: OnceLock::new(),
+            quota: OnceLock::new(),
+        }
+    }
+
+    /// The first one stays: a long request that asks again is of the same caller.
+    pub fn set_caller(&self, caller: Attribution) {
+        let _ = self.caller.set(caller);
+    }
+
+    pub fn caller(&self) -> Option<&Attribution> {
+        self.caller.get()
     }
 }
 
-pub fn request_id(parts: &Parts) -> Option<Uuid> {
-    let context = parts.extensions.get::<RequestContext>();
-    context.map(|context| context.request_id)
+pub fn context(parts: &Parts) -> &Arc<RequestContext> {
+    let context = parts.extensions.get();
+    context.expect("every request passes `wrap`")
 }
 
 pub type RateLimiter<K> =
@@ -89,9 +114,7 @@ pub fn limited<K: std::hash::Hash + Eq + Clone>(
             (full.quota(), 0, Some(wait))
         }
     };
-    if let Some(context) = parts.extensions.get::<RequestContext>() {
-        let _ = context.quota.set(QuotaState { quota, remaining });
-    }
+    let _ = context(parts).quota.set(QuotaState { quota, remaining });
     match wait {
         None => Ok(()),
         Some(wait) => {
@@ -139,51 +162,55 @@ pub async fn negotiate(State(app): State<App>, request: Request, next: Next) -> 
     }
 }
 
-pub async fn wrap(mut request: Request, next: Next) -> Response {
+/// What `wrap` needs beside the request.
+#[derive(Clone)]
+pub struct Observer {
+    pub contract: Arc<Contract>,
+    pub telemetry: Telemetry,
+}
+
+pub async fn wrap(State(observer): State<Observer>, mut request: Request, next: Next) -> Response {
     let started = Instant::now();
-    let id = Uuid::now_v7();
-    let method = request.method().clone();
-    let route = request
-        .extensions()
-        .get::<MatchedPath>()
-        .map(|path| path.as_str().to_owned());
-    let context = RequestContext {
-        request_id: id,
-        caller: Arc::default(),
-        quota: Arc::default(),
-    };
+    let context = Arc::new(RequestContext::new(request.headers()));
     request.extensions_mut().insert(context.clone());
+    let id = context.request_id;
+    let route = request.extensions().get::<MatchedPath>();
+    let route = route.map(MatchedPath::as_str);
+    let operation = route.and_then(|route| observer.contract.find(request.method(), route));
+    let row = telemetry::received(&context, &request, route, operation.map(Operation::id));
 
     // Omit path, query, and body to avoid logging user content. The panic hook in `main` and every
     // other event of the request log inside the span, and so with its ID.
-    let span = tracing::info_span!("request", request_id = %id, %method, route);
+    let span =
+        tracing::info_span!("request", request_id = %id, method = row.method, http_route = route);
     let answered = AssertUnwindSafe(next.run(request)).catch_unwind();
     let answered = answered.instrument(span.clone()).await;
     let answered = answered.unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
-    let mut response = with_problem(answered, id);
+    let (mut response, problem) = with_problem(answered, id);
     let id_text = HeaderValue::from_str(&id.to_string()).expect("a UUID is a header value");
     response.headers_mut().insert("X-Request-Id", id_text);
     if let Some(quota) = context.quota.get() {
         quota.write(response.headers_mut());
     }
 
-    let (workspace, credential) = context.caller.get().copied().unzip();
-    tracing::info!(
-        parent: &span,
-        status = response.status().as_u16(),
-        ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        workspace = workspace.map(tracing::field::display),
-        credential = credential.map(tracing::field::display),
-        "request"
-    );
+    let took = started.elapsed();
+    let row = telemetry::answered(row, &context, &response, problem.as_ref(), took);
+    // Probes come every few seconds, and say nothing while all is well.
+    let is_probe = matches!(row.path.as_str(), "/health" | "/ready");
+    if !(is_probe && response.status().is_success()) {
+        telemetry::log(&span, &row);
+    }
+    if row.path == "/api" || row.path.starts_with("/api/") {
+        observer.telemetry.send(Row::Request(Box::new(row)));
+    }
     response
 }
 
 /// Format every 4xx and 5xx response (including Axum rejections) as `application/problem+json`.
-fn with_problem(mut response: Response, id: Uuid) -> Response {
+fn with_problem(mut response: Response, id: Uuid) -> (Response, Option<Problem>) {
     let status = response.status();
     if !status.is_client_error() && !status.is_server_error() {
-        return response;
+        return (response, None);
     }
     let mut problem = match response.extensions_mut().remove::<ApiError>() {
         Some(ApiError(problem)) => problem,
@@ -206,7 +233,7 @@ fn with_problem(mut response: Response, id: Uuid) -> Response {
         parts.headers.insert(header::RETRY_AFTER, seconds.into());
     }
     let body = serde_json::to_vec(&problem).expect("a problem serializes to JSON");
-    Response::from_parts(parts, Body::from(body))
+    (Response::from_parts(parts, Body::from(body)), Some(problem))
 }
 
 fn of_status(status: StatusCode) -> Problem {
@@ -276,9 +303,14 @@ mod tests {
         let log = Log::default();
         let subscriber = tracing_subscriber::fmt().json().with_writer(log.clone());
         let _guard = tracing::subscriber::set_default(subscriber.finish());
+        let (telemetry, _queue) = Telemetry::new(1);
+        let observer = Observer {
+            contract: Arc::new(Contract::new(Value::Null)),
+            telemetry,
+        };
         let app = Router::new()
             .fallback(fail)
-            .layer(middleware::from_fn(wrap));
+            .layer(middleware::from_fn_with_state(observer, wrap));
         for _ in 0..2 {
             let request = Request::get("/").body(Body::empty()).unwrap();
             let response = app.clone().oneshot(request).await.unwrap();

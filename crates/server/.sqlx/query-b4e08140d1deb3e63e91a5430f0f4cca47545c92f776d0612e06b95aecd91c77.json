@@ -1,0 +1,39 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into telemetry.requests (\n               build, id, started_at, method, http_route, operation_id, path, query, status_code,\n               duration_ms, response_bytes, seq, replayed, problem_type, problem_detail,\n               workspace_id, user_id, credential_id, credential_kind, client_name, client_surface,\n               client_command, user_agent, client_session, client_address, problem_fields)\n             select $1, id, started_at, method, http_route, operation_id, path, query, status_code,\n               duration_ms, response_bytes, seq, replayed, problem_type, problem_detail,\n               workspace_id, user_id, credential_id, credential_kind, client_name, client_surface,\n               client_command, user_agent, client_session, client_address::inet,\n               case when problem_fields is not null\n                 then array(select jsonb_array_elements_text(problem_fields)) end\n             from unnest(\n               $2::uuid[], $3::timestamptz[], $4::text[], $5::text[], $6::text[], $7::text[],\n               $8::text[], $9::int2[], $10::int4[], $11::int8[], $12::int8[], $13::bool[],\n               $14::text[], $15::text[], $16::uuid[], $17::uuid[], $18::uuid[], $19::text[],\n               $20::text[], $21::text[], $22::text[], $23::text[], $24::text[], $25::text[],\n               $26::jsonb[]) as r(\n               id, started_at, method, http_route, operation_id, path, query, status_code,\n               duration_ms, response_bytes, seq, replayed, problem_type, problem_detail,\n               workspace_id, user_id, credential_id, credential_kind, client_name, client_surface,\n               client_command, user_agent, client_session, client_address, problem_fields)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "UuidArray",
+        "TimestamptzArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "Int2Array",
+        "Int4Array",
+        "Int8Array",
+        "Int8Array",
+        "BoolArray",
+        "TextArray",
+        "TextArray",
+        "UuidArray",
+        "UuidArray",
+        "UuidArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "JsonbArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b4e08140d1deb3e63e91a5430f0f4cca47545c92f776d0612e06b95aecd91c77"
+}

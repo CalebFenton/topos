@@ -62,19 +62,28 @@ const CONSTRAINTS: [(&str, &str); 3] = [
     ("uq_", "UNIQUE "),
 ];
 
+/// `telemetry` has what is the operator's and of no workspace.
+const SCHEMAS: [&str; 2] = ["public", "telemetry"];
+
 /// The rules that a schema breaks.
 fn faults(statements: &[String]) -> Vec<String> {
     let mut wrong = Vec::new();
     for keyword in CREATES {
-        let elsewhere = after(statements, keyword).filter(|rest| !rest.starts_with("public."));
+        let elsewhere = after(statements, keyword).filter(|rest| {
+            let schema = rest.split_once('.').map(|(schema, _)| schema);
+            !schema.is_some_and(|schema| SCHEMAS.contains(&schema))
+        });
         wrong.extend(elsewhere.map(|rest| {
             let name = rest.split_whitespace().next().unwrap_or_default();
-            format!("{name} is not in `public`")
+            format!("{name} is in none of {SCHEMAS:?}")
         }));
     }
     for statement in statements {
         let start = statement.lines().next().unwrap_or_default();
-        let sets_path = statement.contains("SET search_path TO 'public', 'pg_temp'");
+        let sets_path = SCHEMAS.iter().any(|schema| {
+            start.starts_with(&format!("CREATE FUNCTION {schema}."))
+                && statement.contains(&format!("SET search_path TO '{schema}', 'pg_temp'"))
+        });
         if statement.contains("SECURITY DEFINER") && !sets_path {
             wrong.push(format!("{start}: `security definer` without `search_path`"));
         }
@@ -129,9 +138,16 @@ fn a_body_with_empty_lines_is_of_one_statement() {
 #[test]
 fn a_fault_in_the_schema_is_found() {
     for (sql, fault) in [
-        ("CREATE UNLOGGED TABLE private.t (", "private.t is not"),
-        ("CREATE MATERIALIZED VIEW private.v AS", "private.v is not"),
-        ("CREATE DOMAIN private.d AS text", "private.d is not"),
+        ("CREATE UNLOGGED TABLE private.t (", "private.t is in none"),
+        (
+            "CREATE MATERIALIZED VIEW private.v AS",
+            "private.v is in none",
+        ),
+        ("CREATE DOMAIN private.d AS text", "private.d is in none"),
+        (
+            "CREATE FUNCTION telemetry.f() SECURITY DEFINER SET search_path TO 'public', 'pg_temp'",
+            "CREATE FUNCTION telemetry.f()",
+        ),
         ("ADD CONSTRAINT chk_t FOREIGN KEY (a)", "the name of chk_t"),
         ("ADD CONSTRAINT fk_t CHECK ((a > 0))", "the name of fk_t"),
         ("ADD CONSTRAINT t_a_key UNIQUE (a)", "the name of t_a_key"),

@@ -199,7 +199,7 @@ async fn create_token(options: CreateToken) -> anyhow::Result<()> {
 /// Timeout per database operation.
 const STATEMENT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Grace period for in-flight requests and mail after SIGTERM.
+/// Grace period for in-flight requests, mail, and telemetry after SIGTERM.
 const DRAIN: Duration = Duration::from_secs(10);
 
 async fn serve(options: Serve) -> anyhow::Result<()> {
@@ -240,7 +240,9 @@ async fn serve(options: Serve) -> anyhow::Result<()> {
     background.start("the reading for the search", reading);
     let limits = Limits::default();
     let web = &options.web_dir;
-    let app = topos_server::router(store, model, mail, disk, limits, web, stopping.clone());
+    let (app, telemetry) =
+        topos_server::router(store, model, mail, disk, limits, web, stopping.clone());
+    background.start("the writing of telemetry", telemetry);
     let listener = TcpListener::bind(options.listen)
         .await
         .with_context(|| format!("listening on {}", options.listen))?;
@@ -310,7 +312,7 @@ async fn run(
         anyhow::Ok(served?)
     });
     let ended = ended.await.unwrap_or_else(|_| {
-        tracing::warn!("a request or a mail was still open after {DRAIN:?}");
+        tracing::warn!("a request, a mail or telemetry was still open after {DRAIN:?}");
         Ok(())
     });
     failure.map_or(ended, Err)

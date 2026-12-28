@@ -53,9 +53,9 @@ impl Caller {
 
     /// Logs the changes of this caller under the request with this `X-Request-Id`.
     #[must_use]
-    pub fn in_request(self, id: Option<Uuid>) -> Self {
+    pub fn in_request(self, id: Uuid) -> Self {
         Self {
-            request_id: id,
+            request_id: Some(id),
             ..self
         }
     }
@@ -70,6 +70,28 @@ impl Caller {
 
     pub fn credential(&self) -> Uuid {
         self.credential
+    }
+
+    pub fn user(&self) -> Option<UserId> {
+        self.user
+    }
+
+    /// Of a caller that sent a request, where one without a user is GitHub.
+    pub fn attribution(&self) -> Attribution {
+        let (credential_kind, client_name) = match (self.user, self.token) {
+            (None, _) => ("github", "github"),
+            (Some(_), None) => ("session", BROWSER),
+            (Some(_), Some(TokenKind::Person)) => ("person", self.client.as_str()),
+            (Some(_), Some(TokenKind::Agent)) => ("agent", self.client.as_str()),
+            (Some(_), Some(TokenKind::ReadOnly)) => ("read_only", self.client.as_str()),
+        };
+        Attribution {
+            workspace_id: Some(self.workspace.0),
+            user_id: self.user.map(|user| user.0),
+            credential_id: self.user.map(|_| self.credential),
+            credential_kind,
+            client_name: client_name.to_owned(),
+        }
     }
 
     /// Checks write permission early, before reading the request body.
@@ -92,6 +114,17 @@ impl Caller {
     }
 }
 
+/// Who sent a request, for the log and for `telemetry.requests`.
+#[derive(Clone, Debug)]
+pub struct Attribution {
+    /// `None` for a session outside a workspace.
+    pub workspace_id: Option<Uuid>,
+    pub user_id: Option<Uuid>,
+    pub credential_id: Option<Uuid>,
+    pub credential_kind: &'static str,
+    pub client_name: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct Session {
     pub(super) id: Uuid,
@@ -105,11 +138,21 @@ impl Session {
         self.id
     }
 
+    pub fn attribution(&self) -> Attribution {
+        Attribution {
+            workspace_id: None,
+            user_id: Some(self.user.0),
+            credential_id: Some(self.id),
+            credential_kind: "session",
+            client_name: BROWSER.to_owned(),
+        }
+    }
+
     /// As `Caller::in_request`, for the workspaces that the person joins.
     #[must_use]
-    pub fn in_request(self, id: Option<Uuid>) -> Self {
+    pub fn in_request(self, id: Uuid) -> Self {
         Self {
-            request_id: id,
+            request_id: Some(id),
             ..self
         }
     }
@@ -178,14 +221,16 @@ impl Store {
         Ok(self.session(secret, None).await?.0)
     }
 
-    /// Returns the same error whether the workspace is missing or the user is not a member.
-    pub async fn session_in(&self, secret: &str, workspace: &str) -> Result<Caller, Error> {
+    /// Also the caller in `workspace`: `None` when it is missing and when the user is not a member,
+    /// which nobody is told apart.
+    pub async fn session_in(
+        &self,
+        secret: &str,
+        workspace: &str,
+    ) -> Result<(Session, Option<Caller>), Error> {
         let (session, place) = self.session(secret, Some(workspace)).await?;
-        let (workspace, workspace_slug, role) = place.ok_or_else(|| {
-            let detail = format!("You are not in a workspace \"{workspace}\".");
-            Problem::new(ProblemType::Forbidden, detail)
-        })?;
-        Ok(session.caller(workspace, workspace_slug, Some(role)))
+        let caller = place.map(|(id, slug, role)| session.caller(id, slug, Some(role)));
+        Ok((session, caller))
     }
 
     async fn session(

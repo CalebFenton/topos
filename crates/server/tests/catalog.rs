@@ -1,6 +1,9 @@
 //! Schema invariant tests enforcing RLS, cross-workspace FK isolation, and
 //! change-log triggers.
 
+#[path = "catalog/roles.rs"]
+mod roles;
+
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool, Row as _};
 use topos_api::{IssueRow, Parts};
@@ -105,16 +108,18 @@ async fn every_table_has_the_shape_that_keeps_workspaces_apart(owner: PgPool) {
         "tables without a policy: call enable_workspace_rls",
     );
 
-    // Multiple permissive policies are OR'd in Postgres, so each table must have only this one.
+    // Multiple permissive policies are OR'd in Postgres, so each table must have only this one for
+    // the server. `roles::the_analyst_reads_only_what_has_no_secret` checks those of the analyst.
     // The one of `users` has no condition on the workspace, because that of `members` holds in it.
     let other_policies = names(
         &owner,
         "select concat_ws(' ', tablename, permissive, cmd, roles,
                           regexp_replace(qual, '\\s+', ' ', 'g'), with_check)
          from pg_policies
-         where permissive <> 'PERMISSIVE' or cmd <> 'ALL' or roles <> '{public}'
+         where policyname <> 'analyst_reads' and (
+           permissive <> 'PERMISSIVE' or cmd <> 'ALL' or roles <> '{public}'
            or with_check is not null
-           or qual <> '(workspace_id = ( SELECT current_workspace() AS current_workspace))'",
+           or qual <> '(workspace_id = ( SELECT current_workspace() AS current_workspace))')",
     );
     assert_exactly(
         other_policies.await,
@@ -295,65 +300,6 @@ async fn every_rls_key_column_has_a_leakproof_equality(owner: PgPool) {
          where not p.proleakproof",
     );
     assert_exactly(leaky.await, &[], "key columns that leak");
-}
-
-/// What a request may do as the owner, which no policy binds.
-const RUNS_AS_THE_OWNER: [&str; 11] = [
-    "authenticate_session",
-    "authenticate_token",
-    "github_secret",
-    "invalidate_stale_model_embeddings",
-    "list_user_workspaces",
-    "list_workspaces",
-    "request_code",
-    "search_issue_text",
-    "sign_in",
-    "sign_out",
-    "workspaces_needing_embeddings",
-];
-
-#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn security_definer_functions_and_role_acls_are_locked_down(owner: PgPool) {
-    let definers = "select proname::text from pg_proc
-         where pronamespace = 'public'::regnamespace and prosecdef order by 1";
-    assert_eq!(names(&owner, definers).await, RUNS_AS_THE_OWNER);
-
-    // A caller's own `search_path` could put another table in the place of the one it reads.
-    let loose = names(
-        &owner,
-        "select proname::text from pg_proc
-         where pronamespace = 'public'::regnamespace and prosecdef and (
-           proowner <> 'postgres'::regrole
-           or proconfig is distinct from '{\"search_path=public, pg_temp\"}'
-           or proacl is null
-           or exists (select from aclexplode(proacl)
-                      where grantee not in (proowner, 'topos_app'::regrole)))",
-    );
-    assert_exactly(loose.await, &[], "functions of the owner that are open");
-
-    let powers = names(
-        &owner,
-        "select rolname::text from pg_roles where rolname = 'topos_app' and (
-           rolsuper or rolbypassrls or rolcreaterole or rolcreatedb or rolreplication
-           or exists (select from pg_auth_members where member = pg_roles.oid))
-         union all
-         select relname::text from pg_class
-         where relnamespace = 'public'::regnamespace and relowner = 'topos_app'::regrole
-         union all
-         -- No policy binds a `truncate`.
-         select c.relname || ': ' || privilege from pg_class c
-         cross join unnest('{select,insert,update,delete,truncate}'::text[]) privilege
-         where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm')
-           and has_table_privilege('topos_app', c.oid, privilege)
-           and (privilege = 'truncate' or case c.relname
-             when 'sessions' then true
-             when 'sign_in_codes' then true
-             when 'users' then privilege <> 'select'
-             when '_sqlx_migrations' then privilege <> 'select'
-             when 'workspaces' then privilege in ('insert', 'delete')
-             else false end)",
-    );
-    assert_exactly(powers.await, &[], "what `topos_app` has too much of");
 }
 
 /// `issues` is read with `to_json` and written with `jsonb_populate_recordset`: a column that

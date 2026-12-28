@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select telemetry.prune()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "prune",
+        "type_info": "Void",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "caae6ee6fc33a30d8996266a1145814d9be3e05624994eda43f67d06ea2a00d8"
+}
