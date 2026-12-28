@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Moves a dump of the schema before 0001_initial_schema.sql into a database that
+# `topos-server migrate` has just made and that has no workspace yet
+# (scripts/migrate-legacy.sql). It changes nothing else, so the database that the
+# dump is of stays as it is.
+#   scripts/migrate-legacy-dump DUMP_FILE TARGET_DB
+# TOPOS_POSTGRES is what runs a command beside Postgres. It is this checkout's when
+# left out, and for production: TOPOS_POSTGRES='scripts/production compose exec -T postgres'
+set -euo pipefail
+[[ $# == 2 ]] || {
+  sed -n '2,/^# TOPOS_POSTGRES/s/^# \{0,1\}//p' "$0" >&2
+  exit 2
+}
+dump=$(realpath "$1")
+target=$2
+cd "$(dirname "$0")/.."
+read -ra postgres <<<"${TOPOS_POSTGRES:-docker compose exec -T postgres}"
+psql() { "${postgres[@]}" psql -qXU postgres -v ON_ERROR_STOP=1 "$@"; }
+legacy=topos_legacy_tmp
+
+psql -c "drop database if exists $legacy with (force)" -c "create database $legacy"
+trap 'psql -c "drop database if exists $legacy with (force)"' EXIT
+"${postgres[@]}" pg_restore --exit-on-error -U postgres -d "$legacy" <"$dump"
+version=$(psql -d "$legacy" -tAc 'select max(version) from _sqlx_migrations')
+[[ $version == 20261227230000 ]] || {
+  echo "The dump has the migration $version last, not 20261227230000." >&2
+  exit 1
+}
+# Only the tables and their type: `public` has the extension `vector` too.
+psql -d "$legacy" --single-transaction <<'END'
+create schema legacy;
+do $$
+declare name regclass;
+begin
+  for name in select oid from pg_class
+    where relnamespace = 'public'::regnamespace and relkind = 'r' and relname <> '_sqlx_migrations'
+  loop
+    execute format('alter table %s set schema legacy', name);
+  end loop;
+end
+$$;
+alter type public.priority set schema legacy;
+END
+# Without the triggers, policies and indexes: they need functions that the target
+# does not have.
+"${postgres[@]}" pg_dump -U postgres -d "$legacy" --schema=legacy --section=pre-data --section=data \
+  --no-owner --no-acl | psql -d "$target" --single-transaction >/dev/null
+psql -d "$target" <scripts/migrate-legacy.sql >/dev/null
