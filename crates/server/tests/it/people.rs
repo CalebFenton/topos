@@ -306,25 +306,23 @@ async fn a_username_from_before_stays_with_its_user(owner: PgPool) {
     assert_eq!(other.get("/me").await["user"], "ann2");
 }
 
-#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn an_admin_who_is_demoted_while_a_write_waits_does_not_get_it(owner: PgPool) {
-    let server = Server::start(owner).await;
-    let (_, caleb) = acme(&server).await;
-    // The write has passed as an admin's when it comes to the lock.
+/// The answer to a write that has passed as a member's, and comes to the lock of the workspace
+/// while `change` to the members waits there for its commit.
+async fn written_after(
+    server: &Server,
+    change: &'static str,
+    write: impl Future<Output = Result<Value, Problem>> + Send + 'static,
+) -> Result<Value, Problem> {
     let mut lock = server.owner.begin().await.unwrap();
     sqlx::raw_sql(
         "set local session_replication_role = replica;
-         select from workspaces for update;
-         update members set role = 'member'",
+         select from workspaces for update",
     )
     .execute(&mut *lock)
     .await
     .unwrap();
-    let rename = tokio::spawn({
-        let caleb = caleb.clone();
-        let name = json!({ "name": "Renamed" });
-        async move { caleb.request(Method::Patch, "/workspace", name).await }
-    });
+    sqlx::query(change).execute(&mut *lock).await.unwrap();
+    let write = tokio::spawn(write);
     let waiting = "select exists (select from pg_stat_activity
                    where datname = current_database() and wait_event_type = 'Lock')";
     let mut tries = world::TRIES;
@@ -333,15 +331,62 @@ async fn an_admin_who_is_demoted_while_a_write_waits_does_not_get_it(owner: PgPo
         .await
         .unwrap()
     {
-        assert!(!rename.is_finished() && tries > 0, "it never waited");
+        assert!(!write.is_finished() && tries > 0, "it never waited");
         tries -= 1;
         tokio::time::sleep(world::LOOK).await;
     }
     lock.commit().await.unwrap();
+    write.await.unwrap()
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn an_admin_who_is_demoted_while_a_write_waits_does_not_get_it(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let (_, caleb) = acme(&server).await;
+    let rename = {
+        let caleb = caleb.clone();
+        let name = json!({ "name": "Renamed" });
+        async move { caleb.request(Method::Patch, "/workspace", name).await }
+    };
+    let renamed = written_after(&server, "update members set role = 'member'", rename).await;
     assert_eq!(
-        rename.await.unwrap().unwrap_err().r#type,
+        renamed.unwrap_err().r#type,
         ProblemType::Forbidden,
         "the role from before the lock counted"
     );
     assert_eq!(caleb.get("/workspace").await["name"], "acme");
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_member_who_is_removed_while_a_write_waits_does_not_get_it(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let (agent, caleb) = acme(&server).await;
+    agent.issues(["One"]).await;
+    let ann = caleb.invite(&server, ANN, "member").await;
+    let head = agent.head().await;
+    for (path, new) in [
+        ("/issues", json!({ "team": "ENG", "title": "Hers" })),
+        ("/issues/ENG-1/comments", json!({ "body": "Hers" })),
+        ("/labels", json!({ "name": "hers" })),
+    ] {
+        let write = {
+            let ann = ann.clone();
+            async move { ann.request(Method::Post, path, new).await }
+        };
+        let removed = "update members set removed_at = now() where username = 'ann'";
+        let written = written_after(&server, removed, write).await;
+        assert_eq!(
+            written.unwrap_err().r#type,
+            ProblemType::Forbidden,
+            "{path}"
+        );
+        sqlx::raw_sql(
+            "begin; set local session_replication_role = replica;
+             update members set removed_at = null; commit",
+        )
+        .execute(&server.owner)
+        .await
+        .unwrap();
+    }
+    assert_eq!(agent.head().await, head);
 }

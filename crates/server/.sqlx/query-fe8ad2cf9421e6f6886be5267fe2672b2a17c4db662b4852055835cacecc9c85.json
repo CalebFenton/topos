@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select user_id as \"user: UserId\", username from usernames",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user: UserId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "usernames",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "username",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usernames",
+            "name": "username"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "fe8ad2cf9421e6f6886be5267fe2672b2a17c4db662b4852055835cacecc9c85"
+}

@@ -1,0 +1,98 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select c.id as \"id: CycleId\", t.key as team, c.number, c.state as \"state: CycleState\",\n                  c.starts_on, c.ends_on, c.progress as \"progress: Json<ProgressColumn>\"\n           from cycles c join teams t on t.id = c.team_id order by t.key, c.number",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: CycleId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "cycles",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "team",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "cycles",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "state: CycleState",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "cycles",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "starts_on",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "cycles",
+            "name": "starts_on"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "ends_on",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "cycles",
+            "name": "ends_on"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "progress: Json<ProgressColumn>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "cycles",
+            "name": "progress"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "10780d567712d42ef26ed8c5f1093ee59796d33fc2f4ab5a44a3252da2c2d152"
+}

@@ -43,7 +43,6 @@ pub struct WriteTx {
     pub(super) now: Timestamp,
     /// When true (erasure of old trash), child-object changes do not bump `issues.updated_at`.
     pub(super) keeps_times: bool,
-    pub(super) member: bool,
     recorded: Vec<Recorded>,
     /// Members whose unlogged per-user rows (favorites, notifications) changed.
     own: Vec<UserId>,
@@ -193,7 +192,7 @@ impl WriteTx {
         public_url: Arc<str>,
         names: Option<NamesCache>,
         retry: Option<Retry>,
-    ) -> sqlx::Result<Self> {
+    ) -> Result<Self, Error> {
         let workspace = caller.workspace;
         let db = begin(
             pool,
@@ -213,10 +212,12 @@ impl WriteTx {
         // Separate statement from `FOR NO KEY UPDATE`: under READ COMMITTED,
         // the locking statement still sees pre-wait rows for other tables.
         // Reads `clock_timestamp()` under the lock so timestamps follow commit
-        // order, and prunes idempotency keys older than 24 hours.
+        // order, and prunes idempotency keys older than 24 hours. Names the workspace
+        // for the operator, who writes as the owner and whom no policy binds.
         let row = sqlx::query!(
             r#"with expired as (
-                 delete from idempotency_keys where created_at < now() - interval '24 hours'
+                 delete from idempotency_keys
+                 where workspace_id = $1 and created_at < now() - interval '24 hours'
                )
                select clock_timestamp() as "now!", w.seq as "seq?", w.names_seq as "names_seq?",
                       k.request_hash as "request_hash?",
@@ -241,8 +242,13 @@ impl WriteTx {
             cache,
             may_fill: false,
         });
-        // Read again under the lock, in case the role changed while waiting for it.
+        // Read again under the lock, in case the role changed while waiting for it, or the
+        // member left. A person who joins came without a role.
         if tx.caller.user.is_some() {
+            if tx.caller.role.is_some() && row.role.is_none() {
+                let detail = "You are no longer in this workspace.";
+                return Err(Problem::new(ProblemType::Forbidden, detail).into());
+            }
             tx.caller.role = row.role;
         }
         let first = match (row.request_hash, row.status, row.body, row.first_seq) {
@@ -261,7 +267,6 @@ impl WriteTx {
             tx,
             now: row.now.to_jiff(),
             keeps_times: false,
-            member: row.role.is_some(),
             recorded: Vec::new(),
             own: Vec::new(),
             retry,

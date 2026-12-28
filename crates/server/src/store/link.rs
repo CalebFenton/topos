@@ -95,8 +95,11 @@ pub async fn create(tx: &mut WriteTx, issue: &Ref, new: NewLink) -> Result<Link,
         "insert into links (id, issue_id, url, site, title,
                             created_by_user_id, created_by_is_agent, created_by_client, created_at)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         on conflict (workspace_id, issue_id, url) do update
-           set title = case when $10 then excluded.title else links.title end",
+         on conflict (workspace_id, issue_id, url) do update set title = excluded.title
+           -- Only a title that changes what the link shows, so that every write has a log row.
+           where $10 and (
+             select coalesce(links.title, p.title) is distinct from coalesce(excluded.title, p.title)
+             from (select) one left join pull_requests p on p.url = links.url)",
         LinkId::new().0,
         id.0,
         url.as_str(),

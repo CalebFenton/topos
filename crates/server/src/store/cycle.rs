@@ -22,7 +22,7 @@ use crate::store::tx::{Tx, WriteTx};
 use crate::store::{Error, Store, issue, names};
 
 /// `teams.cycles`: a name of the API can change without a change of what is stored.
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ScheduleColumn {
     weeks: u8,
@@ -51,7 +51,7 @@ impl From<ScheduleColumn> for CycleSchedule {
 }
 
 /// `cycles.progress`, as `ScheduleColumn`.
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ProgressColumn {
     backlog: i64,

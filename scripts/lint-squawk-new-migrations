@@ -3,14 +3,25 @@
 # have. One that it has cannot change (scripts/migrations-append-only), so a new
 # rule of squawk would find what nobody can mend. A migration that breaks a rule
 # on purpose says why above the statement: `-- squawk-ignore <rule>`.
+# sqlx runs a migration in a transaction, unless it starts with
+# `-- no-transaction`: squawk is told which of the two each one is.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 git rev-parse --verify --quiet 'origin/master^{commit}' >/dev/null || {
   echo 'origin/master is missing: git fetch origin master' >&2
   exit 1
 }
-new=()
+within=() without=()
 for migration in "$@"; do
-  git cat-file -e "origin/master:$migration" 2>/dev/null || new+=("$migration")
+  if git cat-file -e "origin/master:$migration" 2>/dev/null; then
+    continue
+  elif [[ $(head -c 17 -- "$migration") == '-- no-transaction' ]]; then
+    without+=("$migration")
+  else
+    within+=("$migration")
+  fi
 done
-[[ ${#new[@]} == 0 ]] || exec squawk "${new[@]}"
+status=0
+[[ ${#within[@]} == 0 ]] || squawk --assume-in-transaction "${within[@]}" || status=$?
+[[ ${#without[@]} == 0 ]] || squawk --no-assume-in-transaction "${without[@]}" || status=$?
+exit $status

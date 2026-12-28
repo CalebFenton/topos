@@ -262,12 +262,12 @@ impl WriteTx {
                  it in Topos.",
             );
         }
-        match self.caller.user.filter(|_| self.member) {
+        match self.caller.user.filter(|_| self.caller.role.is_some()) {
             Some(id) => Ok(Person {
                 id,
                 admin: self.caller.admin(),
             }),
-            None => forbidden("You are no longer in this workspace."),
+            None => forbidden("This is for a member of the workspace."),
         }
     }
 
@@ -277,7 +277,7 @@ impl WriteTx {
 
     /// Unlike `admin`, true for the agents of an admin: they move issues from another tracker.
     pub(super) fn may_number_issues(&self) -> Result<(), Problem> {
-        if self.member && self.caller.role == Some(Role::Admin) {
+        if self.caller.user.is_some() && self.caller.role == Some(Role::Admin) {
             return Ok(());
         }
         let detail = "Only an admin or an agent of one sets the `number` of a new issue. Leave it \

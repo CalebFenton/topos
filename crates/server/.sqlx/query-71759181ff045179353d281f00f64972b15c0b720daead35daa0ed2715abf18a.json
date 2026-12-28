@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select team_id as \"team: TeamId\", key from team_keys",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "team: TeamId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "team_keys",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_keys",
+            "name": "key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "71759181ff045179353d281f00f64972b15c0b720daead35daa0ed2715abf18a"
+}

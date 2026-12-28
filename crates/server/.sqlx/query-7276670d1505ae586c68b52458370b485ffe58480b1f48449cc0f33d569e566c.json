@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "with expired as (\n                 delete from idempotency_keys where created_at < now() - interval '24 hours'\n               )\n               select clock_timestamp() as \"now!\", w.seq as \"seq?\", w.names_seq as \"names_seq?\",\n                      k.request_hash as \"request_hash?\",\n                      k.status as \"status?\", k.body as \"body?\", k.seq as \"first_seq?\",\n                      m.role as \"role?: Role\"\n               from (select) one\n               left join workspaces w on w.id = $1\n               left join members m on m.id = $4 and m.removed_at is null\n               left join idempotency_keys k on k.credential_id = $2 and k.key = $3\n                 and k.created_at >= now() - interval '24 hours'",
+  "query": "with expired as (\n                 delete from idempotency_keys\n                 where workspace_id = $1 and created_at < now() - interval '24 hours'\n               )\n               select clock_timestamp() as \"now!\", w.seq as \"seq?\", w.names_seq as \"names_seq?\",\n                      k.request_hash as \"request_hash?\",\n                      k.status as \"status?\", k.body as \"body?\", k.seq as \"first_seq?\",\n                      m.role as \"role?: Role\"\n               from (select) one\n               left join workspaces w on w.id = $1\n               left join members m on m.id = $4 and m.removed_at is null\n               left join idempotency_keys k on k.credential_id = $2 and k.key = $3\n                 and k.created_at >= now() - interval '24 hours'",
   "describe": {
     "columns": [
       {
@@ -106,5 +106,5 @@
       true
     ]
   },
-  "hash": "d31d6d1884ed4c62684efd8170b11c46cd1d4bfa79f3b335499b07dbe4dadae6"
+  "hash": "7276670d1505ae586c68b52458370b485ffe58480b1f48449cc0f33d569e566c"
 }

@@ -259,7 +259,7 @@ CREATE TABLE public.issues (
     read_by_user_id uuid,
     read_at timestamp with time zone,
     read_current boolean DEFAULT false NOT NULL,
-    CONSTRAINT chk_issues_description CHECK ((description <> ''::text)),
+    CONSTRAINT chk_issues_description CHECK ((description ~ '\S'::text)),
     CONSTRAINT chk_issues_estimate CHECK (((estimate >= 0) AND (estimate <= 1000))),
     CONSTRAINT chk_issues_milestone_id CHECK (((milestone_id IS NULL) OR (project_id IS NOT NULL))),
     CONSTRAINT chk_issues_parent_id CHECK ((parent_id <> id)),
@@ -301,11 +301,11 @@ CREATE FUNCTION public.followers_of(issue uuid) RETURNS TABLE(user_id uuid)
          UNION
           SELECT s.user_id
             FROM public.subscriptions s
-           WHERE ((s.issue_id = i.id) AND s.follows)) f)
-      JOIN public.members m ON (((m.id = f.id) AND (m.removed_at IS NULL))))
+           WHERE ((s.workspace_id = i.workspace_id) AND (s.issue_id = i.id) AND s.follows)) f)
+      JOIN public.members m ON (((m.workspace_id = i.workspace_id) AND (m.id = f.id) AND (m.removed_at IS NULL))))
    WHERE ((i.id = followers_of.issue) AND (NOT (EXISTS ( SELECT
             FROM public.subscriptions s
-           WHERE ((s.issue_id = i.id) AND (s.user_id = f.id) AND (NOT s.follows))))));
+           WHERE ((s.workspace_id = i.workspace_id) AND (s.issue_id = i.id) AND (s.user_id = f.id) AND (NOT s.follows))))));
 END;
 
 
@@ -384,25 +384,6 @@ END;
 ALTER FUNCTION public.invalidate_stale_model_embeddings(today text) OWNER TO postgres;
 
 --
--- Name: keep_comment_files(); Type: FUNCTION; Schema: public; Owner: postgres
---
-
-CREATE FUNCTION public.keep_comment_files() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-begin
-  insert into file_uses (workspace_id, file_id, comment_id)
-    select new.workspace_id, named, new.id
-    from referenced_file_ids(new.workspace_id, new.body) named
-    on conflict do nothing;
-  return null;
-end
-$$;
-
-
-ALTER FUNCTION public.keep_comment_files() OWNER TO postgres;
-
---
 -- Name: keep_comment_passages(); Type: FUNCTION; Schema: public; Owner: postgres
 --
 
@@ -448,23 +429,26 @@ $$;
 ALTER FUNCTION public.keep_comment_words() OWNER TO postgres;
 
 --
--- Name: keep_issue_files(); Type: FUNCTION; Schema: public; Owner: postgres
+-- Name: keep_files(); Type: FUNCTION; Schema: public; Owner: postgres
 --
 
-CREATE FUNCTION public.keep_issue_files() RETURNS trigger
+CREATE FUNCTION public.keep_files() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
-  insert into file_uses (workspace_id, file_id, issue_id)
-    select new.workspace_id, named, new.id
-    from referenced_file_ids(new.workspace_id, new.description) named
+  insert into file_uses (workspace_id, file_id, issue_id, project_id, comment_id)
+    select new.workspace_id, named,
+           case tg_table_name when 'issues' then new.id end,
+           case tg_table_name when 'projects' then new.id end,
+           case tg_table_name when 'comments' then new.id end
+    from referenced_file_ids(new.workspace_id, to_jsonb(new) ->> tg_argv[0]) named
     on conflict do nothing;
   return null;
 end
 $$;
 
 
-ALTER FUNCTION public.keep_issue_files() OWNER TO postgres;
+ALTER FUNCTION public.keep_files() OWNER TO postgres;
 
 --
 -- Name: keep_issue_passages(); Type: FUNCTION; Schema: public; Owner: postgres
@@ -511,25 +495,6 @@ $$;
 
 
 ALTER FUNCTION public.keep_issue_words() OWNER TO postgres;
-
---
--- Name: keep_project_files(); Type: FUNCTION; Schema: public; Owner: postgres
---
-
-CREATE FUNCTION public.keep_project_files() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-begin
-  insert into file_uses (workspace_id, file_id, project_id)
-    select new.workspace_id, named, new.id
-    from referenced_file_ids(new.workspace_id, new.description) named
-    on conflict do nothing;
-  return null;
-end
-$$;
-
-
-ALTER FUNCTION public.keep_project_files() OWNER TO postgres;
 
 --
 -- Name: invitations; Type: TABLE; Schema: public; Owner: postgres
@@ -694,21 +659,28 @@ CREATE FUNCTION public.require_change_row() RETURNS trigger
     AS $$
 declare
   unlogged text[] := tg_argv[1:];
-  now_row jsonb := to_jsonb(coalesce(new, old)) - unlogged;
-  logged_id uuid := (to_jsonb(coalesce(old, new)) ->> tg_argv[0])::uuid;
-  logged_by xid8;
+  old_row jsonb := to_jsonb(coalesce(old, new));
+  new_row jsonb := case tg_op when 'UPDATE' then to_jsonb(new) else old_row end;
+  workspace uuid := (new_row ->> 'workspace_id')::uuid;
+  logged_id uuid := (old_row ->> tg_argv[0])::uuid;
+  new_id uuid := (new_row ->> tg_argv[0])::uuid;
 begin
-  if tg_op = 'UPDATE' and now_row = to_jsonb(old) - unlogged then
+  if tg_op = 'UPDATE' and new_row - unlogged = old_row - unlogged then
     return null;
   end if;
-  select c.txid into logged_by from changes c
-    where c.workspace_id = (now_row ->> 'workspace_id')::uuid and c.object_id = logged_id
-    order by c.seq desc limit 1;
-  if logged_by is distinct from pg_current_xact_id() then
-    raise exception '% of %.% has no row in changes', lower(tg_op), tg_table_name, logged_id
-      using hint = 'Record every changed row: WriteTx::record.';
+  if (select c.txid from changes c where c.workspace_id = workspace and c.object_id = logged_id
+      order by c.seq desc limit 1) is not distinct from pg_current_xact_id() then
+    if new_id is not distinct from logged_id
+      or (select c.txid from changes c where c.workspace_id = workspace and c.object_id = new_id
+          order by c.seq desc limit 1) is not distinct from pg_current_xact_id()
+      or (select c.txid from changes c where c.workspace_id = workspace and c.issue_id = new_id
+          order by c.seq desc limit 1) is not distinct from pg_current_xact_id() then
+      return null;
+    end if;
+    logged_id := new_id;
   end if;
-  return null;
+  raise exception '% of %.% has no row in changes', lower(tg_op), tg_table_name, logged_id
+    using hint = 'Record every changed row: WriteTx::record.';
 end
 $$;
 
@@ -984,7 +956,7 @@ CREATE TABLE public.description_versions (
     created_by_is_agent boolean NOT NULL,
     created_by_client text NOT NULL,
     created_at timestamp with time zone NOT NULL,
-    CONSTRAINT chk_description_versions_description CHECK ((description <> ''::text)),
+    CONSTRAINT chk_description_versions_description CHECK ((description ~ '\S'::text)),
     CONSTRAINT chk_description_versions_owner CHECK ((num_nonnulls(issue_id, project_id) = 1))
 );
 
@@ -1213,7 +1185,7 @@ CREATE TABLE public.projects (
     created_by_client text NOT NULL,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
-    CONSTRAINT chk_projects_description CHECK ((description <> ''::text)),
+    CONSTRAINT chk_projects_description CHECK ((description ~ '\S'::text)),
     CONSTRAINT chk_projects_name CHECK ((lower(name) <> ALL (ARRAY['me'::text, 'none'::text]))),
     CONSTRAINT chk_projects_status CHECK ((status = ANY (ARRAY['backlog'::text, 'planned'::text, 'started'::text, 'paused'::text, 'completed'::text, 'canceled'::text]))),
     CONSTRAINT chk_projects_target_date CHECK ((target_date >= start_date))
@@ -2161,31 +2133,52 @@ CREATE TRIGGER delete_unreferenced AFTER DELETE ON public.file_uses FOR EACH ROW
 
 
 --
--- Name: comments keep_files; Type: TRIGGER; Schema: public; Owner: postgres
+-- Name: comments keep_files_of_changed; Type: TRIGGER; Schema: public; Owner: postgres
 --
 
-CREATE TRIGGER keep_files AFTER INSERT OR UPDATE OF body ON public.comments FOR EACH ROW WHEN ((new.body ~~ '%/files/%'::text)) EXECUTE FUNCTION public.keep_comment_files();
-
-
---
--- Name: issues keep_files; Type: TRIGGER; Schema: public; Owner: postgres
---
-
-CREATE TRIGGER keep_files AFTER INSERT OR UPDATE OF description ON public.issues FOR EACH ROW WHEN ((new.description ~~ '%/files/%'::text)) EXECUTE FUNCTION public.keep_issue_files();
+CREATE TRIGGER keep_files_of_changed AFTER UPDATE ON public.comments FOR EACH ROW WHEN (((old.body IS DISTINCT FROM new.body) AND (new.body ~~* '%/files/%'::text))) EXECUTE FUNCTION public.keep_files('body');
 
 
 --
--- Name: projects keep_files; Type: TRIGGER; Schema: public; Owner: postgres
+-- Name: issues keep_files_of_changed; Type: TRIGGER; Schema: public; Owner: postgres
 --
 
-CREATE TRIGGER keep_files AFTER INSERT OR UPDATE OF description ON public.projects FOR EACH ROW WHEN ((new.description ~~ '%/files/%'::text)) EXECUTE FUNCTION public.keep_project_files();
+CREATE TRIGGER keep_files_of_changed AFTER UPDATE ON public.issues FOR EACH ROW WHEN (((old.description IS DISTINCT FROM new.description) AND (new.description ~~* '%/files/%'::text))) EXECUTE FUNCTION public.keep_files('description');
 
 
 --
--- Name: comments keep_passages; Type: TRIGGER; Schema: public; Owner: postgres
+-- Name: projects keep_files_of_changed; Type: TRIGGER; Schema: public; Owner: postgres
 --
 
-CREATE TRIGGER keep_passages AFTER INSERT OR UPDATE OF body, issue_id, trashed_at ON public.comments FOR EACH ROW EXECUTE FUNCTION public.keep_comment_passages();
+CREATE TRIGGER keep_files_of_changed AFTER UPDATE ON public.projects FOR EACH ROW WHEN (((old.description IS DISTINCT FROM new.description) AND (new.description ~~* '%/files/%'::text))) EXECUTE FUNCTION public.keep_files('description');
+
+
+--
+-- Name: comments keep_files_of_new; Type: TRIGGER; Schema: public; Owner: postgres
+--
+
+CREATE TRIGGER keep_files_of_new AFTER INSERT ON public.comments FOR EACH ROW WHEN ((new.body ~~* '%/files/%'::text)) EXECUTE FUNCTION public.keep_files('body');
+
+
+--
+-- Name: issues keep_files_of_new; Type: TRIGGER; Schema: public; Owner: postgres
+--
+
+CREATE TRIGGER keep_files_of_new AFTER INSERT ON public.issues FOR EACH ROW WHEN ((new.description ~~* '%/files/%'::text)) EXECUTE FUNCTION public.keep_files('description');
+
+
+--
+-- Name: projects keep_files_of_new; Type: TRIGGER; Schema: public; Owner: postgres
+--
+
+CREATE TRIGGER keep_files_of_new AFTER INSERT ON public.projects FOR EACH ROW WHEN ((new.description ~~* '%/files/%'::text)) EXECUTE FUNCTION public.keep_files('description');
+
+
+--
+-- Name: comments keep_passages_of_changed; Type: TRIGGER; Schema: public; Owner: postgres
+--
+
+CREATE TRIGGER keep_passages_of_changed AFTER UPDATE ON public.comments FOR EACH ROW WHEN ((((old.body IS DISTINCT FROM new.body) OR (old.issue_id IS DISTINCT FROM new.issue_id)) OR (old.trashed_at IS DISTINCT FROM new.trashed_at))) EXECUTE FUNCTION public.keep_comment_passages();
 
 
 --
@@ -2196,6 +2189,13 @@ CREATE TRIGGER keep_passages_of_changed AFTER UPDATE ON public.issues FOR EACH R
 
 
 --
+-- Name: comments keep_passages_of_new; Type: TRIGGER; Schema: public; Owner: postgres
+--
+
+CREATE TRIGGER keep_passages_of_new AFTER INSERT ON public.comments FOR EACH ROW EXECUTE FUNCTION public.keep_comment_passages();
+
+
+--
 -- Name: issues keep_passages_of_new; Type: TRIGGER; Schema: public; Owner: postgres
 --
 
@@ -2203,10 +2203,10 @@ CREATE TRIGGER keep_passages_of_new AFTER INSERT ON public.issues FOR EACH ROW E
 
 
 --
--- Name: comments keep_words; Type: TRIGGER; Schema: public; Owner: postgres
+-- Name: comments keep_words_of_changed; Type: TRIGGER; Schema: public; Owner: postgres
 --
 
-CREATE TRIGGER keep_words AFTER INSERT OR UPDATE OF body, issue_id ON public.comments FOR EACH ROW EXECUTE FUNCTION public.keep_comment_words();
+CREATE TRIGGER keep_words_of_changed AFTER UPDATE ON public.comments FOR EACH ROW WHEN (((old.body IS DISTINCT FROM new.body) OR (old.issue_id IS DISTINCT FROM new.issue_id))) EXECUTE FUNCTION public.keep_comment_words();
 
 
 --
@@ -2214,6 +2214,13 @@ CREATE TRIGGER keep_words AFTER INSERT OR UPDATE OF body, issue_id ON public.com
 --
 
 CREATE TRIGGER keep_words_of_changed AFTER UPDATE ON public.issues FOR EACH ROW WHEN (((old.title IS DISTINCT FROM new.title) OR (old.description IS DISTINCT FROM new.description))) EXECUTE FUNCTION public.keep_issue_words();
+
+
+--
+-- Name: comments keep_words_of_new; Type: TRIGGER; Schema: public; Owner: postgres
+--
+
+CREATE TRIGGER keep_words_of_new AFTER INSERT ON public.comments FOR EACH ROW EXECUTE FUNCTION public.keep_comment_words();
 
 
 --

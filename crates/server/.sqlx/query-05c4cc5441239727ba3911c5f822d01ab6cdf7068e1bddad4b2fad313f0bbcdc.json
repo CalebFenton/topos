@@ -1,0 +1,81 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id as \"id: ViewId\", name, filter, to_json(sort) as \"sort!: Json<Sort>\",\n                  group_by as \"group_by: GroupBy\", layout as \"layout: Layout\"\n           from views order by lower(name), id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: ViewId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "views",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "views",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "filter",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "views",
+            "name": "filter"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "sort!: Json<Sort>",
+        "type_info": "Json",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "group_by: GroupBy",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "views",
+            "name": "group_by"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "layout: Layout",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "views",
+            "name": "layout"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "05c4cc5441239727ba3911c5f822d01ab6cdf7068e1bddad4b2fad313f0bbcdc"
+}

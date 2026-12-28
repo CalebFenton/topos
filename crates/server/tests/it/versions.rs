@@ -144,6 +144,7 @@ async fn with_two_texts(writer: &Agent) {
     let new = json!({ "name": "Login", "teams": ["ENG"], "description": "first" });
     writer.post("/projects", new).await;
 }
+
 const TEXTS: [&str; 2] = ["/issues/ENG-1", "/projects/Login"];
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
@@ -192,6 +193,70 @@ async fn after_a_pause_the_save_of_a_person_is_a_new_version(owner: PgPool) {
     for path in TEXTS {
         save_texts(&person, path, &["later", "later on"]).await;
         assert_eq!(versions_kept(&person, path).await, [3, 1], "{path}");
+    }
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_text_that_a_person_clears_is_kept(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let person = server.in_person("acme", "caleb").await;
+    with_two_texts(&person).await;
+    for path in TEXTS {
+        for (text, clear) in [("a", Value::Null), ("b", json!("")), ("c", json!(" \n"))] {
+            save_texts(&person, path, &[text]).await;
+            let version = person.get(path).await["descriptionVersion"].clone();
+            let clear = json!({ "description": clear, "descriptionVersion": version });
+            let cleared = person.patch(path, clear).await.unwrap();
+            assert_eq!(cleared["description"], Value::Null, "{path}");
+        }
+        assert_eq!(versions_kept(&person, path).await, [6, 4, 2, 1], "{path}");
+    }
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn the_first_text_of_what_was_made_without_one_is_kept(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let person = server.in_person("acme", "caleb").await;
+    let team = json!({ "key": "ENG", "name": "Eng" });
+    person.post("/teams", team).await;
+    person.issues(["t"]).await;
+    let new = json!({ "name": "Login", "teams": ["ENG"] });
+    person.post("/projects", new).await;
+    for path in TEXTS {
+        save_texts(&person, path, &["first", "a", "ab", "abc"]).await;
+        assert_eq!(versions_kept(&person, path).await, [2], "{path}");
+    }
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn white_space_alone_is_no_text(owner: PgPool) {
+    let (_server, agent) = two_teams(owner).await;
+    let blank = json!({ "description": " \n\u{a0}" });
+    let with = |mut new: Value| {
+        new["description"] = blank["description"].clone();
+        new
+    };
+    let issue = with(json!({ "team": "ENG", "title": "t" }));
+    let batch = json!({ "issues": [with(json!({ "team": "OPS", "title": "t" }))] });
+    let project = with(json!({ "name": "Login", "teams": ["ENG"] }));
+    agent.post("/issues", issue).await;
+    agent.post("/issues/batch", batch).await;
+    agent.post("/projects", project).await;
+    for path in ["/issues/ENG-1", "/issues/OPS-1", "/projects/Login"] {
+        let made = agent.get(path).await;
+        assert_eq!(made["description"], Value::Null, "{path}");
+        let head = agent.head().await;
+        let same = agent.patch(path, blank.clone()).await.unwrap();
+        assert_eq!(same, made, "{path}: none takes the place of none");
+        assert_eq!(agent.head().await, head, "{path}");
+
+        save_texts(&agent, path, &["a b"]).await;
+        let edits = json!({ "descriptionEdits": [
+            { "old": "a", "new": "" }, { "old": "b", "new": "" }
+        ] });
+        let cleared = agent.patch(path, edits).await.unwrap();
+        assert_eq!(cleared["description"], Value::Null, "{path}");
+        assert_eq!(cleared["descriptionVersion"], 3, "{path}");
     }
 }
 

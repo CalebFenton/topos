@@ -43,6 +43,43 @@ async fn a_relation_shows_on_both_issues(owner: PgPool) {
     }
 }
 
+/// A clock that is set back gives a write the time of the one before it.
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_relation_is_logged_in_the_microsecond_of_the_last_change(owner: PgPool) {
+    // The server connects after this, and finds this clock before that of Postgres.
+    sqlx::raw_sql(
+        "create schema stopped;
+         grant usage on schema stopped to topos_app;
+         create function stopped.clock_timestamp() returns timestamptz language sql immutable
+           return timestamptz '2026-12-28T00:00:00Z';
+         do $$ begin
+           execute format('alter database %I set search_path = stopped, pg_catalog, public',
+                          current_database());
+         end $$",
+    )
+    .execute(&owner)
+    .await
+    .unwrap();
+    let server = Server::start(owner).await;
+    let agent = server.acme().await;
+    agent.issues(["a", "b", "c"]).await;
+    let before = agent.updated("ENG-2").await;
+    relate(&agent, "ENG-1 blocks ENG-2").await.unwrap();
+    let new = json!({ "team": "ENG", "title": "d", "blocks": ["ENG-2"] });
+    agent.post("/issues", new).await;
+    let into = json!({ "into": "ENG-3" });
+    agent.post("/issues/ENG-1/merge", into).await;
+    let two = agent.get("/issues/ENG-2").await;
+    assert_eq!(two["blockedBy"], json!(["ENG-3", "ENG-4"]));
+    assert_eq!(
+        agent.updated("ENG-2").await,
+        before,
+        "the clock stood still"
+    );
+    let log = agent.get("/changes?after=0&limit=200&issue=ENG-2").await;
+    assert_eq!(log["items"].as_array().unwrap().len(), 4, "{log}");
+}
+
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_relation_that_is_there_already_is_no_change(owner: PgPool) {
     let server = Server::start(owner).await;

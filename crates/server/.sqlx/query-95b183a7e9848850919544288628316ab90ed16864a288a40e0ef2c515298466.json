@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select m.project_id as \"project_id: ProjectId\", m.id as \"id: MilestoneId\",\n                  p.name as project, m.name, m.target_date, m.position\n           from milestones m join projects p on p.id = m.project_id order by m.position",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "project_id: ProjectId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "milestones",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "id: MilestoneId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "milestones",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "project",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "milestones",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "target_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "milestones",
+            "name": "target_date"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "position",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "milestones",
+            "name": "position"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "95b183a7e9848850919544288628316ab90ed16864a288a40e0ef2c515298466"
+}

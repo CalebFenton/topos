@@ -1,26 +1,19 @@
+use std::collections::HashMap;
+use std::hash::Hash;
 use std::sync::{Arc, PoisonError};
 
-use jiff::Timestamp;
-use jiff::civil::Date;
-use serde::Deserialize;
 use sqlx::types::Json;
 use topos_api::{
     Actor, Category, Color, Cycle, CycleId, CycleState, GroupBy, Label, LabelId, Layout, Milestone,
     MilestoneId, Names, Project, ProjectId, ProjectStatus, Role, Sort, Status, StatusId, Team,
-    TeamId, User, UserId, View, ViewId, Workspace, WorkspaceId,
+    TeamId, User, UserId, View, ViewId,
 };
 
-use crate::store::Error;
 use crate::store::cycle::{ProgressColumn, ScheduleColumn};
 use crate::store::tx::{CachedNames, Tx};
+use crate::store::{Error, workspace};
 
-/// Loads all non-issue workspace metadata in one query, reusing the `names_seq`
-/// cache when unchanged. Uses `json` rather than `jsonb` (~3x faster), which
-/// preserves duplicate object keys instead of deduplicating them: do not shadow
-/// column names in subqueries.
-///
-/// The keys are those of the row types below and not of the public ones, so that neither a renamed
-/// column nor a renamed field of the API can leave a value out: a key that no field has is an error.
+/// Loads all non-issue workspace metadata, reusing the `names_seq` cache when unchanged.
 pub async fn load(tx: &mut Tx) -> Result<Names, Error> {
     let (workspace, me) = (tx.caller.workspace, tx.caller.user);
     let cached = tx.cached_names.take();
@@ -31,48 +24,7 @@ pub async fn load(tx: &mut Tx) -> Result<Names, Error> {
             return Ok(Names { me, ..names });
         }
     }
-    let Json(rows) = sqlx::query_scalar!(
-        r#"select json_build_object(
-             'workspace', (select json_build_object('id', w.id, 'slug', w.slug, 'name', w.name)
-               from workspaces w),
-             'teams', (select coalesce(json_agg(r order by r.key), '[]') from (
-               select t.id, t.key, t.name, t.cycles, d.name as default_status,
-                 (select json_agg(s order by s.position) from (
-                    select id, name, category, position, color, review
-                    from statuses where team_id = t.id) s) as statuses
-               from teams t join statuses d on d.id = t.default_status_id) r),
-             'team_keys', (select coalesce(json_agg(json_build_array(k.team_id, k.key)), '[]')
-               from team_keys k),
-             'labels', (select coalesce(json_agg(l order by lower(l.name), l.id), '[]')
-               from (select id, name, color from labels) l),
-             'views', (select coalesce(json_agg(v order by lower(v.name), v.id), '[]')
-               from (select id, name, filter, sort, group_by, layout from views) v),
-             'projects', (select coalesce(json_agg(r order by lower(r.name), r.id), '[]') from (
-               select p.id, p.name, p.description_version, p.status, p.start_date, p.target_date,
-                 p.created_at, p.updated_at, lead.username as lead,
-                 creator.username as created_by_username, p.created_by_is_agent,
-                 p.created_by_client,
-                 (select json_agg(t.key order by t.key)
-                  from project_teams pt join teams t on t.id = pt.team_id
-                  where pt.project_id = p.id) as teams,
-                 (select coalesce(json_agg(m order by m.position), '[]') from (
-                    select id, name, target_date, position
-                    from milestones where project_id = p.id) m) as milestones
-               from projects p left join members lead on lead.id = p.lead_id
-               left join members creator on creator.id = p.created_by_user_id) r),
-             'cycles', (select coalesce(json_agg(r order by r.team, r.number), '[]') from (
-               select c.id, t.key as team, c.number, c.state, c.starts_on, c.ends_on, c.progress
-               from cycles c join teams t on t.id = c.team_id) r),
-             'members', (select coalesce(json_agg(r order by lower(r.username), r.id), '[]') from (
-               select m.id, m.username, m.name, u.email, m.role, m.removed_at, m.email_notifications
-               from members m join users u on u.id = m.id) r),
-             'usernames', (select coalesce(json_agg(json_build_array(n.user_id, n.username)), '[]')
-               from usernames n)
-           ) as "names!: Json<NamesRow>""#
-    )
-    .fetch_one(&mut *tx.db)
-    .await?;
-    let names = Names::from(rows);
+    let names = read(tx).await?;
     if let Some(CachedNames {
         seq,
         cache,
@@ -88,239 +40,178 @@ pub async fn load(tx: &mut Tx) -> Result<Names, Error> {
     Ok(Names { me, ..names })
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NamesRow {
-    workspace: WorkspaceRow,
-    teams: Vec<TeamRow>,
-    team_keys: Vec<(TeamId, String)>,
-    labels: Vec<LabelRow>,
-    views: Vec<ViewRow>,
-    projects: Vec<ProjectRow>,
-    cycles: Vec<CycleRow>,
-    members: Vec<MemberRow>,
-    usernames: Vec<(UserId, String)>,
+/// The statements agree with each other: a read has one snapshot, and a write the lock of the
+/// workspace.
+async fn read(tx: &mut Tx) -> Result<Names, Error> {
+    let team_keys = sqlx::query!(r#"select team_id as "team: TeamId", key from team_keys"#)
+        .fetch_all(&mut *tx.db)
+        .await?;
+    let labels = sqlx::query_as!(
+        Label,
+        r#"select id as "id: LabelId", name, color as "color: Color"
+           from labels order by lower(name), id"#
+    )
+    .fetch_all(&mut *tx.db)
+    .await?;
+    let views = sqlx::query!(
+        r#"select id as "id: ViewId", name, filter, to_json(sort) as "sort!: Json<Sort>",
+                  group_by as "group_by: GroupBy", layout as "layout: Layout"
+           from views order by lower(name), id"#
+    )
+    .fetch_all(&mut *tx.db)
+    .await?;
+    let users = sqlx::query_as!(
+        User,
+        r#"select m.id as "id: UserId", m.username, m.name, u.email, m.role as "role: Role",
+                  m.removed_at is null as "active!", m.email_notifications as mail
+           from members m join users u on u.id = m.id order by lower(m.username), m.id"#
+    )
+    .fetch_all(&mut *tx.db)
+    .await?;
+    let usernames = sqlx::query!(r#"select user_id as "user: UserId", username from usernames"#)
+        .fetch_all(&mut *tx.db)
+        .await?;
+    let views = views.into_iter().map(|view| View {
+        id: view.id,
+        name: view.name,
+        filter: view.filter,
+        sort: view.sort.0,
+        group_by: view.group_by,
+        layout: view.layout,
+    });
+    Ok(Names {
+        me: None,
+        workspace: workspace::get(tx).await?,
+        teams: teams(tx).await?,
+        team_keys: team_keys.into_iter().map(|k| (k.team, k.key)).collect(),
+        labels,
+        views: views.collect(),
+        projects: projects(tx).await?,
+        cycles: cycles(tx).await?,
+        users,
+        usernames: usernames
+            .into_iter()
+            .map(|n| (n.user, n.username))
+            .collect(),
+    })
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WorkspaceRow {
-    id: WorkspaceId,
-    slug: String,
-    name: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TeamRow {
-    id: TeamId,
-    key: String,
-    name: String,
-    default_status: String,
-    cycles: Option<ScheduleColumn>,
-    statuses: Vec<StatusRow>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StatusRow {
-    id: StatusId,
-    name: String,
-    category: Category,
-    position: i32,
-    color: String,
-    review: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LabelRow {
-    id: LabelId,
-    name: String,
-    color: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ViewRow {
-    id: ViewId,
-    name: String,
-    filter: String,
-    sort: Sort,
-    group_by: GroupBy,
-    layout: Layout,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ProjectRow {
-    id: ProjectId,
-    name: String,
-    description_version: i32,
-    status: ProjectStatus,
-    lead: Option<String>,
-    teams: Vec<String>,
-    start_date: Option<Date>,
-    target_date: Option<Date>,
-    milestones: Vec<MilestoneRow>,
-    created_by_username: Option<String>,
-    created_by_is_agent: bool,
-    created_by_client: String,
-    created_at: Timestamp,
-    updated_at: Timestamp,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MilestoneRow {
-    id: MilestoneId,
-    name: String,
-    target_date: Option<Date>,
-    position: i32,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CycleRow {
-    id: CycleId,
-    team: String,
-    number: i32,
-    state: CycleState,
-    starts_on: Date,
-    ends_on: Date,
-    progress: Option<ProgressColumn>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MemberRow {
-    id: UserId,
-    username: String,
-    name: String,
-    email: String,
-    role: Role,
-    removed_at: Option<Timestamp>,
-    email_notifications: bool,
-}
-
-impl From<NamesRow> for Names {
-    fn from(row: NamesRow) -> Self {
-        let WorkspaceRow { id, slug, name } = row.workspace;
-        Self {
-            me: None,
-            workspace: Workspace { id, slug, name },
-            teams: row.teams.into_iter().map(Team::from).collect(),
-            team_keys: row.team_keys,
-            labels: row.labels.into_iter().map(Label::from).collect(),
-            views: row.views.into_iter().map(View::from).collect(),
-            projects: row.projects.into_iter().map(Project::from).collect(),
-            cycles: row.cycles.into_iter().map(Cycle::from).collect(),
-            users: row.members.into_iter().map(User::from).collect(),
-            usernames: row.usernames,
-        }
-    }
-}
-
-impl From<TeamRow> for Team {
-    fn from(row: TeamRow) -> Self {
-        let statuses = row.statuses.into_iter().map(|status| Status {
+async fn teams(tx: &mut Tx) -> Result<Vec<Team>, Error> {
+    let statuses = sqlx::query!(
+        r#"select team_id as "team: TeamId", id as "id: StatusId", name,
+                  category as "category: Category", position, color as "color: Color", review
+           from statuses order by position"#
+    )
+    .fetch_all(&mut *tx.db)
+    .await?;
+    let mut statuses = grouped(statuses.into_iter().map(|status| {
+        let of = Status {
             id: status.id,
             name: status.name,
             category: status.category,
             position: status.position,
-            color: Color(status.color),
+            color: status.color,
             review: status.review,
-        });
-        Self {
-            id: row.id,
-            key: row.key,
-            name: row.name,
-            default_status: row.default_status,
-            cycles: row.cycles.map(Into::into),
-            statuses: statuses.collect(),
-        }
-    }
+        };
+        (status.team, of)
+    }));
+    let teams = sqlx::query!(
+        r#"select t.id as "id: TeamId", t.key, t.name, d.name as default_status,
+                  t.cycles as "cycles: Json<ScheduleColumn>"
+           from teams t join statuses d on d.id = t.default_status_id order by t.key"#
+    )
+    .fetch_all(&mut *tx.db)
+    .await?;
+    let teams = teams.into_iter().map(|team| Team {
+        id: team.id,
+        key: team.key,
+        name: team.name,
+        default_status: team.default_status,
+        cycles: team.cycles.map(|Json(column)| column.into()),
+        statuses: statuses.remove(&team.id).unwrap_or_default(),
+    });
+    Ok(teams.collect())
 }
 
-impl From<LabelRow> for Label {
-    fn from(row: LabelRow) -> Self {
-        Self {
-            id: row.id,
-            name: row.name,
-            color: Color(row.color),
-        }
-    }
-}
-
-impl From<ViewRow> for View {
-    fn from(row: ViewRow) -> Self {
-        Self {
-            id: row.id,
-            name: row.name,
-            filter: row.filter,
-            sort: row.sort,
-            group_by: row.group_by,
-            layout: row.layout,
-        }
-    }
-}
-
-impl From<ProjectRow> for Project {
-    fn from(row: ProjectRow) -> Self {
-        let milestones = row.milestones.into_iter().map(|milestone| Milestone {
+async fn projects(tx: &mut Tx) -> Result<Vec<Project>, Error> {
+    let milestones = sqlx::query!(
+        r#"select m.project_id as "project_id: ProjectId", m.id as "id: MilestoneId",
+                  p.name as project, m.name, m.target_date, m.position
+           from milestones m join projects p on p.id = m.project_id order by m.position"#
+    )
+    .fetch_all(&mut *tx.db)
+    .await?;
+    let mut milestones = grouped(milestones.into_iter().map(|milestone| {
+        let of = Milestone {
             id: milestone.id,
-            project: row.name.clone(),
+            project: milestone.project,
             name: milestone.name,
-            target_date: milestone.target_date,
+            target_date: milestone.target_date.map(jiff_sqlx::Date::to_jiff),
             position: milestone.position,
-        });
-        Self {
-            id: row.id,
-            milestones: milestones.collect(),
-            name: row.name,
-            status: row.status,
-            lead: row.lead,
-            teams: row.teams,
-            start_date: row.start_date,
-            target_date: row.target_date,
-            description: None,
-            description_version: row.description_version,
-            progress: None,
-            created_by: Actor {
-                user: row.created_by_username,
-                agent: row.created_by_is_agent,
-                client: row.created_by_client,
-            },
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-        }
-    }
+        };
+        (milestone.project_id, of)
+    }));
+    let projects = sqlx::query!(
+        r#"select p.id as "id: ProjectId", p.name, p.description_version,
+                  p.status as "status: ProjectStatus", p.start_date, p.target_date,
+                  p.created_at, p.updated_at, lead.username as "lead?",
+                  creator.username as "creator?", p.created_by_is_agent, p.created_by_client,
+                  array(select t.key from project_teams pt join teams t on t.id = pt.team_id
+                        where pt.project_id = p.id order by t.key) as "teams!"
+           from projects p left join members lead on lead.id = p.lead_id
+           left join members creator on creator.id = p.created_by_user_id
+           order by lower(p.name), p.id"#
+    )
+    .fetch_all(&mut *tx.db)
+    .await?;
+    let projects = projects.into_iter().map(|project| Project {
+        id: project.id,
+        name: project.name,
+        status: project.status,
+        lead: project.lead,
+        teams: project.teams,
+        start_date: project.start_date.map(jiff_sqlx::Date::to_jiff),
+        target_date: project.target_date.map(jiff_sqlx::Date::to_jiff),
+        milestones: milestones.remove(&project.id).unwrap_or_default(),
+        description: None,
+        description_version: project.description_version,
+        progress: None,
+        created_by: Actor {
+            user: project.creator,
+            agent: project.created_by_is_agent,
+            client: project.created_by_client,
+        },
+        created_at: project.created_at.to_jiff(),
+        updated_at: project.updated_at.to_jiff(),
+    });
+    Ok(projects.collect())
 }
 
-impl From<CycleRow> for Cycle {
-    fn from(row: CycleRow) -> Self {
-        Self {
-            id: row.id,
-            team: row.team,
-            number: row.number,
-            state: row.state,
-            starts_on: row.starts_on,
-            ends_on: row.ends_on,
-            progress: row.progress.map(Into::into),
-        }
-    }
+async fn cycles(tx: &mut Tx) -> Result<Vec<Cycle>, Error> {
+    let cycles = sqlx::query!(
+        r#"select c.id as "id: CycleId", t.key as team, c.number, c.state as "state: CycleState",
+                  c.starts_on, c.ends_on, c.progress as "progress: Json<ProgressColumn>"
+           from cycles c join teams t on t.id = c.team_id order by t.key, c.number"#
+    )
+    .fetch_all(&mut *tx.db)
+    .await?;
+    let cycles = cycles.into_iter().map(|cycle| Cycle {
+        id: cycle.id,
+        team: cycle.team,
+        number: cycle.number,
+        state: cycle.state,
+        starts_on: cycle.starts_on.to_jiff(),
+        ends_on: cycle.ends_on.to_jiff(),
+        progress: cycle.progress.map(|Json(column)| column.into()),
+    });
+    Ok(cycles.collect())
 }
 
-impl From<MemberRow> for User {
-    fn from(row: MemberRow) -> Self {
-        Self {
-            id: row.id,
-            username: row.username,
-            name: row.name,
-            email: row.email,
-            role: row.role,
-            active: row.removed_at.is_none(),
-            mail: row.email_notifications,
-        }
+/// The parts of each object, in the order of `parts`.
+fn grouped<K: Eq + Hash, V>(parts: impl Iterator<Item = (K, V)>) -> HashMap<K, Vec<V>> {
+    let mut groups = HashMap::<_, Vec<_>>::new();
+    for (of, part) in parts {
+        groups.entry(of).or_default().push(part);
     }
+    groups
 }

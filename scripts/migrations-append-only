@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Fails when this branch changes, renames or deletes a migration that master has,
-# or gives a new one a version that another has. sqlx keeps a checksum for each
-# version: a database that has run a migration refuses another one in its place.
-# The versions are compared with the tip of master, and not with the commit that
-# the branch began at, because the other migration can be merged later.
+# Fails when this branch or its working tree changes, renames or deletes a
+# migration that master has, or gives a new one a version that is not after all
+# of master's. sqlx keeps a checksum for each version: a database that has run a
+# migration refuses another one in its place. A version is a number for sqlx, so
+# 4 and 0004 are the same one.
+# The migrations are compared with the tip of master, and not with the commit
+# that the branch began at, because the other migration can be merged later.
 #   scripts/migrations-append-only [BASE]    BASE is origin/master when left out
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -14,18 +16,50 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null || {
   exit 1
 }
 status=0
-changed=$(git diff --name-status --no-renames --diff-filter=a "$base...HEAD" -- "$dir")
-if [[ $changed ]]; then
-  echo "A migration on $base cannot change. Add another one after it:" >&2
-  echo "$changed" >&2
+fail() {
+  echo "$1" >&2
   status=1
-fi
-versions=$({
-  git ls-tree --name-only "$base" -- "$dir/"
-  git ls-tree --name-only HEAD -- "$dir/"
-} | sort --unique | sed 's|.*/||; s|_.*||' | uniq --repeated)
-if [[ $versions ]]; then
-  echo "More than one migration, here and on $base, has the version: $versions. Take the next free one." >&2
-  status=1
-fi
+}
+in_commit() { git ls-tree --name-only "$1" -- "$dir/"; }
+blob() { git rev-parse --verify --quiet "$1:$2" || true; }
+
+# One that only the tip of master has came after this branch began.
+fork=$(git merge-base "$base" HEAD)
+last=0
+declare -A merged=()
+while read -r path; do
+  merged[$path]=1
+  version=${path##*/}
+  version=$((10#${version%%_*}))
+  ((version <= last)) || last=$version
+  theirs=$(blob "$base" "$path")
+  committed=$(blob HEAD "$path")
+  present=$([[ ! -e $path ]] || git hash-object -- "$path")
+  for mine in "$committed" "$present"; do
+    if [[ $mine && $mine != "$theirs" ]]; then
+      fail "$path differs from the one on $base, which cannot change. Add another one after it."
+      break
+    elif [[ ! $mine && $(blob "$fork" "$path") ]]; then
+      fail "$path is gone, and $base has it. Put it back."
+      break
+    fi
+  done
+done < <(in_commit "$base")
+
+declare -A taken=()
+while read -r path; do
+  [[ ! ${merged[$path]:-} ]] || continue
+  name=${path##*/}
+  if [[ ! $name =~ ^([0-9]+)_.+\.sql$ ]]; then
+    fail "$path is not named VERSION_WHAT.sql, with a number for the version."
+    continue
+  fi
+  version=$((10#${BASH_REMATCH[1]}))
+  ((version > last)) || fail "$path has the version $version, and $base has $last. Take a number after that."
+  [[ ! ${taken[$version]:-} ]] || fail "$path and ${taken[$version]} have the same version."
+  taken[$version]=$path
+done < <({
+  in_commit HEAD
+  find "$dir" -type f
+} | sort --unique)
 exit $status

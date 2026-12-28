@@ -27,19 +27,47 @@ values
    '{"title":{"from":"due_date","to":"{\"due_date\":1}"},"blocked_by":{"from":[],"to":["ENG-2"]}}');
 "#;
 
-#[sqlx::test(migrations = false)]
-async fn the_log_and_the_views_get_the_names_in_camel_case(owner: PgPool) {
-    let first = MIGRATOR.migrations[..1].to_vec();
+/// Runs the first `count` migrations, writes `rows`, and runs the others.
+async fn migrate_with(owner: &PgPool, count: usize, rows: &'static str) {
     let first = Migrator {
-        migrations: Cow::Owned(first),
+        migrations: Cow::Borrowed(&MIGRATOR.migrations[..count]),
         ..Migrator::DEFAULT
     };
-    first.run(&owner).await.unwrap();
+    first.run(owner).await.unwrap();
     let mut tx = owner.begin().await.unwrap();
-    sqlx::raw_sql(ROWS).execute(&mut *tx).await.unwrap();
+    sqlx::raw_sql(rows).execute(&mut *tx).await.unwrap();
     tx.commit().await.unwrap();
+    MIGRATOR.run(owner).await.unwrap();
+}
 
-    MIGRATOR.run(&owner).await.unwrap();
+#[sqlx::test(migrations = false)]
+async fn a_description_of_white_space_alone_becomes_none(owner: PgPool) {
+    let rows = r"
+        set local session_replication_role = replica;
+        insert into workspaces (id, slug, name)
+        values ('0193a7c2-0000-7000-8000-000000000001', 'acme', 'Acme');
+        select set_config('topos.workspace_id', '0193a7c2-0000-7000-8000-000000000001', true);
+        insert into issues (id, team_id, number, title, description, status_id, priority,
+                            created_by_is_agent, created_by_client, created_at, updated_at)
+          select uuidv7(), uuidv7(), number, 'x', text, uuidv7(), 'none', true, 'test', now(), now()
+          from (values (1, E' \n\t'), (2, ' x '), (3, null)) as given(number, text);
+        insert into projects (id, name, description, description_version, status,
+                              created_by_is_agent, created_by_client, created_at, updated_at)
+        values (uuidv7(), 'Login', E'\u2003', 1, 'started', true, 'test', now(), now());
+    ";
+    migrate_with(&owner, 2, rows).await;
+    let texts = "select description from issues union all select description from projects
+                 order by 1 nulls last";
+    let texts = sqlx::query_scalar::<_, Option<String>>(texts).fetch_all(&owner);
+    assert_eq!(
+        texts.await.unwrap(),
+        [Some(" x ".to_owned()), None, None, None]
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_log_and_the_views_get_the_names_in_camel_case(owner: PgPool) {
+    migrate_with(&owner, 1, ROWS).await;
 
     let log = sqlx::query_scalar::<_, Value>("select changed from changes order by seq");
     let log = log.fetch_all(&owner).await.unwrap();

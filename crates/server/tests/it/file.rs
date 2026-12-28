@@ -334,6 +334,51 @@ async fn a_file_goes_with_the_last_text_that_named_it(owner: PgPool) {
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_text_names_a_file_in_capitals_too(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let agent = server.acme().await;
+    let upload = async |name: &str| {
+        let file = agent.upload(name, b"x").await.unwrap();
+        format!("/Files/{}", file.id.to_string().to_uppercase())
+    };
+    let (described, planned, said) = (upload("a").await, upload("b").await, upload("c").await);
+    let issue = json!({ "team": "ENG", "title": "one", "description": described });
+    agent.post("/issues", issue).await;
+    let project = json!({ "name": "P", "teams": ["ENG"], "description": planned });
+    agent.post("/projects", project).await;
+    let comment = json!({ "body": said });
+    agent.post("/issues/ENG-1/comments", comment).await;
+    assert_eq!(files(&agent, "ENG-1").await, ["a", "c"]);
+    let later = "update files set created_at = created_at - interval '31 days'";
+    sqlx::query(later).execute(&server.owner).await.unwrap();
+    clean_up(&server).await;
+    assert_eq!(server.files.all().len(), 3);
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_write_that_leaves_the_text_does_not_look_for_files_again(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let agent = server.acme().await;
+    let file = agent.upload("a", b"x").await.unwrap();
+    let new = json!({ "team": "ENG", "title": "one", "description": file.markdown });
+    agent.post("/issues", new).await;
+    let notes = async |sql: &'static str| {
+        let sql = format!("begin; set local session_replication_role = replica; {sql}; commit");
+        let sql = sqlx::raw_sql(sqlx::AssertSqlSafe(sql));
+        sql.execute(&server.owner).await.unwrap();
+    };
+    // Without its note, the file is of the issue again only when something writes the note.
+    notes("delete from file_uses").await;
+    let status = json!({ "status": "Done", "title": "two" });
+    agent.patch("/issues/ENG-1", status).await.unwrap();
+    assert_eq!(files(&agent, "ENG-1").await.len(), 0);
+    let text = format!("{} again", file.markdown);
+    let text = json!({ "description": text, "descriptionVersion": 1 });
+    agent.patch("/issues/ENG-1", text).await.unwrap();
+    assert_eq!(files(&agent, "ENG-1").await, ["a"]);
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_merge_and_a_project_hold_their_files(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;

@@ -1,5 +1,6 @@
 pg_version = "18.0"
-# sqlx runs each migration in a transaction unless it starts with `-- no-transaction`.
+# sqlx runs each migration in a transaction. For one that starts with `-- no-transaction`,
+# scripts/lint-squawk-new-migrations says otherwise.
 assume_in_transaction = true
 excluded_rules = [
   # `topos-server migrate` sets both for its connection, for every migration.

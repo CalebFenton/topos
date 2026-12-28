@@ -159,6 +159,25 @@ async fn idempotency_key_expires_after_24_hours(owner: PgPool) {
     assert_eq!(again().await, (false, json!("ENG-2")));
 }
 
+/// The operator makes a workspace as the owner of the tables, whom no policy binds.
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn idempotency_key_ends_with_a_write_to_its_own_workspace(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let agent = server.acme().await;
+    agent.send(new_issue("Old").key("old")).await.unwrap();
+    let old = "update idempotency_keys set created_at = now() - interval '25 hours'";
+    sqlx::query(old).execute(&server.owner).await.unwrap();
+    let kept = async || {
+        let kept = "select count(*) from idempotency_keys where key = 'old'";
+        let kept = sqlx::query_scalar::<_, i64>(kept).fetch_one(&server.owner);
+        kept.await.unwrap()
+    };
+    server.workspace("other", "ann").await;
+    assert_eq!(kept().await, 1, "a write to another workspace");
+    agent.issues(["New"]).await;
+    assert_eq!(kept().await, 0);
+}
+
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn idempotency_key_is_of_one_credential(owner: PgPool) {
     let server = Server::start(owner).await;

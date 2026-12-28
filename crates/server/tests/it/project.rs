@@ -214,6 +214,28 @@ async fn a_project_that_cannot_be_is_refused(owner: PgPool) {
     assert_eq!(agent.head().await, head);
 }
 
+/// Nothing in the database wants a project to have a team, and one without must not keep the
+/// workspace from being read.
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_project_without_a_team_is_read_and_gets_one(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let agent = login(&server).await;
+    sqlx::raw_sql(
+        "begin; set local session_replication_role = replica;
+         delete from project_teams;
+         update workspaces set names_seq = names_seq + 1, seq = seq + 1; commit",
+    )
+    .execute(&server.owner)
+    .await
+    .unwrap();
+    let project = agent.get("/projects/Login").await;
+    assert_eq!(project["teams"], json!([]));
+    assert_eq!(project["milestones"].as_array().unwrap().len(), 3);
+    let teams = json!({ "teams": ["OPS"] });
+    let project = agent.patch("/projects/Login", teams).await.unwrap();
+    assert_eq!(project["teams"], json!(["OPS"]));
+}
+
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn issues_in_the_trash_do_not_hold_a_project(owner: PgPool) {
     let server = Server::start(owner).await;

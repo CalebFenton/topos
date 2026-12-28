@@ -290,11 +290,12 @@ fn edited(names: &Names, before: &Project, patch: ProjectPatch) -> Result<Projec
         )]));
     }
     let rewrite = Rewrite {
-        whole: description.0,
+        whole: description::whole(description).0,
         edits: description_edits.0,
         read: description_version.0,
     };
     rewrite.apply(&mut after.description, &mut after.description_version)?;
+    description::drop_blank(&mut after.description);
     Ok(after)
 }
 

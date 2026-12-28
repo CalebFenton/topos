@@ -325,6 +325,26 @@ async fn rewrite(
     log(tx, names, &before).await
 }
 
+/// Moves the `updatedAt` of issues whose relations another statement has changed, and logs what
+/// they show now, with `change` to their own rows.
+async fn touch_and_log(
+    tx: &mut WriteTx,
+    names: &Names,
+    before: Vec<Loaded>,
+    change: impl Fn(&mut IssueRow),
+) -> Result<Vec<Issue>, Error> {
+    let mut after: Vec<_> = before.iter().map(|(row, _)| row.clone()).collect();
+    for row in &mut after {
+        change(row);
+        row.updated_at = tx.now;
+    }
+    // The last change may be of the same microsecond, and `rewrite` would find nothing to log.
+    if before.iter().map(|(row, _)| row).eq(&after) {
+        return log(tx, names, &before).await;
+    }
+    rewrite(tx, names, before, after).await
+}
+
 /// Assigns team numbers to rows with `number == 0`, reusing any prior number
 /// the issue held in that team. One of an issue merged into it stays the key of that one.
 async fn give_numbers(tx: &mut Tx, rows: &mut [&mut IssueRow]) -> Result<(), Error> {

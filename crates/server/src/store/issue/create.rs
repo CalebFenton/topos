@@ -9,7 +9,7 @@ use topos_api::{
 
 use super::relation::Edge;
 use super::tell::tell;
-use super::{Named, columns, give_numbers, load, resolve_all, rewrite, scope, set_labels};
+use super::{Named, columns, give_numbers, load, resolve_all, scope, set_labels, touch_and_log};
 use crate::store::tx::WriteTx;
 use crate::store::{Error, description, names, project};
 
@@ -85,8 +85,9 @@ fn row(
     names: &Names,
     found: &Named,
     issue: impl Fn(&Ref) -> Option<IssueId>,
-    new: NewIssue,
+    mut new: NewIssue,
 ) -> Result<IssueRow, Problem> {
+    new.description = description::whole(new.description);
     let row = new.row(names, issue, tx.caller.agent(), &tx.caller.client, tx.now)?;
     found.refuse_trashed()?;
     Ok(row)
@@ -302,11 +303,6 @@ async fn relate(tx: &mut WriteTx, names: &Names, new: &[IssueRow]) -> Result<(),
     for edge in edges {
         edge.add(tx).await?;
     }
-    let after = before.iter().map(|(row, _)| IssueRow {
-        updated_at: tx.now,
-        ..row.clone()
-    });
-    let after = after.collect();
-    rewrite(tx, names, before, after).await?;
+    touch_and_log(tx, names, before, |_| ()).await?;
     Ok(())
 }

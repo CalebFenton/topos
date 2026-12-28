@@ -218,6 +218,25 @@ async fn a_passage_follows_its_issue_and_the_title(owner: PgPool) {
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_write_that_leaves_a_comment_as_it_was_makes_no_work_for_the_search(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let agent = server.acme().await;
+    let [issue] = agent.issues(["Alpha"]).await;
+    comment(&agent, &issue, "Seen again.").await;
+    let derived = async || {
+        let rows = "select w.xmin::text, p.xmin::text, p.version from comment_words w
+                    join passages p using (comment_id)";
+        let rows = sqlx::query_as::<_, (String, String, i32)>(rows).fetch_one(&server.owner);
+        rows.await.unwrap()
+    };
+    let before = derived().await;
+    let same = "update comments set body = body, issue_id = issue_id, trashed_at = trashed_at";
+    let same = sqlx::query(same).execute(&server.owner).await.unwrap();
+    assert_eq!(same.rows_affected(), 1);
+    assert_eq!(derived().await, before);
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_text_that_changes_while_the_model_reads_still_needs_an_embedding(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;

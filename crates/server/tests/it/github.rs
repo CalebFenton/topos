@@ -291,6 +291,33 @@ async fn a_link_that_somebody_removed_stays_away(owner: PgPool) {
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_link_shows_its_own_title_or_that_of_its_pull_request(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let (agent, github) = acme(&server).await;
+    let [issue] = agent.issues(["Login"]).await;
+    let mut pull = Pull::new(7, "ENG-1: Login", "login");
+    github.tell(&pull).await;
+    let url = pull.url();
+    let title = async |title: Value| {
+        let link = json!({ "url": url, "title": title });
+        let head = agent.head().await;
+        let link = agent.post(&format!("/issues/{issue}/links"), link).await;
+        (link["title"].clone(), agent.head().await - head)
+    };
+    // It shows that title already.
+    assert_eq!(
+        title(json!("ENG-1: Login")).await,
+        (json!("ENG-1: Login"), 0)
+    );
+    assert_eq!(title(json!("ENG-1: Mine")).await, (json!("ENG-1: Mine"), 1));
+    pull.title = "ENG-1: Mine".to_owned();
+    github.tell(&pull).await;
+    assert_eq!(title(Value::Null).await, (json!("ENG-1: Mine"), 0));
+    assert_eq!(title(json!("Other")).await, (json!("Other"), 1));
+    assert_eq!(title(Value::Null).await, (json!("ENG-1: Mine"), 1));
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn no_link_stays_open_when_its_pull_request_ended(owner: PgPool) {
     let server = Server::start(owner).await;
     let (agent, github) = acme(&server).await;

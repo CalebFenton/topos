@@ -8,7 +8,7 @@ use topos_api::{
 use super::chain::refuse_loop;
 use super::{load, rank, resolve_all, rewrite, writable};
 use crate::store::tx::WriteTx;
-use crate::store::{Error, names};
+use crate::store::{Error, description, names};
 
 pub async fn update(tx: &mut WriteTx, issue: &Ref, patch: IssuePatch) -> Result<Issue, Error> {
     let id = writable(tx, issue).await?;
@@ -55,9 +55,10 @@ pub async fn update_batch(tx: &mut WriteTx, batch: IssuesPatch) -> Result<Issues
 async fn edit(
     tx: &mut WriteTx,
     ids: &[IssueId],
-    patch: IssuePatch,
+    mut patch: IssuePatch,
     blame: impl Fn(&Issue, Problem) -> Problem,
 ) -> Result<Vec<Issue>, Error> {
+    patch.description = description::whole(patch.description);
     let names = names::load(tx).await?;
     let before = load(tx, &names, ids).await?;
     for (row, shown) in &before {
@@ -93,7 +94,9 @@ async fn edit(
     for ((row, shown), rank) in before.iter().zip(ranks) {
         let issue = |issue: &Ref| found.id(issue);
         let edited = patch.clone().apply(row, &names, issue, rank, tx.now);
-        after.push(edited.map_err(|problem| blame(shown, problem))?);
+        let mut edited = edited.map_err(|problem| blame(shown, problem))?;
+        description::drop_blank(&mut edited.description);
+        after.push(edited);
     }
     found.refuse_trashed()?;
     let parent = after.first().and_then(|row| row.parent_id);

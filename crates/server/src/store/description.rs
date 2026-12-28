@@ -2,7 +2,7 @@
 
 use jiff::SignedDuration;
 use jiff_sqlx::ToSqlx as _;
-use topos_api::{Actor, DescriptionVersion, IssueId, Problem, ProblemType, Ref};
+use topos_api::{Actor, DescriptionVersion, Field, IssueId, Markdown, Problem, ProblemType, Ref};
 use uuid::Uuid;
 
 use crate::store::Error;
@@ -26,16 +26,27 @@ pub(super) struct Written<'a> {
     pub text: Option<&'a str>,
 }
 
-/// Keeps new texts as the caller's, but for blank ones.
+/// White space alone is no text: a request with it is one without, or with `null`.
+/// `chk_*_description` refuses what gets past this and `drop_blank`.
+pub(super) fn whole(text: Field<Option<Markdown>>) -> Field<Option<Markdown>> {
+    let whole = |text: Option<Markdown>| text.filter(|Markdown(text)| !text.trim().is_empty());
+    Field(text.0.map(whole))
+}
+
+/// As `whole`, for what `descriptionEdits` leave.
+pub(super) fn drop_blank(text: &mut Option<String>) {
+    text.take_if(|text| text.trim().is_empty());
+}
+
+/// Keeps new texts as the caller's.
 ///
 /// A replaced text goes for good when it is a step of the edit that the caller goes on with.
 /// Never one that an agent wrote, the first text of an object, or one that makes way for an
-/// earlier text: then nothing else holds what the person wrote.
+/// earlier text or for none: then nothing else holds what the person wrote.
 pub(super) async fn write(tx: &mut WriteTx, of: Of, written: &[Written<'_>]) -> Result<(), Error> {
     if written.is_empty() {
         return Ok(());
     }
-    let present = |text: &&str| !text.trim().is_empty();
     let (caller, now) = (&tx.caller, tx.now);
     sqlx::query!(
         "with written as (
@@ -43,9 +54,13 @@ pub(super) async fn write(tx: &mut WriteTx, of: Of, written: &[Written<'_>]) -> 
              as w(object_id, replaced, version, description)
          ), step as (
            delete from description_versions v using written w
-           where v.object_id = w.object_id and v.version = w.replaced and v.version > 1
+           where v.object_id = w.object_id and v.version = w.replaced
+             and w.description is not null
              and not $6 and not v.created_by_is_agent and v.created_by_user_id = $5
              and v.created_by_client = $7 and v.created_at > $9
+             and exists (
+               select from description_versions first
+               where first.object_id = v.object_id and first.version < v.version)
              and not exists (
                select from description_versions earlier
                where earlier.object_id = v.object_id and earlier.version < v.version
@@ -59,10 +74,7 @@ pub(super) async fn write(tx: &mut WriteTx, of: Of, written: &[Written<'_>]) -> 
         &written.iter().map(|w| w.object).collect::<Vec<_>>(),
         &written.iter().map(|w| w.replaced).collect::<Vec<_>>(),
         &written.iter().map(|w| w.version).collect::<Vec<_>>(),
-        &written
-            .iter()
-            .map(|w| w.text.filter(present))
-            .collect::<Vec<_>>() as _,
+        &written.iter().map(|w| w.text).collect::<Vec<_>>() as _,
         caller.user as _,
         caller.agent(),
         caller.client,

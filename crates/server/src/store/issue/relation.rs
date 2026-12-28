@@ -1,9 +1,9 @@
 //! Issue relations; both endpoints display the relation, so both are updated and logged.
 
-use topos_api::{Category, Issue, IssueId, Problem, ProblemType, Ref, RelationType};
+use topos_api::{Category, Issue, IssueId, IssueRow, Problem, ProblemType, Ref, RelationType};
 
 use super::chain::refuse_loop;
-use super::{load, rewrite, writable};
+use super::{load, touch_and_log, writable};
 use crate::store::tx::{Tx, WriteTx};
 use crate::store::{Error, names};
 
@@ -81,10 +81,7 @@ pub async fn relate(
     if row.parts.relations.contains(&(edge.how, edge.other)) == exist {
         return Ok(before.swap_remove(asked).1);
     }
-    let mut after: Vec<_> = before.iter().map(|(row, _)| row.clone()).collect();
-    for row in &mut after {
-        row.updated_at = tx.now;
-    }
+    let mut closed_as = None;
     if !exist {
         edge.remove(tx).await?;
     } else if edge.how == RelationType::DuplicateOf {
@@ -100,12 +97,16 @@ pub async fn relate(
         edge.add(tx).await?;
         let team = names.team_of(row.team_id);
         let canceled = team.and_then(|team| team.first(Category::Canceled));
-        if let Some(canceled) = canceled.filter(|_| shown.category.is_open()) {
-            after[0].enter(&names, canceled, tx.now);
-        }
+        closed_as = canceled.filter(|_| shown.category.is_open());
     } else {
         edge.add(tx).await?;
     }
-    let mut now = rewrite(tx, &names, before, after).await?;
-    Ok(now.swap_remove(asked))
+    let now = tx.now;
+    let close = |row: &mut IssueRow| {
+        if let Some(status) = closed_as.filter(|_| row.id == edge.issue) {
+            row.enter(&names, status, now);
+        }
+    };
+    let mut related = touch_and_log(tx, &names, before, close).await?;
+    Ok(related.swap_remove(asked))
 }

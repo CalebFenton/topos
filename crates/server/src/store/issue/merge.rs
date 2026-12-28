@@ -4,7 +4,7 @@ use topos_api::{
 };
 
 use super::relation::Edge;
-use super::{load, load_one, resolve_all, rewrite, scope};
+use super::{load, load_one, resolve_all, scope, touch_and_log};
 use crate::store::notification::News;
 use crate::store::tx::WriteTx;
 use crate::store::{
@@ -66,18 +66,14 @@ pub async fn merge(tx: &mut WriteTx, issue: &Ref, merge: MergeIssue) -> Result<I
         NotificationReason::Commented,
     );
     notification::tell(tx, vec![news]).await?;
-    let after = before.iter().map(|(row, _)| IssueRow {
-        parent_id: match row.parent_id {
+    let adopt = |row: &mut IssueRow| {
+        if row.parent_id == Some(from) {
             // Promote the child branch containing `to` to `from`'s parent to avoid a cycle.
-            Some(parent) if parent == from && branch == Some(row.id) => gone.parent_id,
-            Some(parent) if parent == from => Some(to),
-            parent => parent,
-        },
-        updated_at: tx.now,
-        ..row.clone()
-    });
-    let after = after.collect();
-    rewrite(tx, &names, before, after).await?;
+            let holds_it = branch == Some(row.id);
+            row.parent_id = if holds_it { gone.parent_id } else { Some(to) };
+        }
+    };
+    touch_and_log(tx, &names, before, adopt).await?;
 
     erase(tx, &gone, to).await?;
     let mut place = scope(&gone);

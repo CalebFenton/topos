@@ -1,8 +1,8 @@
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx as _;
-use topos_api::{Issue, IssueId, IssueRow, Ref, UnresolvedRef};
+use topos_api::{Issue, IssueId, Ref, UnresolvedRef};
 
-use super::{load, load_one, resolve, rewrite, scope};
+use super::{load, load_one, resolve, rewrite, scope, touch_and_log};
 use crate::store::tx::WriteTx;
 use crate::store::{Error, comment, favorite, link, names, notification};
 
@@ -68,13 +68,7 @@ pub(in crate::store) async fn purge(tx: &mut WriteTx) -> Result<bool, Error> {
     .await?;
     if !under.is_empty() {
         let before = load(tx, &names, &under).await?;
-        let rows = before.iter().map(|(row, _)| IssueRow {
-            parent_id: None,
-            updated_at: tx.now,
-            ..row.clone()
-        });
-        let after = rows.collect();
-        rewrite(tx, &names, before, after).await?;
+        touch_and_log(tx, &names, before, |row| row.parent_id = None).await?;
         // Return early in case more than `BATCH` children remain before deleting parents.
         return Ok(false);
     }
@@ -100,11 +94,6 @@ pub(in crate::store) async fn purge(tx: &mut WriteTx) -> Result<bool, Error> {
     )
     .execute(&mut *tx.db)
     .await?;
-    let after = before.iter().map(|(row, _)| IssueRow {
-        updated_at: tx.now,
-        ..row.clone()
-    });
-    let after = after.collect();
-    rewrite(tx, &names, before, after).await?;
+    touch_and_log(tx, &names, before, |_| ()).await?;
     Ok(false)
 }
