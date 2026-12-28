@@ -12,10 +12,13 @@ repos:
       - id: mixed-line-ending
         args: ["--fix=lf"]
         priority: 0
+      # `pg_dump` ends its output with an empty line.
       - id: trailing-whitespace
+        exclude: '^crates/server/schema\.generated\.sql$'
         stages: [pre-commit]
         priority: 1
       - id: end-of-file-fixer
+        exclude: '^crates/server/schema\.generated\.sql$'
         stages: [pre-commit]
         priority: 2
       - id: check-added-large-files
@@ -134,14 +137,23 @@ repos:
         types: [dockerfile]
         priority: 10
 
-      # Lint all migrations on any change; .squawk.toml may exclude every one of them.
       - id: squawk
-        name: SQL migration lint
-        entry: squawk --no-error-on-unmatched-pattern 'crates/server/migrations/*.sql'
+        name: SQL lint of new migrations
+        entry: scripts/lint-squawk-new-migrations
         language: mise
         additional_dependencies: ["github:sbdchd/squawk@2.74.0"]
-        files: '^(crates/server/migrations/.*\.sql|\.squawk\.toml)$'
+        files: '^crates/server/migrations/.*\.sql$'
+        require_serial: true
+        priority: 10
+
+      # Reads commits and not the working tree, so it runs before a push.
+      - id: migrations-append-only
+        name: migrations only get added
+        entry: scripts/migrations-append-only
+        language: system
+        always_run: true
         pass_filenames: false
+        stages: [pre-push]
         priority: 10
 
       # Unset RUSTUP_TOOLCHAIN so agent shells respect rust-toolchain.toml.

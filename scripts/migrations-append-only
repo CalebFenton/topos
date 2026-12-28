@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Fails when this branch changes, renames or deletes a migration that master has,
+# or gives a new one a version that another has. sqlx keeps a checksum for each
+# version: a database that has run a migration refuses another one in its place.
+# The versions are compared with the tip of master, and not with the commit that
+# the branch began at, because the other migration can be merged later.
+#   scripts/migrations-append-only [BASE]    BASE is origin/master when left out
+set -euo pipefail
+cd "$(dirname "$0")/.."
+base=${1:-origin/master}
+dir=crates/server/migrations
+git rev-parse --verify --quiet "$base^{commit}" >/dev/null || {
+  echo "$base is missing: git fetch origin master" >&2
+  exit 1
+}
+status=0
+changed=$(git diff --name-status --no-renames --diff-filter=a "$base...HEAD" -- "$dir")
+if [[ $changed ]]; then
+  echo "A migration on $base cannot change. Add another one after it:" >&2
+  echo "$changed" >&2
+  status=1
+fi
+versions=$({
+  git ls-tree --name-only "$base" -- "$dir/"
+  git ls-tree --name-only HEAD -- "$dir/"
+} | sort --unique | sed 's|.*/||; s|_.*||' | uniq --repeated)
+if [[ $versions ]]; then
+  echo "More than one migration, here and on $base, has the version: $versions. Take the next free one." >&2
+  status=1
+fi
+exit $status

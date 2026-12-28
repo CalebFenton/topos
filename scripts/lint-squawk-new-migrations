@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Runs squawk on those of the migrations in the arguments that master does not
+# have. One that it has cannot change (scripts/migrations-append-only), so a new
+# rule of squawk would find what nobody can mend. A migration that breaks a rule
+# on purpose says why above the statement: `-- squawk-ignore <rule>`.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+git rev-parse --verify --quiet 'origin/master^{commit}' >/dev/null || {
+  echo 'origin/master is missing: git fetch origin master' >&2
+  exit 1
+}
+new=()
+for migration in "$@"; do
+  git cat-file -e "origin/master:$migration" 2>/dev/null || new+=("$migration")
+done
+[[ ${#new[@]} == 0 ]] || exec squawk "${new[@]}"
