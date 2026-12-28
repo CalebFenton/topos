@@ -11,6 +11,9 @@ const COMMITTED: &str = include_str!("../../../docs/openapi.json");
 /// <https://spec.openapis.org/oas/3.2/schema/2026-11-12>, as it is there.
 const OPENAPI: &str = include_str!("openapi-3.2-schema.json");
 
+/// Schemas of what GitHub sends.
+const GITHUB: [&str; 4] = ["Branch", "GitHubEvent", "PullRequest", "Repository"];
+
 struct Operation<'a> {
     name: String,
     spec: &'a Value,
@@ -185,6 +188,37 @@ fn every_operation_documents_its_errors() {
             }
         }
     }
+}
+
+/// The names that GitHub gives the fields of a delivery are GitHub's.
+#[test]
+fn every_field_and_parameter_of_topos_is_in_camel_case() {
+    let document = topos_server::document();
+    let mut wrong = Vec::new();
+    let is_ours = |schema: &str| !GITHUB.contains(&schema);
+    let schemas = document["components"]["schemas"].as_object().unwrap();
+    let schemas = schemas.iter().filter(|(name, _)| is_ours(name));
+    for (name, schema) in schemas {
+        walk(schema, name, &mut |place, schema| {
+            let fields = schema.get("properties").and_then(Value::as_object);
+            let fields = fields.into_iter().flat_map(serde_json::Map::keys);
+            let fields = fields.filter(|field| field.contains('_'));
+            wrong.extend(fields.map(|field| format!("{place}/{field}")));
+        });
+    }
+    let shared = document["components"]["parameters"].as_object().unwrap();
+    let own = operations(&document).into_iter();
+    let own = own.flat_map(|operation| operation.spec["parameters"].as_array().unwrap());
+    for parameter in shared.values().chain(own) {
+        let name = parameter["name"].as_str().unwrap_or_default();
+        wrong.extend(name.contains('_').then(|| name.to_owned()));
+    }
+    for Operation { name, spec } in operations(&document) {
+        let id = spec["operationId"].as_str().unwrap();
+        let is_verb_noun = !id.contains('_') && id.contains(char::is_uppercase);
+        assert!(is_verb_noun, "{name}: {id}");
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 /// A field that may be missing and may be `null` has two ways to say one thing. What a request

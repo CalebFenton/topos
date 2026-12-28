@@ -28,7 +28,7 @@ TOPOS_DATABASE_URL=postgres://topos_app:topos@$postgres/topos_e2e \
   "$bin/topos-server" serve >target/e2e/server.log &
 server=$!
 trap 'kill $server' EXIT
-until curl -sf "$TOPOS_URL/readyz" >/dev/null; do
+until curl -sf "$TOPOS_URL/ready" >/dev/null; do
   kill -0 $server
   sleep 0.1
 done

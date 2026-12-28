@@ -1,5 +1,5 @@
 use clap::Subcommand;
-use topos_api::{Followers, InboxState, Notification, NotificationsPatch, Page, Ref};
+use topos_api::{Followers, InboxState, Notification, NotificationQuery, NotificationsPatch, Ref};
 
 use crate::input;
 use crate::output::{Text, at, by, quoted};
@@ -28,12 +28,10 @@ pub enum Command {
 impl Command {
     pub async fn run(self, topos: &Topos) -> Done {
         match self {
-            Self::List { all: true } => topos.show(Notification::list()).await,
-            Self::List { all: false } => {
-                let mut page: Page<Notification> = topos.send(&Notification::list()).await?;
-                page.items.retain(|told| told.read_at.is_none());
-                topos.say(&page);
-                Ok(())
+            Self::List { all } => {
+                let unread = (!all).then_some(true);
+                let query = NotificationQuery { unread };
+                topos.show(Notification::list(&query)).await
             }
             Self::Read { issues, undo } => {
                 let patch = NotificationsPatch {

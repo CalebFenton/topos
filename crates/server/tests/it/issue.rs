@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use topos_api::{FieldCode, Reason};
+use topos_api::{FieldCode, ProblemType};
 
 use crate::world::Server;
 
@@ -16,14 +16,14 @@ async fn every_bad_reference_is_reported_at_once(owner: PgPool) {
         .await
         .unwrap_err();
     let mut fields: Vec<_> = problem
-        .errors
+        .violations
         .iter()
         .map(|error| error.field.as_str())
         .collect();
     fields.sort_unstable();
     assert_eq!(fields, ["assignee", "parent", "status"]);
     let status = problem
-        .errors
+        .violations
         .iter()
         .find(|error| error.field == "status")
         .unwrap();
@@ -31,11 +31,11 @@ async fn every_bad_reference_is_reported_at_once(owner: PgPool) {
     assert_eq!(agent.get("/issues").await["items"], json!([]));
 
     agent.issues(["One"]).await;
-    let wrong = json!({ "parent": "ENG-9", "status": "In Rev", "rank_after": "ENG-8" });
+    let wrong = json!({ "parent": "ENG-9", "status": "In Rev", "rankAfter": "ENG-8" });
     let problem = agent.patch("/issues/ENG-1", wrong).await.unwrap_err();
-    let fields = problem.errors.iter().map(|error| error.field.as_str());
+    let fields = problem.violations.iter().map(|error| error.field.as_str());
     let fields: Vec<_> = fields.collect();
-    assert_eq!(fields, ["status", "parent", "rank_after"]);
+    assert_eq!(fields, ["status", "parent", "rankAfter"]);
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
@@ -49,13 +49,13 @@ async fn text_that_nobody_should_send_is_a_422(owner: PgPool) {
             .request(topos_api::Method::Post, "/issues", new)
             .await
             .unwrap_err();
-        assert_eq!(problem.errors[0].field, "title", "{title:?}");
+        assert_eq!(problem.violations[0].field, "title", "{title:?}");
     }
     let missing = json!({ "team": "ENG" });
     let missing = agent.request(topos_api::Method::Post, "/issues", missing);
     let missing = missing.await.unwrap_err();
-    assert_eq!(missing.errors[0].field, "title");
-    assert_eq!(missing.errors[0].code, FieldCode::Required);
+    assert_eq!(missing.violations[0].field, "title");
+    assert_eq!(missing.violations[0].code, FieldCode::Required);
     agent.issues(["One"]).await;
     for (field, wrong) in [
         ("title", json!({})),
@@ -70,7 +70,7 @@ async fn text_that_nobody_should_send_is_a_422(owner: PgPool) {
     ] {
         let patch = json!({ field: wrong });
         let problem = agent.patch("/issues/ENG-1", patch).await.unwrap_err();
-        let error = &problem.errors[0];
+        let error = &problem.violations[0];
         assert_eq!(
             (&*error.field, error.code),
             (field, FieldCode::InvalidValue)
@@ -108,30 +108,32 @@ async fn a_description_is_never_replaced_unseen(owner: PgPool) {
     let edit = |body: Value| agent.patch(&path, body);
 
     let first = edit(json!({ "description": "one" })).await.unwrap();
-    assert_eq!(first["description_version"], 2);
+    assert_eq!(first["descriptionVersion"], 2);
     let problem = edit(json!({ "description": "two" })).await.unwrap_err();
-    assert_eq!(problem.errors[0].field, "description_version");
-    let two = json!({ "description": "two", "description_version": 2 });
-    assert_eq!(edit(two.clone()).await.unwrap()["description_version"], 3);
-    assert_eq!(edit(two).await.unwrap()["description_version"], 3);
+    assert_eq!(problem.violations[0].field, "descriptionVersion");
+    let two = json!({ "description": "two", "descriptionVersion": 2 });
+    assert_eq!(edit(two.clone()).await.unwrap()["descriptionVersion"], 3);
+    assert_eq!(edit(two).await.unwrap()["descriptionVersion"], 3);
 
-    let stale = json!({ "description": "three", "description_version": 2, "title": "New" });
+    let stale = json!({ "description": "three", "descriptionVersion": 2, "title": "New" });
     let problem = edit(stale).await.unwrap_err();
-    assert_eq!(problem.reason, Some(Reason::DescriptionChanged));
+    assert_eq!(problem.r#type, ProblemType::DescriptionChanged);
     assert_eq!(
-        problem.more["current"],
-        json!({ "description": "two", "description_version": 3 })
+        problem.current,
+        json!({ "description": "two", "descriptionVersion": 3 })
+            .as_object()
+            .cloned()
     );
-    let alone = json!({ "description_version": 2, "title": "New" });
+    let alone = json!({ "descriptionVersion": 2, "title": "New" });
     let problem = edit(alone).await.unwrap_err();
-    assert_eq!(problem.reason, Some(Reason::DescriptionChanged));
+    assert_eq!(problem.r#type, ProblemType::DescriptionChanged);
     let now = agent.get(&path).await;
     assert_eq!(
         (&now["title"], &now["description"]),
         (&json!("Text"), &json!("two"))
     );
 
-    let cleared = json!({ "description": null, "description_version": 3 });
+    let cleared = json!({ "description": null, "descriptionVersion": 3 });
     assert_eq!(edit(cleared).await.unwrap()["description"], Value::Null);
     let log = agent
         .get(&format!("/changes?after=0&limit=200&issue={key}"))
@@ -153,9 +155,9 @@ async fn a_parent_chain_never_returns_to_its_start(owner: PgPool) {
     under(&b, &a).await.unwrap();
     under(&c, &b).await.unwrap();
     let problem = under(&a, &c).await.unwrap_err();
-    assert_eq!(problem.reason, Some(Reason::Cycle));
-    assert_eq!(problem.more["path"], json!([a, c, b, a]));
-    assert_eq!(under(&a, &a).await.unwrap_err().reason, Some(Reason::Cycle));
+    assert_eq!(problem.r#type, ProblemType::Cycle);
+    assert_eq!(problem.path.join(" "), format!("{a} {c} {b} {a}"));
+    assert_eq!(under(&a, &a).await.unwrap_err().r#type, ProblemType::Cycle);
 
     let [x, y] = agent.issues(["x", "y"]).await;
     let (one, two) = tokio::join!(under(&x, &y), under(&y, &x));
@@ -166,7 +168,7 @@ async fn a_parent_chain_never_returns_to_its_start(owner: PgPool) {
         .await
         .unwrap();
     let parent = agent.get(&format!("/issues/{b}")).await;
-    assert_eq!(parent["sub_issues"], json!({ "total": 1, "closed": 1 }));
+    assert_eq!(parent["subIssues"], json!({ "total": 1, "closed": 1 }));
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
@@ -181,16 +183,16 @@ async fn times_follow_the_category(owner: PgPool) {
         .patch(&path, json!({ "status": "Done" }))
         .await
         .unwrap();
-    assert!(done["completed_at"].is_string());
+    assert!(done["completedAt"].is_string());
     let shipped = agent
         .patch(&path, json!({ "status": "Shipped" }))
         .await
         .unwrap();
-    assert_eq!(shipped["completed_at"], done["completed_at"]);
-    assert_ne!(shipped["updated_at"], done["updated_at"]);
+    assert_eq!(shipped["completedAt"], done["completedAt"]);
+    assert_ne!(shipped["updatedAt"], done["updatedAt"]);
     let open = agent
         .patch(&path, json!({ "status": "Todo" }))
         .await
         .unwrap();
-    assert_eq!(open["completed_at"], Value::Null);
+    assert_eq!(open["completedAt"], Value::Null);
 }

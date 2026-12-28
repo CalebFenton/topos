@@ -241,7 +241,7 @@ impl NewIssue {
         let mut relations = Vec::new();
         for (field, how, others) in [
             ("blocks", RelationType::Blocks, blocks),
-            ("blocked_by", RelationType::BlockedBy, blocked_by),
+            ("blockedBy", RelationType::BlockedBy, blocked_by),
         ] {
             let find = |other: &Ref| issue(other).ok_or_else(|| UnresolvedRef::issue(other));
             let found = unresolved.check_all(field, &others.or(Vec::new()), find);
@@ -358,8 +358,8 @@ impl IssuePatch {
         };
         row.relabel(
             found("labels", labels),
-            found("add_labels", add_labels).unwrap_or_default(),
-            &found("remove_labels", remove_labels).unwrap_or_default(),
+            found("addLabels", add_labels).unwrap_or_default(),
+            &found("removeLabels", remove_labels).unwrap_or_default(),
         );
         row.priority = priority.or(row.priority);
         row.due_date = due_date.or(row.due_date);

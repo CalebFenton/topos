@@ -9,16 +9,16 @@ use super::credentials::Needs;
 use super::{Sent, Sweep};
 
 impl Sweep<'_> {
-    /// With `dry_run`, an operation answers as it would and saves nothing.
+    /// With `dryRun`, an operation answers as it would and saves nothing.
     pub async fn saves_nothing_when_dry(&self, valid: &Sent) {
         let parameters = self.operation.spec["parameters"].as_array().unwrap();
-        if !parameters.iter().any(|known| known["name"] == "dry_run") {
+        if !parameters.iter().any(|known| known["name"] == "dryRun") {
             return;
         }
         let what = format!("{}: a dry run", self.name);
         let before = self.place.witness.head().await;
         let mut dry = valid.clone();
-        dry.query.push(("dry_run".to_owned(), "true".to_owned()));
+        dry.query.push(("dryRun".to_owned(), "true".to_owned()));
         let answer = self.request(&dry).send().await.unwrap();
         assert!(answer.status().is_success(), "{what}: {}", answer.status());
         assert!(!answer.headers().contains_key("location"), "{what}");

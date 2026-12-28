@@ -1,7 +1,7 @@
 use jiff_sqlx::ToSqlx as _;
 use topos_api::{
-    Actor, DeleteLink, IssueId, Link, LinkId, ObjectKind, Page, PullRequestState, PutLink, Ref,
-    TeamId, Title, UnresolvedRef,
+    Actor, IssueId, Link, LinkId, NewLink, ObjectKind, Page, Problem, ProblemType,
+    PullRequestState, Ref, TeamId, Title, UnresolvedRef,
 };
 use uuid::Uuid;
 
@@ -85,8 +85,8 @@ pub(super) async fn load(
     Ok(shown.collect())
 }
 
-pub async fn put(tx: &mut WriteTx, issue: &Ref, link: PutLink) -> Result<Link, Error> {
-    let PutLink { url, title } = link;
+pub async fn create(tx: &mut WriteTx, issue: &Ref, new: NewLink) -> Result<Link, Error> {
+    let NewLink { url, title } = new;
     let id = issue::writable(tx, issue).await?;
     let before = load(tx, &[id.0], Some(url.as_str())).await?.pop();
     let title = title.0.map(|title| title.map(Title::into_inner));
@@ -117,17 +117,34 @@ pub async fn put(tx: &mut WriteTx, issue: &Ref, link: PutLink) -> Result<Link, E
     Ok(after)
 }
 
-pub async fn delete(tx: &mut WriteTx, issue: &Ref, query: &DeleteLink) -> Result<(), Error> {
-    let DeleteLink { url } = query;
-    let id = issue::writable(tx, issue).await?;
-    let Some((scope, link)) = load(tx, &[id.0], Some(url.as_str())).await?.pop() else {
-        return Ok(());
-    };
+pub async fn get(tx: &mut Tx, link: &Ref) -> Result<Link, Error> {
+    Ok(find(tx, link).await?.1)
+}
+
+pub async fn delete(tx: &mut WriteTx, link: &Ref) -> Result<(), Error> {
+    let (scope, link) = find(tx, link).await?;
+    issue::writable(tx, &link.issue.as_str().into()).await?;
     sqlx::query!("delete from links where id = $1", link.id.0)
         .execute(&mut *tx.db)
         .await?;
     tx.record(scope, Some(&link), None);
     Ok(())
+}
+
+async fn find(tx: &mut Tx, link: &Ref) -> Result<(Scope, Link), Error> {
+    let place = sqlx::query!("select issue_id, url from links where id = $1", link.id());
+    let found = match place.fetch_optional(&mut *tx.db).await? {
+        Some(place) => load(tx, &[place.issue_id], Some(&place.url)).await?.pop(),
+        None => None,
+    };
+    let missing = || {
+        let detail = format!(
+            "No link \"{link}\". A link has no name: `GET /issues/{{issue}}/links` has the `id` of \
+             each one."
+        );
+        Problem::new(ProblemType::NotFound, detail)
+    };
+    Ok(found.ok_or_else(missing)?)
 }
 
 pub(super) async fn move_all(tx: &mut WriteTx, from: IssueId, to: IssueId) -> Result<(), Error> {

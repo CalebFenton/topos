@@ -132,7 +132,7 @@ pub async fn update(tx: &mut WriteTx, team: &Ref, patch: TeamPatch) -> Result<Te
     let mut unresolved = UnresolvedRefs::default();
     let default_status = default_status.or(before.default_status.as_str().into());
     let found = names.status(before, &default_status);
-    let Some(default_status) = unresolved.check("default_status", found) else {
+    let Some(default_status) = unresolved.check("defaultStatus", found) else {
         return Err(unresolved.into_problem().into());
     };
     let after = Team {

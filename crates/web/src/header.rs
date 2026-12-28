@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 use topos_api::replica::Listing;
-use topos_api::{Favorite, FieldError, Ref};
+use topos_api::{Favorite, FieldViolation, Ref};
 
 use crate::favorites::FavoriteButton;
 use crate::filter_box::FilterBox;
@@ -17,7 +17,7 @@ use crate::shell::MenuButton;
 use crate::views::Keep;
 
 #[component]
-pub fn Header(screen: Screen, wrong: ReadSignal<Vec<FieldError>>) -> Element {
+pub fn Header(screen: Screen, wrong: ReadSignal<Vec<FieldViolation>>) -> Element {
     let replica = screen.workspace.replica;
     let browse = screen.browse;
     let count = use_memo(move || browse.read().count());
@@ -104,8 +104,8 @@ pub fn Header(screen: Screen, wrong: ReadSignal<Vec<FieldError>>) -> Element {
 }
 
 #[component]
-fn Wrong(error: FieldError) -> Element {
-    let FieldError {
+fn Wrong(error: FieldViolation) -> Element {
+    let FieldViolation {
         message,
         candidates,
         allowed,

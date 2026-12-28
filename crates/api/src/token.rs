@@ -5,6 +5,7 @@ use crate::{Call, Field, Name, Page, Ref, TokenId};
 
 /// Workspace-scoped API token belonging to one user.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Token {
     pub id: TokenId,
@@ -39,7 +40,7 @@ pub enum TokenKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "schema", schema(example = json!({ "name": "codex@laptop", "kind": "agent" })))]
 pub struct NewToken {

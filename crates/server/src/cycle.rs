@@ -15,11 +15,11 @@ pub fn routes() -> OpenApiRouter<App> {
 
 /// List a team's cycles by number.
 ///
-/// Topos creates, starts, and closes cycles on the schedule set by `update_team`
+/// Topos creates, starts, and closes cycles on the schedule set by `updateTeam`
 /// and maintains three upcoming cycles. When a cycle ends, its open issues move
 /// to the next cycle with change-log entries. Completed cycles keep their closing
 /// `progress` and never hold open issues.
-#[utoipa::path(get, path = "/teams/{team}/cycles", operation_id = "list_cycles", tag = "cycles",
+#[utoipa::path(get, path = "/teams/{team}/cycles", operation_id = "listCycles", tag = "cycles",
     responses((status = 200, body = Page<Cycle>)))]
 async fn list(Path(team): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| cycle::list(tx, &team).await)
@@ -27,7 +27,7 @@ async fn list(Path(team): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
 }
 
 /// Get a cycle by number, `active`, or `next`.
-#[utoipa::path(get, path = "/teams/{team}/cycles/{cycle}", operation_id = "get_cycle",
+#[utoipa::path(get, path = "/teams/{team}/cycles/{cycle}", operation_id = "getCycle",
     tag = "cycles", responses((status = 200, body = Cycle)))]
 async fn get(Path((team, cycle)): Path<(Ref, Ref)>, read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| cycle::get(tx, &team, &cycle).await)

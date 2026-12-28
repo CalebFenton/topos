@@ -187,7 +187,7 @@ pub fn json(argument: &str) -> Result<Value, String> {
 pub fn changes(patch: &impl serde::Serialize, such_as: &str) -> Result<(), Failure> {
     let patch = serde_json::json!(patch);
     let mut names = patch.as_object().into_iter().flat_map(Map::keys);
-    if names.any(|name| !matches!(name.as_str(), "expect" | "description_version")) {
+    if names.any(|name| !matches!(name.as_str(), "expect" | "descriptionVersion")) {
         return Ok(());
     }
     let why = format!("Nothing to change. Give a flag such as {such_as}.");

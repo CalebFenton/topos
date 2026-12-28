@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio_util::sync::CancellationToken;
-use topos_api::{Code, Problem};
+use topos_api::{Problem, ProblemType};
 use topos_server::{Disk, Mail, StorageLimits};
 
 use crate::world::mails::Mood;
@@ -44,9 +44,9 @@ async fn without_a_database_only_health_answers() {
     tokio::spawn(axum::serve(listener, app).into_future());
 
     let http = reqwest::Client::new();
-    let alive = http.get(format!("{url}/healthz")).send().await.unwrap();
+    let alive = http.get(format!("{url}/health")).send().await.unwrap();
     assert_eq!(alive.status(), 200);
-    for path in ["/readyz", "/api/v1/labels"] {
+    for path in ["/ready", "/api/v1/labels"] {
         let answer = http
             .get(format!("{url}{path}"))
             .bearer_auth("t")
@@ -55,7 +55,7 @@ async fn without_a_database_only_health_answers() {
             .unwrap();
         assert_eq!(answer.status(), 503, "{path}");
         let problem: Problem = answer.json().await.unwrap();
-        assert_eq!(problem.code, Code::Unavailable);
+        assert_eq!(problem.r#type, ProblemType::Unavailable);
     }
 }
 
@@ -76,8 +76,8 @@ async fn what_no_handler_answers_is_a_problem_too(owner: PgPool) {
             .contains("POST")
     );
     assert_eq!(
-        wrong_method.json::<Problem>().await.unwrap().code,
-        Code::MethodNotAllowed
+        wrong_method.json::<Problem>().await.unwrap().r#type,
+        ProblemType::MethodNotAllowed
     );
     for path in [
         "/api/v1/nothing",
@@ -92,14 +92,14 @@ async fn what_no_handler_answers_is_a_problem_too(owner: PgPool) {
             .unwrap();
         assert_eq!(unknown.status(), 404, "{path}");
         assert_eq!(
-            unknown.json::<Problem>().await.unwrap().code,
-            Code::NotFound
+            unknown.json::<Problem>().await.unwrap().r#type,
+            ProblemType::NotFound
         );
     }
     let mut tries = world::TRIES;
     loop {
         let ready = http
-            .get(format!("{}/readyz", server.url))
+            .get(format!("{}/ready", server.url))
             .send()
             .await
             .unwrap();
@@ -279,7 +279,7 @@ async fn a_server_closes_a_cycle_that_is_over(owner: PgPool) {
     let today = jiff::Timestamp::now()
         .to_zoned(jiff::tz::TimeZone::UTC)
         .date();
-    let cycles = json!({ "weeks": 1, "starts_on": today, "time_zone": "UTC" });
+    let cycles = json!({ "weeks": 1, "startsOn": today, "timeZone": "UTC" });
     agent
         .patch("/teams/ENG", json!({ "cycles": cycles }))
         .await
@@ -400,7 +400,7 @@ async fn a_fault_of_the_model_stops_no_create(owner: PgPool) {
     assert_eq!(made["key"], "ENG-1");
     assert!(made.get("similar").is_none(), "{made}");
     // Nor does it end the server, whose background reading meets the same fault.
-    let ready = http.get(format!("{url}/readyz")).send().await.unwrap();
+    let ready = http.get(format!("{url}/ready")).send().await.unwrap();
     assert_eq!(ready.status(), 200);
     let mut errors = log.map(Result::unwrap);
     for what in ["creating without", "reading issues for the search"] {
@@ -426,7 +426,7 @@ async fn after_a_restore_every_follower_is_told_to_read_again(owner: PgPool) {
             let changes = page["items"].as_array().unwrap();
             assert_eq!(changes.len(), 1, "{path}");
             assert_eq!(changes[0]["op"], "reset");
-            assert_eq!(page["next_after"], changes[0]["seq"]);
+            assert_eq!(page["nextAfter"], changes[0]["seq"]);
         }
     }
     // `after_restore` advances issue numbers by 1,000 to avoid reusing post-backup keys.
@@ -473,7 +473,7 @@ async fn operator_mints_tokens_and_refuses_duplicates_or_strangers(owner: PgPool
     .await
     .unwrap_err()
     .into_problem();
-    assert_eq!(dup.code, Code::Conflict);
+    assert_eq!(dup.r#type, ProblemType::NameTaken);
 
     // The same person in another workspace, where the name is free.
     let other = NewWorkspace {
@@ -497,7 +497,7 @@ async fn operator_mints_tokens_and_refuses_duplicates_or_strangers(owner: PgPool
         .await
         .unwrap_err()
         .into_problem();
-        assert_eq!(err.code, Code::NotFound);
+        assert_eq!(err.r#type, ProblemType::NotFound);
     }
 }
 

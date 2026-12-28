@@ -1,8 +1,8 @@
-//! `?dry_run=true` answers as the write would, and leaves nothing.
+//! `?dryRun=true` answers as the write would, and leaves nothing.
 
 use serde_json::json;
 use sqlx::PgPool;
-use topos_api::{Code, FieldCode, Method, Reason};
+use topos_api::{FieldCode, Method, ProblemType};
 
 use crate::world::Server;
 
@@ -20,7 +20,7 @@ async fn a_dry_run_leaves_nothing(owner: PgPool) {
 
     let new = json!({ "team": "ENG", "title": "Two", "status": "Todo" });
     let made = agent
-        .request(Method::Post, "/issues?dry_run=true", new.clone())
+        .request(Method::Post, "/issues?dryRun=true", new.clone())
         .await
         .unwrap();
     assert_eq!(
@@ -29,10 +29,10 @@ async fn a_dry_run_leaves_nothing(owner: PgPool) {
     );
     let patch = json!({ "status": "Done" });
     let done = agent
-        .patch("/issues/ENG-1?dry_run=true&fields=status", patch)
+        .patch("/issues/ENG-1?dryRun=true&fields=status", patch)
         .await;
     assert_eq!(done.unwrap(), json!({ "status": "Done" }));
-    agent.delete("/issues/ENG-1?dry_run=true").await.unwrap();
+    agent.delete("/issues/ENG-1?dryRun=true").await.unwrap();
 
     assert_eq!(agent.head().await, head);
     assert_eq!(kept().await, keys);
@@ -46,7 +46,7 @@ async fn a_dry_run_leaves_nothing(owner: PgPool) {
     );
     // The write itself comes after, and `false` is a write.
     let made = agent
-        .request(Method::Post, "/issues?dry_run=false", new)
+        .request(Method::Post, "/issues?dryRun=false", new)
         .await
         .unwrap();
     assert_eq!(made["key"], "ENG-2");
@@ -59,19 +59,19 @@ async fn a_dry_run_is_refused_as_the_write_would_be(owner: PgPool) {
     let agent = server.acme().await;
     agent.issues(["One"]).await;
     let wrong = agent
-        .patch("/issues/ENG-1?dry_run=true", json!({ "status": "Dnoe" }))
+        .patch("/issues/ENG-1?dryRun=true", json!({ "status": "Dnoe" }))
         .await;
     assert_eq!(
-        wrong.unwrap_err().errors[0].code,
+        wrong.unwrap_err().violations[0].code,
         FieldCode::UnknownReference
     );
     let stale = json!({ "status": "Done", "expect": { "status": "Todo" } });
-    let stale = agent.patch("/issues/ENG-1?dry_run=true", stale).await;
-    assert_eq!(stale.unwrap_err().reason, Some(Reason::ValueChanged));
+    let stale = agent.patch("/issues/ENG-1?dryRun=true", stale).await;
+    assert_eq!(stale.unwrap_err().r#type, ProblemType::ValueChanged);
     let wrong = agent
-        .patch("/issues/ENG-1?dry_run=yes", json!({ "status": "Done" }))
+        .patch("/issues/ENG-1?dryRun=yes", json!({ "status": "Done" }))
         .await;
-    assert_eq!(wrong.unwrap_err().errors[0].field, "dry_run");
+    assert_eq!(wrong.unwrap_err().violations[0].field, "dryRun");
 
     // What does more than write to the database has no such parameter, and does nothing.
     let caleb = server.sign_in("caleb@acme.test").await.open("acme");
@@ -80,14 +80,18 @@ async fn a_dry_run_is_refused_as_the_write_would_be(owner: PgPool) {
     for (method, path, body) in [
         (Method::Post, "/invitations", invite),
         (Method::Post, "/tokens", token),
-        (Method::Put, "/github", json!(null)),
+        (Method::Put, "/integrations/github", json!(null)),
         (Method::Get, "/issues", json!(null)),
     ] {
         let refused = caleb
-            .request(method, &format!("{path}?dry_run=true"), body)
+            .request(method, &format!("{path}?dryRun=true"), body)
             .await;
         let refused = refused.unwrap_err();
-        assert_eq!(refused.code, Code::ValidationFailed, "{path}");
-        assert_eq!(refused.errors[0].code, FieldCode::UnknownField, "{path}");
+        assert_eq!(refused.r#type, ProblemType::ValidationFailed, "{path}");
+        assert_eq!(
+            refused.violations[0].code,
+            FieldCode::UnknownField,
+            "{path}"
+        );
     }
 }

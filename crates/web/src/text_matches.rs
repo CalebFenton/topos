@@ -3,7 +3,7 @@
 
 use topos_api::filter::Test;
 use topos_api::replica::{Group, List, Replica, Row};
-use topos_api::{Category, Color, Filter, Found, IssueRow, MatchedIn, SearchQuery};
+use topos_api::{Category, Color, Filter, IssueRow, MatchedIn, SearchQuery, SearchResult};
 
 use crate::lists::words;
 use crate::search::searchable;
@@ -36,7 +36,7 @@ pub fn query(filter: &str, read: impl Fn(&str) -> Option<Filter>) -> Option<Sear
         return None;
     }
     Some(SearchQuery {
-        q: searchable(&q.join(" "))?,
+        query: searchable(&q.join(" "))?,
         filter: (!rest.is_empty()).then(|| rest.join(" ")),
         limit: Some(MOST),
     })
@@ -56,12 +56,12 @@ fn is_words(filter: &Filter) -> bool {
 pub fn beside(
     replica: &Replica,
     asked: &SearchQuery,
-    mut found: Vec<Found>,
+    mut found: Vec<SearchResult>,
     own: &Filter,
     rest: &Filter,
-) -> Vec<Found> {
+) -> Vec<SearchResult> {
     // Quotes ask for exactly these words.
-    let is_exact = asked.q.contains('"');
+    let is_exact = asked.query.contains('"');
     let matches = |filter: &Filter, row: &IssueRow| {
         let category = |status| {
             let status = replica.names().status_of(status);
@@ -71,7 +71,7 @@ pub fn beside(
         filter.matches(row, category, status)
     };
     found.retain(|one| {
-        let is_wanted = !is_exact || one.matched_in != MatchedIn::Meaning;
+        let is_wanted = !is_exact || one.matched_in != MatchedIn::Semantic;
         let row = replica.issue(one.id).filter(|_| is_wanted);
         row.is_some_and(|row| matches(rest, row) && !matches(own, row))
     });
@@ -79,7 +79,7 @@ pub fn beside(
 }
 
 /// Adds a last group to `list`, so that the keys, the selection and the pointer reach its rows too.
-pub fn add(list: &mut List, found: &[Found]) {
+pub fn add(list: &mut List, found: &[SearchResult]) {
     if found.is_empty() {
         return;
     }
@@ -110,7 +110,7 @@ mod tests {
             day_start: &|_| Timestamp::UNIX_EPOCH,
         };
         let query = query(filter, |text| replica.filter(text, clock).ok())?;
-        Some((query.q, query.filter))
+        Some((query.query, query.filter))
     }
 
     #[test]

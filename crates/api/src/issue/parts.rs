@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Issue;
 use crate::problem::{name_of, open_enum};
-use crate::{Call, Category, Code, Comment, File, IssueId, LabelId, Link, Problem, Ref};
+use crate::{Call, Category, Comment, File, IssueId, LabelId, Link, Problem, ProblemType, Ref};
 
 /// Auxiliary issue lists stored in separate tables and loaded by `store::issue::add_parts` of `topos-server`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,7 +57,7 @@ impl RelationType {
         let found = all.find(|kind| name_of(kind) == word.to_lowercase());
         found.ok_or_else(|| Problem {
             candidates: Self::ALL.iter().map(name_of).collect(),
-            ..Problem::new(Code::NotFound, format!("No relation \"{word}\"."))
+            ..Problem::new(ProblemType::NotFound, format!("No relation \"{word}\"."))
         })
     }
 
@@ -83,6 +83,7 @@ impl RelationType {
 
 /// Full issue payload with followers, adjacent issues, links, files, and initial comments.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct IssueContext {
     #[serde(flatten)]
@@ -91,7 +92,7 @@ pub struct IssueContext {
     pub followers: Vec<String>,
     /// Parent, relations, and non-trashed sub-issues. An issue in multiple roles appears once per
     /// role; trashed parents and related issues have `trashed: true`.
-    pub issues: Vec<NearIssue>,
+    pub issues: Vec<RelatedIssue>,
     pub links: Vec<Link>,
     /// Files referenced in current or prior descriptions and comments, oldest first.
     pub files: Vec<File>,
@@ -103,9 +104,9 @@ pub struct IssueContext {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-pub struct NearIssue {
+pub struct RelatedIssue {
     /// Relation from the requested issue to this one (for example, `blocked_by` or `parent`).
-    pub r#type: Nearness,
+    pub r#type: IssueRelationKind,
     pub key: String,
     pub title: String,
     pub status: String,
@@ -114,7 +115,7 @@ pub struct NearIssue {
     pub trashed: bool,
 }
 
-open_enum!(Nearness {
+open_enum!(IssueRelationKind {
     Parent,
     BlockedBy,
     Blocks,
@@ -124,7 +125,7 @@ open_enum!(Nearness {
     SubIssue,
 });
 
-impl From<RelationType> for Nearness {
+impl From<RelationType> for IssueRelationKind {
     fn from(relation: RelationType) -> Self {
         match relation {
             RelationType::Blocks => Self::Blocks,

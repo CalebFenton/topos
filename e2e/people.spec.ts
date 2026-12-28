@@ -66,7 +66,7 @@ test("an address that nobody invited gets no mail and no further", async ({ brow
   await eve.getByRole("button", { name: "Send sign-in code" }).click();
   await expect(eve.getByText("we sent an 8-digit code")).toBeVisible();
   let tries = 0;
-  eve.on("request", (request) => (tries += Number(request.url().endsWith("/auth/sign-in"))));
+  eve.on("request", (request) => (tries += Number(request.url().endsWith("/sessions"))));
   await eve.getByLabel("Code").pressSequentially("1234 567");
   expect(tries).toBe(0);
   await eve.getByLabel("Code").press("8");

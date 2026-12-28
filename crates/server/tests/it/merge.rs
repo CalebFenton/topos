@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use topos_api::{Method, Reason};
+use topos_api::{Method, ProblemType};
 
 use crate::world::{Agent, Server};
 
@@ -34,7 +34,7 @@ async fn a_merge_loses_nothing_and_both_keys_live(owner: PgPool) {
     let [stays, waits, child, blocker] = agent.issues(["stays", "waits", "child", "blocker"]).await;
     let new = json!({
         "team": "OPS", "title": "Goes", "description": "What was *seen*.",
-        "blocks": [waits, stays], "blocked_by": [blocker]
+        "blocks": [waits, stays], "blockedBy": [blocker]
     });
     let goes = agent.post("/issues", new).await;
     let goes = goes["key"].as_str().unwrap();
@@ -58,20 +58,17 @@ async fn a_merge_loses_nothing_and_both_keys_live(owner: PgPool) {
         (&stays, "https://a.test/1"),
     ] {
         let link = json!({ "url": url });
-        agent
-            .put(&format!("/issues/{issue}/links"), link)
-            .await
-            .unwrap();
+        agent.post(&format!("/issues/{issue}/links"), link).await;
     }
 
     let merged = merge(&agent, &moved, &stays).await.unwrap();
     assert_eq!(merged["key"], json!(stays));
     assert_eq!(merged["title"], "stays");
     assert_eq!(
-        (&merged["blocks"], &merged["blocked_by"]),
+        (&merged["blocks"], &merged["blockedBy"]),
         (&json!([waits]), &json!([blocker]))
     );
-    assert_eq!(merged["sub_issues"]["total"], 1);
+    assert_eq!(merged["subIssues"]["total"], 1);
     for key in [goes, &moved, &stays] {
         assert_eq!(agent.get(&format!("/issues/{key}")).await, merged, "{key}");
     }
@@ -137,20 +134,20 @@ async fn a_merge_closes_no_loop(owner: PgPool) {
     relate(&agent, &between, "blocks", &b).await;
     let head = agent.head().await;
     let problem = merge(&agent, &a, &b).await.unwrap_err();
-    assert_eq!(problem.reason, Some(Reason::Cycle));
+    assert_eq!(problem.r#type, ProblemType::Cycle);
     let into_nothing = merge(&agent, &a, "ENG-99").await.unwrap_err();
-    assert_eq!(into_nothing.errors[0].field, "into");
+    assert_eq!(into_nothing.violations[0].field, "into");
     assert_eq!(agent.head().await, head);
 
     relate(&agent, &a, "duplicate_of", &original).await;
     let merged = merge(&agent, &a, &original).await.unwrap();
-    assert_eq!(merged["duplicated_by"], json!([]));
+    assert_eq!(merged["duplicatedBy"], json!([]));
     assert_eq!(merged["blocks"], json!([between]));
 
     agent.delete(&format!("/issues/{b}")).await.unwrap();
     for (from, to) in [(&b, &original), (&original, &b)] {
         let problem = merge(&agent, from, to).await.unwrap_err();
-        assert_eq!(problem.reason, Some(Reason::InTrash));
+        assert_eq!(problem.r#type, ProblemType::InTrash);
     }
 }
 
@@ -166,7 +163,8 @@ async fn in_the_trash_the_parts_are_read_only_and_block_nothing(owner: PgPool) {
         .await;
     let comment = format!("/comments/{}", comment["id"].as_str().unwrap());
     let link = json!({ "url": "https://a.test/hunter2" });
-    agent.put(&of("links"), link.clone()).await.unwrap();
+    let made = agent.post(&of("links"), link.clone()).await;
+    let made = format!("/links/{}", made["id"].as_str().unwrap());
     let blocked = async || {
         agent.get("/issues?filter=blocked:yes").await["items"]
             .as_array()
@@ -190,11 +188,11 @@ async fn in_the_trash_the_parts_are_read_only_and_block_nothing(owner: PgPool) {
             .await,
         agent.patch(&comment, json!({ "body": "x" })).await,
         agent.delete(&comment).await,
-        agent.put(&of("links"), link).await,
-        agent.delete(&of("links?url=https://a.test/hunter2")).await,
+        agent.request(Method::Post, &of("links"), link).await,
+        agent.delete(&made).await,
         agent.delete(&related).await,
     ] {
-        assert_eq!(problem.unwrap_err().reason, Some(Reason::InTrash));
+        assert_eq!(problem.unwrap_err().r#type, ProblemType::InTrash);
     }
     assert_eq!(agent.head().await, head);
 
@@ -207,7 +205,7 @@ async fn in_the_trash_the_parts_are_read_only_and_block_nothing(owner: PgPool) {
     .unwrap();
     server.store.prune().await.unwrap();
     assert_eq!(
-        agent.get(&format!("/issues/{waits}")).await["blocked_by"],
+        agent.get(&format!("/issues/{waits}")).await["blockedBy"],
         json!([])
     );
     let log = agent.get(&format!("/changes?after={head}")).await;

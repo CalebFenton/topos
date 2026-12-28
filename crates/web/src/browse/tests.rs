@@ -357,14 +357,14 @@ fn a_step_in_the_manual_order_stays_in_the_group() {
     assert_eq!(list.nudge(true), None);
 }
 
-fn found(name: &str) -> Found {
-    Found {
+fn found(name: &str) -> SearchResult {
+    SearchResult {
         id: issue(name),
         key: String::new(),
         title: String::new(),
         status: String::new(),
         category: Category::Backlog,
-        matched_in: MatchedIn::Meaning,
+        matched_in: MatchedIn::Semantic,
         comment: None,
         similarity: None,
         snippet: None,

@@ -229,7 +229,7 @@ test("two people: a mark on a version, followers, and mail", async ({ page, brow
   await other.goto("/e2e/settings/people");
   await mail.uncheck();
   await expect(page.locator(".read-by")).toBeVisible();
-  await expect.poll(async () => JSON.parse(await topos("call", "get_user", "user=dana", "--json")).mail).toBe(false);
+  await expect.poll(async () => JSON.parse(await topos("call", "getUser", "user=dana", "--json")).mail).toBe(false);
   await topos("comment", "create", key, "Not by mail");
   await expect(count(other)).toHaveText("1");
   await other.keyboard.press("Shift+I");
@@ -238,7 +238,7 @@ test("two people: a mark on a version, followers, and mail", async ({ page, brow
   await expect(other.getByText("No unread notifications.")).toBeVisible();
   await other.goto("/e2e/settings/people");
   await mail.check();
-  await expect.poll(async () => JSON.parse(await topos("call", "get_user", "user=dana", "--json")).mail).toBe(true);
+  await expect.poll(async () => JSON.parse(await topos("call", "getUser", "user=dana", "--json")).mail).toBe(true);
   await topos("comment", "create", key, "By mail again, @dana");
   await expect.poll(() => about("By mail again")).toBe(1);
   expect(await about("Not by mail")).toBe(0);

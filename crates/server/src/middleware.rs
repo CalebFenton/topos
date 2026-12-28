@@ -16,8 +16,7 @@ use governor::Quota;
 use governor::clock::{Clock as _, DefaultClock};
 use governor::middleware::StateInformationMiddleware;
 use governor::state::keyed::DefaultKeyedStateStore;
-use serde_json::Value;
-use topos_api::{Code, Problem};
+use topos_api::{Problem, ProblemType};
 use tracing::Instrument as _;
 use uuid::Uuid;
 
@@ -98,9 +97,10 @@ pub fn limited<K: std::hash::Hash + Eq + Clone>(
         Some(wait) => {
             let seconds = wait.as_secs() + 1;
             let detail = format!("Too many requests. Wait {seconds} s.");
-            Err(ApiError(
-                Problem::new(Code::RateLimited, detail).with("retry_after", seconds),
-            ))
+            Err(ApiError(Problem {
+                retry_after: Some(seconds),
+                ..Problem::new(ProblemType::RateLimited, detail)
+            }))
         }
     }
 }
@@ -202,7 +202,7 @@ fn with_problem(mut response: Response, id: Uuid) -> Response {
         let bearer = HeaderValue::from_static("Bearer");
         parts.headers.insert(header::WWW_AUTHENTICATE, bearer);
     }
-    if let Some(seconds) = problem.more.get("retry_after").and_then(Value::as_u64) {
+    if let Some(seconds) = problem.retry_after {
         parts.headers.insert(header::RETRY_AFTER, seconds.into());
     }
     let body = serde_json::to_vec(&problem).expect("a problem serializes to JSON");
@@ -213,22 +213,22 @@ fn of_status(status: StatusCode) -> Problem {
     match status {
         StatusCode::NOT_FOUND => {
             let detail = "No such path. /api/v1/openapi.json lists the operations.";
-            Problem::new(Code::NotFound, detail)
+            Problem::new(ProblemType::NotFound, detail)
         }
         StatusCode::METHOD_NOT_ALLOWED => Problem::new(
-            Code::MethodNotAllowed,
+            ProblemType::MethodNotAllowed,
             "The `Allow` header lists the methods of this path.",
         ),
         StatusCode::RANGE_NOT_SATISFIABLE => Problem::new(
-            Code::RangeNotSatisfiable,
+            ProblemType::RangeNotSatisfiable,
             "The file has no such part. `Content-Range` has its size.",
         ),
         status if status.is_client_error() => {
-            Problem::new(Code::MalformedRequest, "The request cannot be read.")
+            Problem::new(ProblemType::MalformedRequest, "The request cannot be read.")
         }
         _ => Problem::new(
-            Code::Internal,
-            "A fault in Topos. `request_id` names it in the server's log.",
+            ProblemType::Internal,
+            "A fault in Topos. `requestId` names it in the server's log.",
         ),
     }
 }
@@ -240,6 +240,7 @@ mod tests {
 
     use axum::http::Request;
     use axum::{Router, middleware};
+    use serde_json::Value;
     use tower::ServiceExt as _;
     use tracing_subscriber::fmt::MakeWriter;
 
@@ -290,7 +291,7 @@ mod tests {
                 .await
                 .unwrap();
             let problem: Problem = serde_json::from_slice(&body).unwrap();
-            assert_eq!(problem.code, Code::Internal);
+            assert_eq!(problem.r#type, ProblemType::Internal);
             assert_eq!(problem.request_id.to_string(), id);
             let lines = String::from_utf8(std::mem::take(&mut *log.0.lock().unwrap())).unwrap();
             let lines: Vec<Value> = lines

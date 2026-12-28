@@ -4,7 +4,7 @@ use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use topos_api::{Code, File, FileId, Method, Problem, SyncEvent};
+use topos_api::{File, FileId, Method, Problem, ProblemType, SyncEvent};
 use topos_server::{Limits, StorageLimits};
 
 use crate::lifecycle::a_month_later;
@@ -103,13 +103,13 @@ async fn a_file_over_the_limit_and_a_cut_one_leave_nothing(owner: PgPool) {
     let server = Server::with(owner, Limits::default(), storage).await;
     let agent = server.acme().await;
     let problem = agent.upload("a.log", &[b'x'; 1001]).await.unwrap_err();
-    assert_eq!(problem.code, Code::TooLarge);
+    assert_eq!(problem.r#type, ProblemType::TooLarge);
     assert!(problem.detail.contains("1000"), "{}", problem.detail);
     for name in ["../a", "a\\b", "a\nb", " ", &"x".repeat(256)] {
         let mut call = File::upload("x".try_into().unwrap(), Vec::new());
         call.path = format!("/files?name={}", topos_api::percent_encoded(name));
         let refused = agent.send(call).await.unwrap_err();
-        assert_eq!(refused.errors[0].field, "name", "{name}");
+        assert_eq!(refused.violations[0].field, "name", "{name}");
     }
     assert!(!server.files.0.join("a").exists());
 
@@ -169,7 +169,7 @@ async fn an_upload_that_is_sent_again_makes_one_file(owner: PgPool) {
     assert_eq!(upload("a.log", b"one").await.unwrap(), first);
     for (name, bytes) in [("a.log", b"two"), ("b.log", b"one")] {
         let other = upload(name, bytes).await.unwrap_err();
-        assert_eq!(other.code, Code::IdempotencyKeyReused);
+        assert_eq!(other.r#type, ProblemType::IdempotencyKeyReused);
     }
     let rows: i64 = sqlx::query_scalar("select count(*) from files")
         .fetch_one(&server.owner)
@@ -199,7 +199,7 @@ async fn the_files_of_a_workspace_have_a_limit_together(owner: PgPool) {
     let six = || File::upload("six.log".try_into().unwrap(), b"6 byte".to_vec());
     let first = agent.send(six().key("one")).await.unwrap();
     let refused = agent.upload("five.log", b"12345").await.unwrap_err();
-    assert_eq!(refused.code, Code::TooLarge);
+    assert_eq!(refused.r#type, ProblemType::TooLarge);
     assert!(refused.detail.contains("10 bytes"), "{}", refused.detail);
     assert_eq!(agent.send(six().key("one")).await.unwrap(), first);
     assert_eq!(server.files.all().len(), 1);
@@ -269,7 +269,7 @@ async fn a_file_goes_with_the_last_text_that_named_it(owner: PgPool) {
     let path = format!("/issues/{one}");
     let text = json!({ "description": described.markdown });
     agent.patch(&path, text).await.unwrap();
-    let text = json!({ "description": "Nothing.", "description_version": 2 });
+    let text = json!({ "description": "Nothing.", "descriptionVersion": 2 });
     agent.patch(&path, text).await.unwrap();
     let first = comment(&agent, &one, &said).await;
     comment(&agent, &one, &shared).await;
@@ -383,7 +383,7 @@ async fn a_deleted_and_a_restored_file_is_a_change_of_each_issue_that_named_it(o
     assert_eq!(files(&agent, &described).await.len(), 0);
     let answer = content(&server, file.id).bearer_auth(&agent.token).send();
     let refused: Problem = answer.await.unwrap().json().await.unwrap();
-    assert_eq!(refused.code, Code::NotFound);
+    assert_eq!(refused.r#type, ProblemType::NotFound);
     assert!(
         refused.detail.contains(&format!("{path}/restore")),
         "{refused}"
@@ -415,13 +415,13 @@ async fn its_uploader_or_an_admin_deletes_a_file(owner: PgPool) {
     let mine = ann.upload("a", b"a").await.unwrap();
     comment(&ann, &issue, &mine).await;
     let refused: Problem = delete(&agent, &mine).await.unwrap_err();
-    assert_eq!(refused.code, Code::Forbidden);
+    assert_eq!(refused.r#type, ProblemType::Forbidden);
     delete(&ann, &mine).await.unwrap();
     assert_eq!(status(&server, &agent, &mine).await, 404);
     assert_eq!(files(&agent, &issue).await.len(), 0);
     let restore = format!("/files/{}/restore", mine.id);
     let refused = agent.request(Method::Post, &restore, Value::Null).await;
-    assert_eq!(refused.unwrap_err().code, Code::Forbidden);
+    assert_eq!(refused.unwrap_err().r#type, ProblemType::Forbidden);
     ann.post(&restore, Value::Null).await;
     assert_eq!(status(&server, &agent, &mine).await, 200);
     delete(&ann, &mine).await.unwrap();

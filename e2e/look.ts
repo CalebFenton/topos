@@ -12,7 +12,7 @@ const problems: string[] = [];
 /** Issues with more on them than a title. Returns the key of the one with the most. */
 async function seedProject(name: string) {
   for (const label of ["bug", "search", "customer request"]) {
-    await topos("call", "create_label", `name=${label}`).catch(() => "it is there from the last run");
+    await topos("call", "createLabel", `name=${label}`).catch(() => "it is there from the last run");
   }
   await topos(
     "project",

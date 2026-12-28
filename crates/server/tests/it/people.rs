@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use topos_api::{Call, Code, FieldCode, Method, Reason};
+use topos_api::{Call, FieldCode, Method, ProblemType};
 
 use crate::world::{self, Agent, Browser, Server};
 
@@ -16,13 +16,13 @@ async fn acme(server: &Server) -> (Agent, Browser) {
 async fn ask(server: &Server, email: &str) -> Result<Value, topos_api::Problem> {
     let nobody = Browser::new(&server.url, "");
     let body = json!({ "email": email });
-    nobody.request(Method::Post, "/auth/code", body).await
+    nobody.request(Method::Post, "/sign-in-codes", body).await
 }
 
 async fn try_code(server: &Server, id: &Value, code: &str) -> u16 {
     let nobody = Browser::new(&server.url, "");
     let body = json!({ "id": id, "code": code });
-    let answer = nobody.send(Method::Post, "/auth/sign-in", &body).await;
+    let answer = nobody.send(Method::Post, "/sessions", &body).await;
     answer.status().as_u16()
 }
 
@@ -35,8 +35,8 @@ async fn an_invited_person_joins_and_makes_a_token(owner: PgPool) {
     let eve = ask(&server, "eve@example.com").await.unwrap();
     let new = json!({ "emails": ["Ann.Okafor@Example.com"], "role": "member" });
     let made = caleb.post("/invitations", new).await;
-    assert_eq!(made["items"][0]["email_sent"], true);
-    assert_eq!(made["items"][0]["invited_by"], "caleb");
+    assert_eq!(made["items"][0]["emailSent"], true);
+    assert_eq!(made["items"][0]["invitedBy"], "caleb");
     let mail = server.mail_to("ann.okafor@example.com").await;
     assert!(mail.contains("https://topos.test"), "{mail}");
 
@@ -50,7 +50,7 @@ async fn an_invited_person_joins_and_makes_a_token(owner: PgPool) {
             .cloned()
             .collect::<Vec<_>>()
     };
-    assert_eq!(fields(&eve), ["id", "expires_at"]);
+    assert_eq!(fields(&eve), ["id", "expiresAt"]);
 
     let account = ann.get("/account").await;
     assert_eq!(account["workspaces"], json!([]));
@@ -84,7 +84,7 @@ async fn an_invited_person_joins_and_makes_a_token(owner: PgPool) {
         json!({ "team": "ENG", "title": "Mine", "assignee": "me" }),
     );
     let actor = json!({ "user": "ann.okafor", "agent": true, "client": "codex@laptop" });
-    assert_eq!(issue.await["created_by"], actor);
+    assert_eq!(issue.await["createdBy"], actor);
 
     let listed = ann.get("/tokens").await.to_string();
     assert!(listed.contains("codex@laptop") && !listed.contains(&hers.token));
@@ -133,10 +133,10 @@ async fn a_code_dies_after_five_tries(owner: PgPool) {
     for _ in 0..4 {
         let short = json!({ "id": id, "code": "0000000" });
         let nobody = Browser::new(&server.url, "");
-        let refused = nobody.request(Method::Post, "/auth/sign-in", short).await;
+        let refused = nobody.request(Method::Post, "/sessions", short).await;
         let refused = refused.unwrap_err();
-        assert_eq!(refused.errors[0].field, "code");
-        assert_eq!(refused.errors[0].message, "Enter the 8-digit code.");
+        assert_eq!(refused.violations[0].field, "code");
+        assert_eq!(refused.violations[0].message, "Enter the 8-digit code.");
     }
     assert_eq!(try_code(&server, &id, &code).await, 200);
     assert_eq!(try_code(&server, &id, &code).await, 422);
@@ -157,8 +157,8 @@ async fn codes_and_strangers_are_limited(owner: PgPool) {
             ask(&server, email).await.unwrap();
         }
         let problem = ask(&server, email).await.unwrap_err();
-        assert_eq!(problem.code, Code::RateLimited);
-        assert!(problem.more["retry_after"].as_i64().unwrap() > 500);
+        assert_eq!(problem.r#type, ProblemType::RateLimited);
+        assert!(problem.retry_after.unwrap() > 500);
     }
 
     let limits = topos_server::Limits {
@@ -167,7 +167,7 @@ async fn codes_and_strangers_are_limited(owner: PgPool) {
     };
     let server = Server::with_limits(owner, limits).await;
     let from = async |address: &str| {
-        let url = format!("{}/api/v1/auth/sign-in", server.url);
+        let url = format!("{}/api/v1/sessions", server.url);
         let request = reqwest::Client::new()
             .post(url)
             .header("X-Real-IP", address);
@@ -223,21 +223,24 @@ async fn a_removed_member_is_out_at_once(owner: PgPool) {
         // Stream emits keepalives every 15s while open, so EOF proves server termination.
         while stream.chunk().await.unwrap().is_some() {}
     }
-    assert_eq!(waiting.await.unwrap().unwrap_err().code, Code::Forbidden);
+    assert_eq!(
+        waiting.await.unwrap().unwrap_err().r#type,
+        ProblemType::Forbidden
+    );
     let refused = ann.request(Method::Get, "/issues", Value::Null).await;
-    assert_eq!(refused.unwrap_err().code, Code::Forbidden);
+    assert_eq!(refused.unwrap_err().r#type, ProblemType::Forbidden);
     let refused = hers.request(Method::Get, "/issues", Value::Null).await;
-    assert_eq!(refused.unwrap_err().code, Code::Unauthenticated);
+    assert_eq!(refused.unwrap_err().r#type, ProblemType::Unauthenticated);
     assert_eq!(ann.get("/account").await["workspaces"], json!([]));
     let issue = agent.get("/issues/ENG-1").await;
     assert_eq!(
-        (&issue["assignee"], &issue["created_by"]["user"]),
+        (&issue["assignee"], &issue["createdBy"]["user"]),
         (&json!("ann"), &json!("ann"))
     );
     let assign = agent
         .patch("/issues/ENG-1", json!({ "assignee": "ann", "title": "x" }))
         .await;
-    assert_eq!(assign.unwrap_err().errors[0].field, "assignee");
+    assert_eq!(assign.unwrap_err().violations[0].field, "assignee");
 
     let new = json!({ "emails": ["ann@example.com"], "role": "member" });
     caleb.post("/invitations", new).await;
@@ -255,7 +258,7 @@ async fn a_workspace_always_has_an_admin(owner: PgPool) {
     let server = Server::start(owner).await;
     let (_, caleb) = acme(&server).await;
     let last = |answer: Result<Value, topos_api::Problem>| {
-        assert_eq!(answer.unwrap_err().reason, Some(Reason::LastAdmin));
+        assert_eq!(answer.unwrap_err().r#type, ProblemType::LastAdmin);
     };
     last(
         caleb
@@ -303,14 +306,18 @@ async fn a_member_manages_only_themselves(owner: PgPool) {
             ann.request(method, path, body.clone()).await,
             hers.request(method, path, body.clone()).await,
         ] {
-            assert_eq!(refused.unwrap_err().code, Code::Forbidden, "{path}");
+            assert_eq!(
+                refused.unwrap_err().r#type,
+                ProblemType::Forbidden,
+                "{path}"
+            );
         }
     }
     let rename = json!({ "username": "anna" });
     let refused = caleb
         .request(Method::Patch, "/users/ann", rename.clone())
         .await;
-    assert_eq!(refused.unwrap_err().code, Code::Forbidden);
+    assert_eq!(refused.unwrap_err().r#type, ProblemType::Forbidden);
 
     let renamed = hers.request(Method::Patch, "/users/me", rename).await;
     assert_eq!(renamed.unwrap()["username"], "anna");
@@ -320,7 +327,7 @@ async fn a_member_manages_only_themselves(owner: PgPool) {
         .request(Method::Patch, "/users/me", taken)
         .await
         .unwrap_err();
-    assert_eq!(taken.reason, Some(Reason::NameTaken));
+    assert_eq!(taken.r#type, ProblemType::NameTaken);
     let other = caleb.invite(&server, "ann@example.org", "member").await;
     assert_eq!(other.get("/me").await["user"], "ann2");
     assert!(
@@ -341,7 +348,7 @@ async fn a_token_does_what_its_kind_says(owner: PgPool) {
     let new = json!({ "name": "another", "kind": "person" });
     for token in [&person, &agent, &reader] {
         let refused = token.request(Method::Post, "/tokens", new.clone()).await;
-        assert_eq!(refused.unwrap_err().code, Code::Forbidden);
+        assert_eq!(refused.unwrap_err().r#type, ProblemType::Forbidden);
     }
     let taken = json!({ "name": "SCRIPT", "kind": "agent" });
     let taken = caleb
@@ -349,39 +356,39 @@ async fn a_token_does_what_its_kind_says(owner: PgPool) {
         .await
         .unwrap_err();
     assert_eq!(
-        (taken.reason, taken.existing.as_deref()),
-        (Some(Reason::NameTaken), Some("script"))
+        (taken.r#type, taken.existing.as_deref()),
+        (ProblemType::NameTaken, Some("script"))
     );
 
     assert_eq!(reader.get("/me").await["token"]["kind"], "read_only");
     assert_eq!(reader.get("/issues").await["items"], json!([]));
 
     assert_eq!(
-        agent.delete("/tokens/script").await.unwrap_err().code,
-        Code::Forbidden
+        agent.delete("/tokens/script").await.unwrap_err().r#type,
+        ProblemType::Forbidden
     );
     agent.delete("/tokens/me").await.unwrap();
     let gone = agent.request(Method::Get, "/me", Value::Null).await;
-    assert_eq!(gone.unwrap_err().code, Code::Unauthenticated);
+    assert_eq!(gone.unwrap_err().r#type, ProblemType::Unauthenticated);
     person.delete("/tokens/reader").await.unwrap();
 
     let ann = caleb.invite(&server, "ann@example.com", "admin").await;
     let absent = ann
         .request(Method::Delete, "/tokens/script", Value::Null)
         .await;
-    assert_eq!(absent.unwrap_err().code, Code::NotFound);
+    assert_eq!(absent.unwrap_err().r#type, ProblemType::NotFound);
 
-    let late = json!({ "name": "late", "kind": "agent", "expires_at": "2020-01-01T00:00:00Z" });
+    let late = json!({ "name": "late", "kind": "agent", "expiresAt": "2020-01-01T00:00:00Z" });
     let late = caleb
         .request(Method::Post, "/tokens", late)
         .await
         .unwrap_err();
     assert_eq!(
-        (late.errors[0].field.as_str(), late.errors[0].code),
-        ("expires_at", FieldCode::InvalidValue)
+        (late.violations[0].field.as_str(), late.violations[0].code),
+        ("expiresAt", FieldCode::InvalidValue)
     );
     let soon = jiff::Timestamp::now() + Duration::from_hours(1);
-    let soon = json!({ "name": "soon", "kind": "agent", "expires_at": soon });
+    let soon = json!({ "name": "soon", "kind": "agent", "expiresAt": soon });
     let made = caleb.post("/tokens", soon).await;
     let secret = made["secret"].as_str().unwrap().to_owned();
     let client = topos_api::Client::new(&server.url, Some(secret));
@@ -425,8 +432,8 @@ async fn an_admin_who_is_demoted_while_a_write_waits_does_not_get_it(owner: PgPo
     }
     lock.commit().await.unwrap();
     assert_eq!(
-        rename.await.unwrap().unwrap_err().code,
-        Code::Forbidden,
+        rename.await.unwrap().unwrap_err().r#type,
+        ProblemType::Forbidden,
         "the role from before the lock counted"
     );
     assert_eq!(caleb.get("/workspace").await["name"], "acme");
@@ -446,7 +453,7 @@ async fn a_cookie_writes_only_from_the_page_of_topos(owner: PgPool) {
         (reqwest::Method::PATCH, "/workspace", &label),
         (reqwest::Method::DELETE, "/labels/bug", &Value::Null),
         (reqwest::Method::POST, "/files?name=x", &Value::Null),
-        (reqwest::Method::POST, "/auth/sign-out", &json!({})),
+        (reqwest::Method::DELETE, "/sessions/current", &Value::Null),
     ];
     // `none` is a typed address or a bookmark: it may read (`file.rs`) and not write.
     for site in [Some("none"), Some("same-site"), Some("cross-site"), None] {
@@ -479,11 +486,11 @@ async fn one_sign_in_opens_every_workspace_of_a_person(owner: PgPool) {
     let new = json!({ "emails": ["caleb@acme.test"], "role": "member" });
     peter.post("/invitations", new).await;
     server.mail_to("caleb@acme.test").await;
-    let accept = "/account/invitations/initech/accept";
+    let accept = json!({ "workspaceSlug": "initech", "name": "P" });
     let refused = peter
-        .request(Method::Post, accept, json!({ "name": "P" }))
+        .request(Method::Post, "/account/memberships", accept)
         .await;
-    assert_eq!(refused.unwrap_err().code, Code::NotFound);
+    assert_eq!(refused.unwrap_err().violations[0].field, "workspaceSlug");
 
     let there = caleb.join("initech").await;
     for (tab, name) in [(&caleb, "in acme"), (&there, "in initech")] {
@@ -494,15 +501,18 @@ async fn one_sign_in_opens_every_workspace_of_a_person(owner: PgPool) {
     }
 
     let laptop = server.sign_in("caleb@acme.test").await;
-    let everywhere = json!({ "everywhere": true });
-    laptop.post("/auth/sign-out", everywhere).await;
+    let everywhere = "/sessions/current?everywhere=true";
+    laptop
+        .request(Method::Delete, everywhere, Value::Null)
+        .await
+        .unwrap();
     let refused = caleb.request(Method::Get, "/me", Value::Null).await;
-    assert_eq!(refused.unwrap_err().code, Code::Unauthenticated);
+    assert_eq!(refused.unwrap_err().r#type, ProblemType::Unauthenticated);
     peter.get("/me").await;
     let old = "update sessions set last_used_at = now() - interval '31 days'";
     sqlx::query(old).execute(&server.owner).await.unwrap();
     let refused = peter.request(Method::Get, "/me", Value::Null).await;
-    assert_eq!(refused.unwrap_err().code, Code::Unauthenticated);
+    assert_eq!(refused.unwrap_err().r#type, ProblemType::Unauthenticated);
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
@@ -510,8 +520,13 @@ async fn an_invitation_ends_when_it_is_withdrawn_declined_or_old(owner: PgPool) 
     let server = Server::start(owner).await;
     let (_, caleb) = acme(&server).await;
     let new = json!({ "emails": ["ann@example.com", "ann@example.com"], "role": "member" });
-    let accept = "/account/invitations/acme/accept";
-    let name = json!({ "name": "Ann" });
+    let memberships = "/account/memberships";
+    let accept = json!({ "workspaceSlug": "acme", "name": "Ann" });
+    let not_invited = |problem: topos_api::Problem| {
+        let wrong = &problem.violations[0];
+        assert_eq!(wrong.field, "workspaceSlug");
+        assert_eq!(wrong.code, FieldCode::UnknownReference);
+    };
     assert_eq!(
         caleb.post("/invitations", new.clone()).await["items"]
             .as_array()
@@ -527,8 +542,8 @@ async fn an_invitation_ends_when_it_is_withdrawn_declined_or_old(owner: PgPool) 
         .request(Method::Delete, withdraw, Value::Null)
         .await
         .unwrap();
-    let refused = ann.request(Method::Post, accept, name.clone()).await;
-    assert_eq!(refused.unwrap_err().code, Code::NotFound);
+    let refused = ann.request(Method::Post, memberships, accept.clone()).await;
+    not_invited(refused.unwrap_err());
 
     for role in ["member", "admin"] {
         let new = json!({ "emails": ["ann@example.com"], "role": role });
@@ -545,12 +560,12 @@ async fn an_invitation_ends_when_it_is_withdrawn_declined_or_old(owner: PgPool) 
     caleb.post("/invitations", new).await;
     let old = "update invitations set expires_at = now()";
     sqlx::query(old).execute(&server.owner).await.unwrap();
-    let refused = ann.request(Method::Post, accept, name).await;
-    assert_eq!(refused.unwrap_err().code, Code::NotFound);
+    let refused = ann.request(Method::Post, memberships, accept).await;
+    not_invited(refused.unwrap_err());
     assert_eq!(caleb.get("/invitations").await["items"], json!([]));
 
     let member = json!({ "emails": ["x@example.com", "caleb@acme.test"], "role": "member" });
     let refused = caleb.request(Method::Post, "/invitations", member).await;
-    assert_eq!(refused.unwrap_err().errors[0].field, "emails[1]");
+    assert_eq!(refused.unwrap_err().violations[0].field, "emails[1]");
     assert_eq!(caleb.get("/invitations").await["items"], json!([]));
 }

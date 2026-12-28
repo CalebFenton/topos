@@ -2,7 +2,8 @@ use dioxus::prelude::*;
 use topos_api::filter::Clock;
 use topos_api::replica::{Address, Group, List, Listing, Replica};
 use topos_api::{
-    Favorite, FieldError, Filter, Found, IssueId, IssuePatch, IssueRow, Layout, Place, Sort,
+    Favorite, FieldViolation, Filter, IssueId, IssuePatch, IssueRow, Layout, Place, SearchResult,
+    Sort,
 };
 
 use crate::board::Board;
@@ -119,7 +120,7 @@ impl Screen {
     }
 
     /// The matches to show below the rows of `own`, the filter of `listing`.
-    fn found(self, replica: &Replica, listing: &Listing, own: &Filter) -> Vec<Found> {
+    fn found(self, replica: &Replica, listing: &Listing, own: &Filter) -> Vec<SearchResult> {
         let Some(query) = self.asked.query() else {
             return Vec::new();
         };
@@ -326,7 +327,7 @@ fn counted(issues: usize) -> String {
     }
 }
 
-pub fn read_filter(replica: &Replica, text: &str) -> Result<Filter, Vec<FieldError>> {
+pub fn read_filter(replica: &Replica, text: &str) -> Result<Filter, Vec<FieldViolation>> {
     let clock = Clock {
         today: platform::today(),
         day_start: &platform::day_start,
@@ -347,7 +348,7 @@ fn use_text_search(workspace: Workspace, address: ReadSignal<Address>) -> Asked 
 }
 
 /// Keeps `Browse` at what the address, the replica and the search say.
-fn use_list(screen: &Screen, mut wrong: Signal<Vec<FieldError>>) {
+fn use_list(screen: &Screen, mut wrong: Signal<Vec<FieldViolation>>) {
     let preferences: Signal<Preferences> = use_context();
     let screen = *screen;
     let Screen {

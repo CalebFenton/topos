@@ -39,7 +39,7 @@ impl Answer<Value> {
 #[derive(Debug)]
 pub enum ClientError {
     /// Non-retryable server rejection.
-    Refused(Problem),
+    Refused(Box<Problem>),
     /// Exhausted retries without a final outcome; retry writes with `key`.
     NoAnswer {
         reason: String,
@@ -107,7 +107,7 @@ impl Client {
             let (status, reason, problem, wait) = match self.try_once(call, key.as_deref()).await {
                 Ok(Ok(answer)) => return Ok(answer),
                 Ok(Err((problem, _))) if !matches!(problem.status, 429 | 500 | 503) => {
-                    return Err(ClientError::Refused(problem));
+                    return Err(ClientError::Refused(Box::new(problem)));
                 }
                 Ok(Err((problem, wait))) => {
                     let status = problem.status;
@@ -183,7 +183,7 @@ impl Client {
             Ok(Err((problem, _))) if matches!(problem.status, 429 | 500 | 503) => {
                 Err(no_answer(problem.detail.clone(), Some(Box::new(problem))))
             }
-            Ok(Err((problem, _))) => Err(ClientError::Refused(problem)),
+            Ok(Err((problem, _))) => Err(ClientError::Refused(Box::new(problem))),
             Err(reason) => Err(no_answer(reason, None)),
         }
     }

@@ -7,7 +7,7 @@ use jsonschema::Validator;
 use jsonschema::error::{TypeKind, ValidationErrorKind};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
-use topos_api::{Code, FieldCode, FieldError, IDEMPOTENCY_KEY, Problem, SignInCode};
+use topos_api::{FieldCode, FieldViolation, IDEMPOTENCY_KEY, Problem, ProblemType, SignInCode};
 
 use crate::document::{Location, location, resolve};
 
@@ -166,11 +166,12 @@ impl Operation {
             "This operation answers with {}, and `Accept` takes none of it. Leave the header out.",
             self.media_types.join(", ")
         );
-        Err(Problem::new(Code::NotAcceptable, detail))
+        Err(Problem::new(ProblemType::NotAcceptable, detail))
     }
 
     pub fn query(&self, text: &str) -> Result<Query, Problem> {
-        let malformed = |_| Problem::new(Code::MalformedRequest, "The query cannot be read.");
+        let malformed =
+            |_| Problem::new(ProblemType::MalformedRequest, "The query cannot be read.");
         let pairs: Vec<(String, String)> = serde_urlencoded::from_str(text).map_err(malformed)?;
         let mut query = Map::new();
         let mut errors = Vec::new();
@@ -182,7 +183,7 @@ impl Operation {
             };
             if query.contains_key(&name) {
                 let message = "Send it once.";
-                errors.push(FieldError::new(name, FieldCode::InvalidValue, message));
+                errors.push(FieldViolation::new(name, FieldCode::InvalidValue, message));
             } else {
                 query.insert(name, value);
             }
@@ -194,7 +195,7 @@ impl Operation {
             return Err(Problem::invalid(errors));
         }
         let mut take = |name| input.as_object_mut().and_then(|query| query.remove(name));
-        let (fields, dry_run) = (take("fields"), take("dry_run"));
+        let (fields, dry_run) = (take("fields"), take("dryRun"));
         Ok(Query {
             input,
             fields: self.chosen(fields.as_ref())?,
@@ -213,9 +214,9 @@ impl Operation {
         let errors: Vec<_> = names
             .iter()
             .filter(|name| !self.fields.contains_key(*name))
-            .map(|name| FieldError {
+            .map(|name| FieldViolation {
                 allowed: self.fields.keys().cloned().collect(),
-                ..FieldError::new(
+                ..FieldViolation::new(
                     "fields",
                     FieldCode::InvalidValue,
                     format!("The answer has no field \"{name}\"."),
@@ -233,7 +234,7 @@ impl Operation {
         let validator = self.body.as_ref().expect("the operation takes a body");
         let value: Value = serde_json::from_slice(body).map_err(|error| {
             Problem::new(
-                Code::MalformedRequest,
+                ProblemType::MalformedRequest,
                 format!("The body is not JSON: {error}."),
             )
         })?;
@@ -247,7 +248,7 @@ impl Operation {
         serde_path_to_error::deserialize(&mut json).map_err(|error| wrong_value(&error))
     }
 
-    fn check(&self, validator: &Validator, value: &Value) -> impl Iterator<Item = FieldError> {
+    fn check(&self, validator: &Validator, value: &Value) -> impl Iterator<Item = FieldViolation> {
         let errors: Vec<_> = validator.iter_errors(value).collect();
         errors
             .into_iter()
@@ -256,8 +257,8 @@ impl Operation {
             .into_iter()
     }
 
-    fn explain(&self, field: &str, error: &jsonschema::ValidationError<'_>) -> Vec<FieldError> {
-        let one = |code, message: String| vec![FieldError::new(field, code, message)];
+    fn explain(&self, field: &str, error: &jsonschema::ValidationError<'_>) -> Vec<FieldViolation> {
+        let one = |code, message: String| vec![FieldViolation::new(field, code, message)];
         let within = |name: &str| match field {
             "" => name.to_owned(),
             field => format!("{field}.{name}"),
@@ -265,20 +266,24 @@ impl Operation {
         match error.kind() {
             ValidationErrorKind::Required { property } => {
                 let name = within(property.as_str().unwrap_or_default());
-                vec![FieldError::new(name, FieldCode::Required, "It is missing.")]
+                vec![FieldViolation::new(
+                    name,
+                    FieldCode::Required,
+                    "It is missing.",
+                )]
             }
             ValidationErrorKind::AdditionalProperties { unexpected } => unexpected
                 .iter()
                 .map(|name| self.unexpected(within(name), name))
                 .collect(),
-            ValidationErrorKind::Enum { options } => vec![FieldError {
+            ValidationErrorKind::Enum { options } => vec![FieldViolation {
                 allowed: options
                     .as_array()
                     .into_iter()
                     .flatten()
                     .map(as_text)
                     .collect(),
-                ..FieldError::new(
+                ..FieldViolation::new(
                     field,
                     FieldCode::InvalidValue,
                     "It is not one of the choices.",
@@ -320,14 +325,14 @@ impl Operation {
         }
     }
 
-    fn unexpected(&self, field: String, name: &str) -> FieldError {
+    fn unexpected(&self, field: String, name: &str) -> FieldViolation {
         let Some(schema) = self.fields.get(name) else {
             let message = "Topos does not know this field.";
-            return FieldError::new(field, FieldCode::UnknownField, message);
+            return FieldViolation::new(field, FieldCode::UnknownField, message);
         };
         let about = schema["description"].as_str().unwrap_or_default();
         let message = format!("A request cannot set it. {about}");
-        FieldError::new(field, FieldCode::ReadOnly, message.trim_end())
+        FieldViolation::new(field, FieldCode::ReadOnly, message.trim_end())
     }
 }
 
@@ -452,7 +457,7 @@ fn wrong_value<E: std::fmt::Display>(error: &serde_path_to_error::Error<E>) -> P
     // Strip serde_json's trailing " at line ..." suffix.
     let message = error.inner().to_string();
     let message = message.split(" at line ").next().unwrap_or_default();
-    Problem::invalid(vec![FieldError::new(
+    Problem::invalid(vec![FieldViolation::new(
         field,
         FieldCode::InvalidValue,
         message,
@@ -460,11 +465,11 @@ fn wrong_value<E: std::fmt::Display>(error: &serde_path_to_error::Error<E>) -> P
 }
 
 /// Reject NUL bytes because Postgres text columns cannot store them.
-fn find_nul(value: &Value, field: String, errors: &mut Vec<FieldError>) {
+fn find_nul(value: &Value, field: String, errors: &mut Vec<FieldViolation>) {
     match value {
         Value::String(text) if text.contains('\0') => {
             let message = "Text cannot hold a NUL character.";
-            errors.push(FieldError::new(field, FieldCode::InvalidValue, message));
+            errors.push(FieldViolation::new(field, FieldCode::InvalidValue, message));
         }
         Value::Array(items) => {
             for (place, item) in items.iter().enumerate() {

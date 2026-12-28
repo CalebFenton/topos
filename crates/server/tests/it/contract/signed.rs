@@ -12,7 +12,7 @@ impl Sweep<'_> {
         let connect = self
             .place
             .http
-            .put(format!("{}/api/v1/github", self.place.url));
+            .put(format!("{}/api/v1/integrations/github", self.place.url));
         let made = self.place.callers.admin.sign(connect).send().await.unwrap();
         let made: Value = made.json().await.unwrap();
         let mine = made["url"].as_str().unwrap().rsplit('/').next().unwrap();
@@ -27,7 +27,7 @@ impl Sweep<'_> {
     }
 
     fn to(&self, workspace: &str) -> RequestBuilder {
-        let path = self.operation.path.replace("{workspace}", workspace);
+        let path = self.operation.path.replace("{workspaceSlug}", workspace);
         let request = self.place.http.post(format!("{}{path}", self.place.url));
         request.header("content-type", "application/json")
     }
@@ -50,7 +50,7 @@ impl Sweep<'_> {
             let elsewhere = self.to(workspace).header(SIGNATURE, &right);
             let elsewhere = elsewhere.body(text.clone());
             let problem = self.refused(elsewhere, 401, "another workspace").await;
-            answers.push((problem.code, problem.detail));
+            answers.push((problem.r#type, problem.detail));
         }
         assert!(answers.iter().all(|answer| *answer == answers[0]));
     }
@@ -68,7 +68,7 @@ impl Sweep<'_> {
             self.is_problem(answer, 413, "a body of 3 MiB").await;
         }
         let form = "payload=%7B%7D";
-        let path = self.operation.path.replace("{workspace}", mine);
+        let path = self.operation.path.replace("{workspaceSlug}", mine);
         let sent = self.place.http.post(format!("{}{path}", self.place.url));
         let sent = sent
             .header("content-type", "application/x-www-form-urlencoded")

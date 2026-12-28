@@ -65,8 +65,8 @@ test("a view is there for every tab, and one key brings a deleted one back", asy
   const shared = sidebar(other).getByRole("link", { name: "On fire" });
   await shared.click();
   await expect(other.locator(".board .card").first()).toBeVisible();
-  expect(await topos("call", "list_views")).toMatch(
-    /"name":"On fire","filter":"priority:urgent","sort":"priority","group_by":"\w+","layout":"board"/,
+  expect(await topos("call", "listViews")).toMatch(
+    /"name":"On fire","filter":"priority:urgent","sort":"priority","groupBy":"\w+","layout":"board"/,
   );
 
   await filter(page).fill("priority:urgent,high");
@@ -80,7 +80,7 @@ test("a view is there for every tab, and one key brings a deleted one back", asy
   await expect(page.getByText("Deleted view “On fire”.")).toBeVisible();
   await page.keyboard.press("Control+z");
   await expect(shared).toBeVisible();
-  await topos("call", "delete_view", "view=on fire", "--yes");
+  await topos("call", "deleteView", "view=on fire", "--yes");
 });
 
 test("a card that the pointer moves changes the status for everyone", async ({ page, context }) => {
@@ -142,7 +142,7 @@ test("one key takes back a change of many issues, but not what came after it", a
 });
 
 test("one key puts a label on the selected issues, and again takes it off", async ({ page }) => {
-  await topos("call", "create_label", "name=flaky").catch(() => "it is there from the last run");
+  await topos("call", "createLabel", "name=flaky").catch(() => "it is there from the last run");
   await open(page, "/e2e/issues?group=none&sort=created");
   const first = await moveTo(page, 3);
   await page.keyboard.press("x");
@@ -225,7 +225,7 @@ test("one key moves issues to the trash, and one brings them back", async ({ pag
 test("a project and a cycle have their lists", async ({ page }) => {
   const name = `Goal, ${Date.now()}`;
   await topos("project", "create", name, "--team", "ENG", "--status", "started");
-  await topos("call", "update_team", "team=ENG", `cycles={"weeks": 2, "starts_on": "2026-01-05", "time_zone": "UTC"}`);
+  await topos("call", "updateTeam", "team=ENG", `cycles={"weeks": 2, "startsOn": "2026-01-05", "timeZone": "UTC"}`);
   await open(page, "/e2e/issues?group=none&sort=created&filter=team:ENG%20category:backlog");
   await moveTo(page, 1);
   for (let more = 0; more < 2; more++) await page.keyboard.press("Shift+J");
@@ -278,7 +278,7 @@ test("a favorite shows in the person's other tab at once, and in nobody else's",
   await page.keyboard.press("Shift+f");
   await expect(line(page)).toBeVisible();
   await expect(line(other)).toBeVisible();
-  await expect.poll(() => topos("call", "list_favorites")).toContain('"object":"issue"');
+  await expect.poll(() => topos("call", "listFavorites")).toContain('"object":"issue"');
   // Sync barrier: once Cleo sees the title edit, the earlier favorite event has already passed.
   await change(key, { title: "Kept at hand by Ann" });
   await expect(row(cleo, key)).toContainText("Kept at hand by Ann");

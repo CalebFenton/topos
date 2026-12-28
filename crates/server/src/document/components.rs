@@ -2,13 +2,14 @@
 
 use serde_json::{Map, Value, json};
 use topos_api::{
-    IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, RelationType, TIME_ZONE, TOPOS_SEQ, TOPOS_WORKSPACE,
+    IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, ProblemType, RelationType, TIME_ZONE, TOPOS_SEQ,
+    TOPOS_WORKSPACE,
 };
 use utoipa::PartialSchema as _;
 
 /// Name, example and description of each path parameter. `tests/it/contract/seed.rs` seeds the
 /// examples.
-pub const PATH_PARAMETERS: [(&str, &str, &str); 17] = [
+pub const PATH_PARAMETERS: [(&str, &str, &str); 18] = [
     (
         "comment",
         "0193a7c2-9d14-7c55-8e21-4f0b6a7c8d9e",
@@ -38,11 +39,16 @@ pub const PATH_PARAMETERS: [(&str, &str, &str); 17] = [
     ),
     ("label", "bug", "Name of the label, or its `id`."),
     (
+        "link",
+        "0193a7c2-6a11-7e02-9c55-1d2e3f4a5b6c",
+        "`id` of the link, which has no other handle.",
+    ),
+    (
         "milestone",
         "Beta",
         "Name of the milestone in the project, or its `id`.",
     ),
-    ("other", "ENG-2", "Key or `id` of the other issue."),
+    ("relatedIssue", "ENG-2", "Key or `id` of the other issue."),
     (
         "project",
         "Login rewrite",
@@ -64,7 +70,7 @@ pub const PATH_PARAMETERS: [(&str, &str, &str); 17] = [
         "Name of one of your tokens, its `id`, or `me` for the token that makes the request.",
     ),
     (
-        "type",
+        "relationType",
         "blocked_by",
         "What the first issue is to the other one.",
     ),
@@ -75,7 +81,7 @@ pub const PATH_PARAMETERS: [(&str, &str, &str); 17] = [
     ),
     ("version", "2", "`version` of the text."),
     ("view", "In review", "Name of the view, or its `id`."),
-    ("workspace", "acme", "Slug of the workspace."),
+    ("workspaceSlug", "acme", "Slug of the workspace."),
 ];
 
 /// Tags in the order of a table of contents.
@@ -139,7 +145,7 @@ pub fn parameters() -> Value {
     let mut all = Map::new();
     for (name, example, about) in PATH_PARAMETERS {
         let schema = match name {
-            "type" => json!(RelationType::schema()),
+            "relationType" => json!(RelationType::schema()),
             _ => reference("schemas", "Ref"),
         };
         let parameter = json!({
@@ -153,7 +159,7 @@ pub fn parameters() -> Value {
         "description": "The fields to answer with, separated by commas. In a list, the fields of each item."
     });
     let dry_run = json!({
-        "name": "dry_run", "in": "query", "required": false, "schema": { "type": "boolean" },
+        "name": "dryRun", "in": "query", "required": false, "schema": { "type": "boolean" },
         "description": "`true` checks the whole write and answers as it would, and saves nothing."
     });
     let key = json!({
@@ -247,80 +253,40 @@ pub fn with_headers(names: &[&str]) -> Value {
 
 pub const LIMITED: [&str; 2] = ["RateLimit", "RateLimitPolicy"];
 
-/// Status, name of the component, and when an operation answers so.
-pub const ERRORS: [(&str, &str, &str); 13] = [
-    (
-        "400",
-        "BadRequest",
-        "The request cannot be read: broken JSON, or a header that is missing or malformed.",
-    ),
-    (
-        "401",
-        "Unauthorized",
-        "No credential, or one that is unknown, expired, or of a person who left. `detail` says \
-         how to get one.",
-    ),
-    (
-        "403",
-        "Forbidden",
-        "The credential is good, and this caller may not do this. `detail` says who may.",
-    ),
-    (
-        "404",
-        "NotFound",
-        "No object has this handle in the workspace. `candidates` has the handles that are nearest.",
-    ),
-    (
-        "406",
-        "NotAcceptable",
-        "`Accept` takes none of the media types that the operation answers with.",
-    ),
-    (
-        "409",
-        "Conflict",
-        "The present state does not allow it. Read the state again, and decide again.",
-    ),
-    (
-        "413",
-        "ContentTooLarge",
-        "The body is over the limit that `detail` gives, or the files of the workspace are.",
-    ),
-    (
-        "415",
-        "UnsupportedMediaType",
-        "The body is of another media type than the operation takes.",
-    ),
-    (
-        "416",
-        "RangeNotSatisfiable",
-        "The file has no such part. `Content-Range` has its size.",
-    ),
-    (
-        "422",
-        "UnprocessableContent",
-        "Fields are not valid, and the problem names each one; or the `Idempotency-Key` was used \
-         for another request.",
-    ),
-    (
-        "429",
-        "TooManyRequests",
-        "Too many requests. Wait as many seconds as `Retry-After` says.",
-    ),
-    (
-        "500",
-        "InternalServerError",
-        "A fault in Topos. Send a write again with the same `Idempotency-Key`.",
-    ),
-    (
-        "503",
-        "ServiceUnavailable",
-        "Topos or its database is not there now. A write may be saved: send it again with the \
-         same `Idempotency-Key`.",
-    ),
+/// Status, and name of its component. `ProblemType` says when an operation answers so.
+pub const ERRORS: [(&str, &str); 13] = [
+    ("400", "BadRequest"),
+    ("401", "Unauthorized"),
+    ("403", "Forbidden"),
+    ("404", "NotFound"),
+    ("406", "NotAcceptable"),
+    ("409", "Conflict"),
+    ("413", "ContentTooLarge"),
+    ("415", "UnsupportedMediaType"),
+    ("416", "RangeNotSatisfiable"),
+    ("422", "UnprocessableContent"),
+    ("429", "TooManyRequests"),
+    ("500", "InternalServerError"),
+    ("503", "ServiceUnavailable"),
 ];
 
+/// One line for each problem that `chosen` takes: its `type`, its status, and when it occurs.
+pub fn catalog(chosen: impl Fn(ProblemType) -> bool) -> String {
+    let all = ProblemType::ALL.iter().filter(|kind| chosen(**kind));
+    let lines = all.map(|kind| {
+        let name = json!(kind);
+        let name = name.as_str().unwrap_or_default();
+        format!("- `{name}` ({}): {}", kind.status(), kind.about())
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 pub fn responses() -> Value {
-    let all = ERRORS.map(|(status, name, about)| {
+    let all = ERRORS.map(|(status, name)| {
+        let about = match status {
+            "409" => "The present state does not allow it. Read it again, and decide again.".into(),
+            _ => catalog(|kind| kind.status().to_string() == status),
+        };
         let headers: &[&str] = match status {
             "401" => &["RequestId", "WwwAuthenticate"],
             "429" => &["RequestId", "RetryAfter", LIMITED[0], LIMITED[1]],

@@ -26,7 +26,7 @@ impl Details {
     pub fn text_written(self, issue: IssueId, version: i32) -> Option<(Actor, Timestamp)> {
         let history = self.history.read();
         let wrote = |change: &&Change| {
-            let written = change.changed.get("description_version");
+            let written = change.changed.get("descriptionVersion");
             // Filter out history entries carried over from issues merged into this one.
             change.id == issue.0 && written.is_some_and(|written| written["to"] == version)
         };
@@ -65,7 +65,7 @@ pub fn use_details(issue: IssueId) -> Details {
         refused: use_signal(|| None),
     };
     use_context_provider(|| details);
-    // Track `row.read` alongside `updated_at` because marking read does not bump `updated_at`.
+    // Track `row.read` alongside `updatedAt` because marking read does not bump `updatedAt`.
     let updated = use_memo(move || {
         let replica = workspace.replica.read();
         replica.issue(issue).map(|row| (row.updated_at, row.read))

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use topos_api::{IssueId, Problem, Reason};
+use topos_api::{IssueId, Problem, ProblemType};
 
 use crate::store::Error;
 use crate::store::tx::Tx;
@@ -69,7 +69,9 @@ pub(super) async fn refuse_loop(
     };
     let chain = keys.join(&format!(" {word} "));
     let detail = format!("That would lead back to its start: {chain}.");
-    Err(Problem::conflict(Reason::Cycle, detail)
-        .with("path", keys)
-        .into())
+    Err(Problem {
+        path: keys,
+        ..Problem::new(ProblemType::Cycle, detail)
+    }
+    .into())
 }

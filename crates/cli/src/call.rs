@@ -1,6 +1,6 @@
 use clap::Args;
 use serde_json::{Value, json};
-use topos_api::{Client, Code, Problem};
+use topos_api::{Client, Problem, ProblemType};
 
 use crate::failure::{Failure, Kind};
 use crate::input;
@@ -12,13 +12,13 @@ use crate::topos::{Done, Topos};
 
 /// Operations that nothing brings back; their commands ask for `--yes` too.
 const FOR_GOOD: [&str; 7] = [
-    "delete_label",
-    "delete_milestone",
-    "delete_project",
-    "delete_status",
-    "delete_view",
-    "merge_issue",
-    "remove_user",
+    "deleteLabel",
+    "deleteMilestone",
+    "deleteProject",
+    "deleteStatus",
+    "deleteView",
+    "mergeIssue",
+    "removeUser",
 ];
 
 /// Call an operation of the API by its name, such as one that has no command of its own: favorites,
@@ -84,7 +84,7 @@ impl Operate {
             return Err(Failure::usage(format!("{what} {ask}")));
         }
         if dry {
-            arguments.insert("dry_run".to_owned(), true.into());
+            arguments.insert("dryRun".to_owned(), true.into());
         }
         let key = topos.key().filter(|_| !dry);
         let answered = operation.run(topos.client(), arguments, key).await;
@@ -104,7 +104,7 @@ impl Operate {
             Value::Null => json!({ "done": true }),
             value => without_nulls(value),
         };
-        for (name, _) in [("replayed", answer.replayed), ("dry_run", dry)]
+        for (name, _) in [("replayed", answer.replayed), ("dryRun", dry)]
             .into_iter()
             .filter(|(_, is)| *is)
         {
@@ -118,14 +118,18 @@ impl Operate {
     }
 
     async fn unknown(&self, topos: &Topos, name: &str) -> Failure {
-        if name == "create_token" {
+        if name == "createToken" {
             return made_by_a_person(topos).await;
         }
         let all = match allowed(topos.client()).await {
             Ok(all) => all,
             Err(failure) => return failure,
         };
-        let near = |other: &&Operation| name.split('_').any(|word| other.name.contains(word));
+        let words = words(name);
+        let near = |other: &&Operation| {
+            let other = other.name.to_lowercase();
+            words.iter().any(|word| other.contains(word))
+        };
         let near = all.iter().filter(near);
         let candidates = near.map(|other| other.name.clone()).collect();
         let why = format!("No operation \"{name}\". `toposctl call --list` has them all.");
@@ -133,11 +137,26 @@ impl Operate {
     }
 }
 
+/// `deleteIssue` and `delete_issue` as `delete` and `issue`.
+fn words(name: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    for letter in name.chars() {
+        if letter.is_uppercase() || !letter.is_alphanumeric() {
+            words.push(String::new());
+        }
+        if let Some(word) = words.last_mut().filter(|_| letter.is_alphanumeric()) {
+            word.extend(letter.to_lowercase());
+        }
+    }
+    words.retain(|word| !word.is_empty());
+    words
+}
+
 async fn allowed(client: &Client) -> Result<Vec<Operation>, Failure> {
     let mut all = operation::all(&document(client).await?, &caller(client).await);
     all.retain(|operation| operation.allowed);
     if all.is_empty() {
-        let none = Problem::new(Code::Forbidden, "This token can call no operation.");
+        let none = Problem::new(ProblemType::Forbidden, "This token can call no operation.");
         return Err(none.into());
     }
     Ok(all)

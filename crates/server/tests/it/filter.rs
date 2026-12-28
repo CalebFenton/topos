@@ -67,7 +67,7 @@ async fn seed(server: &Server, agent: &Agent, owner: &PgPool) {
         }
     }
     let today = Timestamp::now().to_zoned(TimeZone::UTC).date();
-    let cycles = json!({ "weeks": 1, "starts_on": today, "time_zone": "UTC" });
+    let cycles = json!({ "weeks": 1, "startsOn": today, "timeZone": "UTC" });
     for team in ["/teams/ENG", "/teams/OPS"] {
         agent
             .patch(team, json!({ "cycles": cycles }))
@@ -101,7 +101,7 @@ async fn seed(server: &Server, agent: &Agent, owner: &PgPool) {
             "team": team, "title": titles[n % titles.len()], "status": statuses[n % 6],
             "priority": priorities[n % 5], "assignee": (n % 2 == 0).then_some("me"),
             "parent": match n % 7 { 6 => Some("ENG-1"), 5 => Some("ENG-2"), _ => None },
-            "due_date": due, "estimate": (n % 5 != 2).then_some(n % 6),
+            "dueDate": due, "estimate": (n % 5 != 2).then_some(n % 6),
             "project": project, "milestone": milestone, "cycle": cycle,
         });
         agent.post("/issues", new).await;
@@ -111,7 +111,7 @@ async fn seed(server: &Server, agent: &Agent, owner: &PgPool) {
         agent.delete(&format!("/issues/{key}")).await.unwrap();
     }
     for (key, before) in [("ENG-7", "ENG-1"), ("OPS-9", "ENG-3"), ("ENG-5", "OPS-1")] {
-        let place = json!({ "rank_before": before });
+        let place = json!({ "rankBefore": before });
         agent.patch(&format!("/issues/{key}"), place).await.unwrap();
     }
     rename(server, agent).await;
@@ -179,7 +179,7 @@ async fn seed_parts(agent: &Agent) {
             .unwrap();
         if n % 3 == 0 {
             let link = json!({ "url": urls[n / 3 % urls.len()] });
-            agent.put(&format!("{issue}/links"), link).await.unwrap();
+            agent.post(&format!("{issue}/links"), link).await;
         }
         // Link only to higher issue numbers to avoid cycles.
         if n % 2 == 0 && n < 36 {
@@ -400,13 +400,13 @@ async fn a_term_that_cannot_be_read_is_named(owner: PgPool) {
         (&"a".repeat(10_001), "too_long"),
     ] {
         let problem = refuse(filter).await;
-        assert_eq!(problem.errors[0].field, "filter", "{filter}");
-        assert_eq!(json!(problem.errors[0].code), code, "{filter}");
+        assert_eq!(problem.violations[0].field, "filter", "{filter}");
+        assert_eq!(json!(problem.violations[0].code), code, "{filter}");
     }
     assert_eq!(
         refuse("status:x or (assignee:y priority:z)")
             .await
-            .errors
+            .violations
             .len(),
         3
     );

@@ -37,7 +37,7 @@ serve() { # DATABASE
     "$bin/topos-server" serve >"$out/$1.log" &
   server=$!
   trap 'kill $server' EXIT
-  until curl -fsS --output /dev/null "$TOPOS_URL/readyz" 2>/dev/null; do
+  until curl -fsS --output /dev/null "$TOPOS_URL/ready" 2>/dev/null; do
     kill -0 $server
     sleep 0.2
   done
@@ -151,7 +151,7 @@ job_attach='The upload page breaks: after "Send" the list stays empty. That is E
 result='Limited the retry in `src/limit.rs`:
 
 ```sh
-curl -s "$HOST/healthz" | jq '\''.ok'\''
+curl -s "$HOST/health" | jq '\''.status'\''
 ```
 
 - p99 went from 840 ms to 95 ms
@@ -221,10 +221,10 @@ check_mine() {
 }
 check_plan() {
   is 'milestone' "$(get '/issues/ENG-8' | jq -r '.project + ", " + .milestone')" 'Login rewrite, GA'
-  is 'target date' "$(get '/projects/Login%20rewrite' | jq -r '.milestones[0].target_date')" 2027-02-01
+  is 'target date' "$(get '/projects/Login%20rewrite' | jq -r '.milestones[0].targetDate')" 2027-02-01
 }
 check_duplicate() {
-  is 'ENG-10' "$(get '/issues/ENG-10' | jq -r '.duplicate_of + ", " + .category')" 'ENG-9, canceled'
+  is 'ENG-10' "$(get '/issues/ENG-10' | jq -r '.duplicateOf + ", " + .category')" 'ENG-9, canceled'
   is 'ENG-9' "$(get '/issues/ENG-9' | jq -r .category)" unstarted
 }
 check_correct() {
@@ -233,7 +233,7 @@ check_correct() {
 check_split() {
   local waits
   waits=$(get '/issues?filter=parent:ENG-12&sort=created&fields=key,title' |
-    jq -r '.items[].key' | while read -r key; do get "/issues/$key" | jq -r '.title + " after " + (.blocked_by | join(","))'; done)
+    jq -r '.items[].key' | while read -r key; do get "/issues/$key" | jq -r '.title + " after " + (.blockedBy | join(","))'; done)
   is 'number of sub-issues' "$(wc -l <<<"$waits")" 3
   local first second
   first=$(get '/issues?filter=parent:ENG-12%20store&fields=key' | jq -r '.items[0].key')
@@ -254,7 +254,7 @@ check_report() {
 }
 
 check_team() {
-  is 'team SEC' "$(get /teams/SEC | jq -r .default_status)" Todo
+  is 'team SEC' "$(get /teams/SEC | jq -r .defaultStatus)" Todo
 }
 check_status() {
   is 'status of OPS' "$(get /teams/OPS/statuses | jq -r '.items[] | select(.name == "Blocked") | .category')" started
@@ -265,7 +265,7 @@ check_label() {
 }
 check_cycle() {
   local ends
-  ends=$(get /teams/ENG/cycles/active | jq -r .ends_on)
+  ends=$(get /teams/ENG/cycles/active | jq -r .endsOn)
   is 'cycle of ENG-13' "$(get /issues/ENG-13 | jq -r .cycle)" 1
   says "$ends|$(date -d "$ends" '+%B %-d|%-d %B|%b %-d|%-d %b')"
 }

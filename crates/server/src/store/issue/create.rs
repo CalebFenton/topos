@@ -3,8 +3,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use sqlx::AssertSqlSafe;
 use sqlx::types::Json;
 use topos_api::{
-    Field, FieldCode, FieldError, Issue, IssueId, IssueRow, Issues, Names, NewIssue, NewIssues,
-    Problem, Reason, Ref, RelationType, TeamId, ranks_between,
+    Field, FieldCode, FieldViolation, Issue, IssueId, IssueRow, Issues, Names, NewIssue, NewIssues,
+    Problem, ProblemType, Ref, RelationType, TeamId, ranks_between,
 };
 
 use super::relation::Edge;
@@ -64,7 +64,7 @@ pub async fn create_batch(tx: &mut WriteTx, new: NewIssues) -> Result<Issues, Er
         new.project = project;
         match row(tx, &names, &found, issue, new) {
             Ok(row) => rows.push(row),
-            Err(problem) if problem.errors.is_empty() => return Err(problem.into()),
+            Err(problem) if problem.violations.is_empty() => return Err(problem.into()),
             Err(problem) => problems.push(problem.within(&entry(place))),
         }
     }
@@ -73,7 +73,7 @@ pub async fn create_batch(tx: &mut WriteTx, new: NewIssues) -> Result<Issues, Er
         problems.extend(numbered_twice(&rows));
     }
     if !problems.is_empty() {
-        let errors = problems.into_iter().flat_map(|problem| problem.errors);
+        let errors = problems.into_iter().flat_map(|problem| problem.violations);
         return Err(Problem::invalid(errors.collect()).into());
     }
     let items = insert(tx, &names, rows).await?;
@@ -136,7 +136,7 @@ fn loops(rows: &[IssueRow]) -> Vec<Problem> {
     let mut problems = Vec::new();
     for (place, row) in rows.iter().enumerate() {
         let waits = row.parts.related(RelationType::BlockedBy).next().is_some();
-        let relation = if waits { "blocked_by" } else { "blocks" };
+        let relation = if waits { "blockedBy" } else { "blocks" };
         for (field, steps) in [("parent", &parents), (relation, &blocks)] {
             if leads_back(row.id, steps) {
                 let message = "The entries that it leads to lead back to it.";
@@ -186,7 +186,7 @@ fn entry(place: usize) -> String {
 }
 
 fn invalid(field: &str, message: impl Into<String>) -> Problem {
-    let error = FieldError::new(field, FieldCode::InvalidValue, message);
+    let error = FieldViolation::new(field, FieldCode::InvalidValue, message);
     Problem::invalid(vec![error])
 }
 
@@ -237,10 +237,11 @@ async fn keep_numbers(tx: &mut WriteTx, names: &Names, rows: &[IssueRow]) -> Res
             "{key} is taken. A number stays with its issue, also after a merge, a move to \
              another team, or the end of the issue. Choose another `number`, or leave it out."
         );
-        return Err(Error::Refused(Problem {
+        return Err(Problem {
             existing: Some(key),
-            ..Problem::conflict(Reason::NameTaken, detail)
-        }));
+            ..Problem::new(ProblemType::NameTaken, detail)
+        }
+        .into());
     }
     sqlx::query!(
         "with chosen as (

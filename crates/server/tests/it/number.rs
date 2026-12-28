@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use topos_api::{Code, FieldCode, Method, Problem, Reason};
+use topos_api::{FieldCode, Method, Problem, ProblemType};
 
 use crate::world::{Agent, Server};
 
@@ -47,8 +47,8 @@ async fn an_admin_and_their_agent_number_issues_and_the_team_goes_on_from_there(
 
     for number in [0, -1, 1_000_000_001] {
         let error = create(&agent, numbered(number)).await.unwrap_err();
-        assert_eq!(error.errors[0].field, "number", "{number}");
-        assert_eq!(error.errors[0].code, FieldCode::InvalidValue);
+        assert_eq!(error.violations[0].field, "number", "{number}");
+        assert_eq!(error.violations[0].code, FieldCode::InvalidValue);
     }
 }
 
@@ -68,7 +68,7 @@ async fn a_member_and_their_agent_number_nothing(owner: PgPool) {
             create(caller, numbered(42)).await,
             create_all(caller, json!([numbered(42)])).await,
         ] {
-            assert_eq!(refused.unwrap_err().code, Code::Forbidden);
+            assert_eq!(refused.unwrap_err().r#type, ProblemType::Forbidden);
         }
     }
     assert_eq!(agent.head().await, head);
@@ -118,15 +118,15 @@ async fn a_number_is_given_once_and_for_ever(owner: PgPool) {
             create_all(&agent, json!([numbered(50), numbered(number)])).await,
         ] {
             let problem = refused.unwrap_err();
-            assert_eq!(problem.reason, Some(Reason::NameTaken), "{key}");
+            assert_eq!(problem.r#type, ProblemType::NameTaken, "{key}");
             assert_eq!(problem.existing.as_ref(), Some(key));
             assert!(problem.detail.contains(key), "{}", problem.detail);
         }
     }
     let twice = create_all(&agent, json!([numbered(50), numbered(51), numbered(50)])).await;
     let twice = twice.unwrap_err();
-    assert_eq!((twice.status, twice.errors.len()), (422, 1));
-    assert_eq!(twice.errors[0].field, "issues[2].number");
+    assert_eq!((twice.status, twice.violations.len()), (422, 1));
+    assert_eq!(twice.violations[0].field, "issues[2].number");
     assert_eq!(agent.head().await, head);
 
     // Another team has numbers of its own.

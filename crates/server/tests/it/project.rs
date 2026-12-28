@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use topos_api::{Method, Reason};
+use topos_api::{Method, ProblemType};
 
 use crate::world::{Agent, Server};
 
@@ -23,19 +23,22 @@ async fn a_replaced_text_can_be_read(owner: PgPool) {
     let agent = login(&server).await;
     let path = "/projects/Login";
     let write = |text: Value, version: i32| {
-        let body = json!({ "description": text, "description_version": version });
+        let body = json!({ "description": text, "descriptionVersion": version });
         agent.patch(path, body)
     };
     let unseen = agent.patch(path, json!({ "description": "two" })).await;
-    assert_eq!(unseen.unwrap_err().errors[0].field, "description_version");
+    assert_eq!(
+        unseen.unwrap_err().violations[0].field,
+        "descriptionVersion"
+    );
     let two = write(json!("two"), 1).await.unwrap();
     assert_eq!(
-        (&two["description"], &two["description_version"]),
+        (&two["description"], &two["descriptionVersion"]),
         (&json!("two"), &json!(2))
     );
     let stale = write(json!("three"), 1).await.unwrap_err();
-    assert_eq!(stale.reason, Some(Reason::DescriptionChanged));
-    assert_eq!(stale.more["current"]["description"], "two");
+    assert_eq!(stale.r#type, ProblemType::DescriptionChanged);
+    assert_eq!(stale.current.unwrap()["description"], "two");
     write(json!("two"), 1).await.unwrap();
     write(Value::Null, 2).await.unwrap();
 
@@ -45,9 +48,9 @@ async fn a_replaced_text_can_be_read(owner: PgPool) {
     assert_eq!(numbers, [2, 1]);
     assert!(items[0].get("description").is_none());
     assert_eq!(items[0]["actor"]["user"], "caleb");
-    let part = json!({ "description_edits": [{ "old": "ou", "new": "i" }] });
+    let part = json!({ "descriptionEdits": [{ "old": "ou", "new": "i" }] });
     let part = agent.patch(path, part).await.unwrap_err();
-    assert_eq!(part.reason, Some(Reason::EditMismatch));
+    assert_eq!(part.r#type, ProblemType::EditMismatch);
     let first = agent.get("/projects/Login/description-versions/1").await;
     assert_eq!(first["description"], "one");
     for unknown in ["3", "0", "x", "99999999999"] {
@@ -91,11 +94,11 @@ async fn an_issue_brings_its_team_and_keeps_its_project(owner: PgPool) {
 
     let less = agent.patch("/projects/Login", json!({ "teams": ["ENG"] }));
     let refused = less.await.unwrap_err();
-    assert_eq!(refused.reason, Some(Reason::ProjectInUse));
-    assert_eq!(refused.more["count"], 1);
+    assert_eq!(refused.r#type, ProblemType::ProjectInUse);
+    assert_eq!(refused.count, Some(1));
     let refused = agent.delete("/projects/Login").await.unwrap_err();
-    assert_eq!(refused.reason, Some(Reason::ProjectInUse));
-    assert_eq!(refused.more["count"], 2);
+    assert_eq!(refused.r#type, ProblemType::ProjectInUse);
+    assert_eq!(refused.count, Some(2));
 
     let project = agent.get("/projects/Login").await;
     let mut progress =
@@ -134,11 +137,11 @@ async fn a_milestone_is_one_of_the_issues_project(owner: PgPool) {
     let edit = |body: Value| agent.patch(&path, body);
 
     let alone = edit(json!({ "milestone": "Beta" })).await.unwrap_err();
-    assert_eq!(alone.errors[0].field, "milestone");
-    assert!(alone.errors[0].message.contains("`project`"));
+    assert_eq!(alone.violations[0].field, "milestone");
+    assert!(alone.violations[0].message.contains("`project`"));
     let foreign = json!({ "project": "Login", "milestone": "Later" });
     let problem = edit(foreign).await.unwrap_err();
-    assert_eq!(problem.errors[0].candidates.len(), 3);
+    assert_eq!(problem.violations[0].candidates.len(), 3);
     edit(json!({ "project": "Login", "milestone": "Beta" }))
         .await
         .unwrap();
@@ -177,20 +180,24 @@ async fn a_project_that_cannot_be_is_refused(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = login(&server).await;
     let patch = |body: Value| agent.patch("/projects/Login", body);
-    let dates = json!({ "start_date": "2027-02-01", "target_date": "2027-03-01" });
+    let dates = json!({ "startDate": "2027-02-01", "targetDate": "2027-03-01" });
     patch(dates).await.unwrap();
     for wrong in [
-        json!({ "start_date": "2027-04-01" }),
-        json!({ "target_date": "2027-01-01" }),
+        json!({ "startDate": "2027-04-01" }),
+        json!({ "targetDate": "2027-01-01" }),
     ] {
         let problem = patch(wrong).await.unwrap_err();
-        assert_eq!(problem.errors[0].field, "target_date");
+        assert_eq!(problem.violations[0].field, "targetDate");
     }
     let problem = patch(json!({ "teams": [] })).await.unwrap_err();
-    assert_eq!(problem.errors[0].field, "teams");
+    assert_eq!(problem.violations[0].field, "teams");
     let wrong = json!({ "teams": ["ENG", "DEV"], "lead": "bob" });
     let problem = patch(wrong).await.unwrap_err();
-    let fields: Vec<_> = problem.errors.iter().map(|e| e.field.as_str()).collect();
+    let fields: Vec<_> = problem
+        .violations
+        .iter()
+        .map(|e| e.field.as_str())
+        .collect();
     assert_eq!(fields, ["teams[1]", "lead"]);
     let again = json!({ "name": "LOGIN", "teams": ["ENG"] });
     let problem = agent.request(Method::Post, "/projects", again).await;
@@ -198,7 +205,7 @@ async fn a_project_that_cannot_be_is_refused(owner: PgPool) {
     let mine = json!({ "lead": "me", "expect": { "lead": null } });
     assert_eq!(patch(mine.clone()).await.unwrap()["lead"], "caleb");
     let lost = patch(mine).await.unwrap_err();
-    assert_eq!(lost.reason, Some(Reason::ValueChanged));
+    assert_eq!(lost.r#type, ProblemType::ValueChanged);
 
     let head = agent.head().await;
     let same = json!({ "teams": ["eng", "ENG"], "lead": "CALEB", "status": "backlog" });

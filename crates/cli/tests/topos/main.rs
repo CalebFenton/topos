@@ -76,7 +76,7 @@ async fn an_agent_works_with_nothing_but_topos(owner: PgPool) {
 }
 
 fn creates_once(cli: &Cli) {
-    cli.text(&["call", "create_team", "key=eng", "name=Engineering"]);
+    cli.text(&["call", "createTeam", "key=eng", "name=Engineering"]);
     let create = [
         "issue",
         "create",
@@ -200,8 +200,8 @@ async fn an_agent_leaves_and_reads_a_trail(owner: PgPool) {
 }
 
 fn reads_everything_in_one_call(cli: &Cli) {
-    cli.text(&["call", "create_team", "key=ENG", "name=Engineering"]);
-    cli.text(&["call", "create_label", "name=bug"]);
+    cli.text(&["call", "createTeam", "key=ENG", "name=Engineering"]);
+    cli.text(&["call", "createLabel", "name=bug"]);
     for title in ["Rotate the key", "Reset fails", "Login by mail"] {
         let create = ["issue", "create", title, "--team", "ENG", "--label", "bug"];
         cli.text(&create);
@@ -282,8 +282,8 @@ async fn an_agent_sees_who_changed_what_and_puts_it_back(owner: PgPool) {
             "changes", "--after", "0", "--issue", "ENG-1", "--limit", "200",
         ]);
         for line in [
-            format!(" caleb (agent claude) trash comment {comment} on ENG-1; trashed_at: null -> "),
-            format!(" caleb (agent claude) restore file {file} run.log on ENG-1; trashed_at: "),
+            format!(" caleb (agent claude) trash comment {comment} on ENG-1; trashedAt: null -> "),
+            format!(" caleb (agent claude) restore file {file} run.log on ENG-1; trashedAt: "),
             " caleb (web) create issue ENG-1".to_owned(),
         ] {
             assert!(changes.contains(&line), "{line:?} is not in\n{changes}");
@@ -301,7 +301,7 @@ async fn an_agent_sees_who_changed_what_and_puts_it_back(owner: PgPool) {
         );
         let view = cli.text(&["issue", "view", "ENG-1"]);
         assert!(
-            view.contains(" caleb (agent claude) moved the issue to the trash\n"),
+            view.contains(" caleb (agent claude) moved to trash\n"),
             "{view}"
         );
     };
@@ -353,12 +353,12 @@ fn puts_back_a_comment_and_a_file(cli: &Cli, comment: &str, body: &str, file: &s
     assert!(done(&format!("restored comment {comment}")).contains("My words."));
 
     cli.text(&["file", "delete", file]);
-    done(&format!("deleted file {file} run.log"));
+    done(&format!("deleted file run.log {file}"));
     let gone = cli.run(&["file", "view", file]);
     let errors = String::from_utf8(gone.stderr).unwrap();
     assert!(errors.contains("is in the trash"), "{errors}");
     cli.text(&["file", "restore", &format!("/files/{file}")]);
-    done(&format!("restored file {file} run.log"));
+    done(&format!("restored file run.log {file}"));
     assert_eq!(cli.text(&["file", "view", file]), "line one");
 }
 
@@ -386,8 +386,8 @@ fn reads_the_texts_of_a_merged_issue(cli: &Cli) {
     assert_eq!(cli.text(&["issue", "versions", "ENG-2", "1"]), "First.");
     let view = cli.text(&["issue", "view", "ENG-1"]);
     for line in [
-        r#"edited the title of ENG-2: "Goes" -> "Gone"; edited the description of ENG-2, version 1 -> 2"#,
-        "merged ENG-2 into this issue",
+        "renamed from “Goes” to “Gone” (ENG-2); updated description (ENG-2), version 1 -> 2",
+        "merged ENG-2",
     ] {
         assert!(
             view.contains(&format!(" caleb (agent claude) {line}\n")),
@@ -441,8 +441,8 @@ fn marks_a_duplicate(cli: &Cli) {
         cli.text(&["issue", "view", "ENG-4"])
             .contains("blocked by: ENG-2")
     );
-    let json = cli.text(&["issue", "view", "ENG-4", "--fields", "key,blocked_by"]);
-    assert_eq!(json, r#"{"key":"ENG-4","blocked_by":["ENG-2"]}"#);
+    let json = cli.text(&["issue", "view", "ENG-4", "--fields", "key,blockedBy"]);
+    assert_eq!(json, r#"{"key":"ENG-4","blockedBy":["ENG-2"]}"#);
 }
 
 fn calls_what_has_no_command(cli: &Cli) {
@@ -453,23 +453,23 @@ fn calls_what_has_no_command(cli: &Cli) {
     };
     let all = cli.text(&["call", "--list"]);
     assert_eq!(cli.text(&["call"]), all);
-    assert!(all.contains("\ncreate_label  Create a label\n"), "{all}");
-    assert!(!all.contains("\ncreate_invitations "), "{all}");
+    assert!(all.contains("\ncreateLabel  Create a label\n"), "{all}");
+    assert!(!all.contains("\ncreateInvitations "), "{all}");
     assert!(cli.text(&["call", "--help"]).contains("--list"));
-    let about = cli.text(&["call", "create_status", "--help"]);
+    let about = cli.text(&["call", "createStatus", "--help"]);
     assert!(about.contains("\n  category=  Needed. One of backlog, "));
-    let example = "\nexample: toposctl call create_status team=ENG name=Blocked category=started";
+    let example = "\nexample: toposctl call createStatus team=ENG name=Blocked category=started";
     assert!(about.ends_with(example), "{about}");
-    let about = cli.text(&["call", "list_changes", "--help"]);
+    let about = cli.text(&["call", "listChanges", "--help"]);
     assert!(
-        about.ends_with("\nexample: toposctl call list_changes after=0"),
+        about.ends_with("\nexample: toposctl call listChanges after=0"),
         "{about}"
     );
 
-    cli.text(&["call", "create_label", "name=404", "color=#d97706"]);
-    cli.text(&["call", "create_label", "name=a b"]);
-    let labels = ["add_labels=404", "add_labels=a b"];
-    let edit = ["call", "update_issue", "issue=ENG-1", "fields=key,labels"];
+    cli.text(&["call", "createLabel", "name=404", "color=#d97706"]);
+    cli.text(&["call", "createLabel", "name=a b"]);
+    let labels = ["addLabels=404", "addLabels=a b"];
+    let edit = ["call", "updateIssue", "issue=ENG-1", "fields=key,labels"];
     assert_eq!(
         cli.text(&[&edit[..], &labels].concat()),
         r#"{"key":"ENG-1","labels":["404","a b"]}"#
@@ -477,25 +477,25 @@ fn calls_what_has_no_command(cli: &Cli) {
     // The same JSON as the command prints.
     let read = [
         "call",
-        "get_issue",
+        "getIssue",
         "issue=ENG-1",
         "fields=key,parent,blocks",
     ];
     assert_eq!(cli.text(&read), r#"{"key":"ENG-1","blocks":[]}"#);
 
-    let delete = ["call", "delete_label", "label=a b"];
+    let delete = ["call", "deleteLabel", "label=a b"];
     assert!(errors(&delete, 2).contains("--yes"));
     let delete = [&delete[..], &["--yes"]].concat();
     assert_eq!(cli.text(&delete), r#"{"done":true}"#);
 
     let unknown = errors(&["call", "make_label"], 3);
-    assert!(unknown.contains(" Available: create_label, "), "{unknown}");
-    let guessed = errors(&["call", "create_label", "title=x"], 2);
+    assert!(unknown.contains(" Available: createLabel, "), "{unknown}");
+    let guessed = errors(&["call", "createLabel", "title=x"], 2);
     assert!(
         guessed.contains("\n  name=  Needed. ") && guessed.contains("title: "),
         "{guessed}"
     );
-    errors(&["call", "create_label", "name"], 2);
+    errors(&["call", "createLabel", "name"], 2);
 }
 
 fn keys(text: &str) -> Vec<&str> {
@@ -506,7 +506,7 @@ fn keys(text: &str) -> Vec<&str> {
 }
 
 fn plans_and_ranks(cli: &Cli) {
-    cli.text(&["call", "create_team", "key=PLAN", "name=Planning"]);
+    cli.text(&["call", "createTeam", "key=PLAN", "name=Planning"]);
     let plan = r#"[{ "ref": "top", "team": "PLAN", "title": "Top", "estimate": 8 },
                    { "team": "PLAN", "title": "Second", "parent": "ref:top" },
                    { "team": "PLAN", "title": "Third", "parent": "ref:top" }]"#;

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use dioxus::prelude::*;
 use topos_api::replica::Replica;
-use topos_api::{CommentId, Found, IssueId, IssueRow, MatchedIn, SearchQuery};
+use topos_api::{CommentId, IssueId, IssueRow, MatchedIn, SearchQuery, SearchResult};
 
 use crate::call::use_calls;
 use crate::chooser::{Choice, Mark};
@@ -15,7 +15,7 @@ const SHORTEST: usize = 3;
 const REST: Duration = Duration::from_millis(250);
 
 /// The query and its results; `None` indicates the search request failed.
-type Answer = (SearchQuery, Option<Vec<Found>>);
+type Answer = (SearchQuery, Option<Vec<SearchResult>>);
 
 /// A server search that follows what a person types.
 #[derive(Clone, Copy, PartialEq)]
@@ -34,7 +34,7 @@ pub fn use_asked(query: impl FnMut() -> Option<SearchQuery> + 'static) -> Asked 
             let query = query?;
             platform::pause(REST).await;
             // Single attempt: the next key asks again, and each caller says what a failure leaves out.
-            let found = calls.ask(Found::search(&query)).await;
+            let found = calls.ask(SearchResult::search(&query)).await;
             Some((query, found.ok().map(|page| page.items)))
         }
     });
@@ -59,7 +59,7 @@ impl Asked {
 
     /// The last results, which stay while a changed query waits for its own, so that a page
     /// that shows them does not blink at each key.
-    pub fn last(self) -> Option<Vec<Found>> {
+    pub fn last(self) -> Option<Vec<SearchResult>> {
         match &*self.answer.read() {
             Some(Some((_, found))) => found.clone(),
             _ => None,
@@ -71,7 +71,7 @@ impl Asked {
 pub fn searchable(text: &str) -> Option<String> {
     let text = text.trim();
     let is_long_enough = text.chars().nth(SHORTEST - 1).is_some();
-    is_long_enough.then(|| text.chars().take(Found::LONGEST).collect())
+    is_long_enough.then(|| text.chars().take(SearchResult::LONGEST).collect())
 }
 
 /// An issue that a search found, and the comment that it matched in.
@@ -81,8 +81,8 @@ pub struct Hit {
     pub comment: Option<CommentId>,
 }
 
-impl From<&Found> for Hit {
-    fn from(found: &Found) -> Self {
+impl From<&SearchResult> for Hit {
+    fn from(found: &SearchResult) -> Self {
         Self {
             issue: found.id,
             comment: found.comment,
@@ -106,7 +106,7 @@ pub fn use_search() -> Search {
     let words = use_signal(String::new);
     let asked = use_asked(move || {
         Some(SearchQuery {
-            q: searchable(&words.read())?,
+            query: searchable(&words.read())?,
             limit: Some(MOST),
             ..SearchQuery::default()
         })
@@ -152,12 +152,13 @@ impl Search {
         if !self.is_waiting()
             && let Some(more) = self.asked.last()
         {
-            let is_new = |one: &&Found| found.iter().all(|choice| choice.value.issue != one.id);
+            let is_new =
+                |one: &&SearchResult| found.iter().all(|choice| choice.value.issue != one.id);
             let (near, named): (Vec<_>, Vec<_>) = more
                 .iter()
                 .filter(is_new)
-                .partition(|one| one.matched_in == MatchedIn::Meaning);
-            let shown = |one: &Found| {
+                .partition(|one| one.matched_in == MatchedIn::Semantic);
+            let shown = |one: &SearchResult| {
                 let row = replica.issue(one.id)?;
                 Some(choice(&replica, row, one.into(), why(one)))
             };
@@ -187,7 +188,7 @@ fn choice(replica: &Replica, row: &IssueRow, hit: Hit, why: Option<String>) -> C
 }
 
 /// The text that matched, unless the title says it already.
-pub fn excerpt(found: &Found) -> Option<String> {
+pub fn excerpt(found: &SearchResult) -> Option<String> {
     let snippet = found.snippet.as_deref()?;
     match found.matched_in {
         MatchedIn::Key | MatchedIn::Title => None,
@@ -197,9 +198,9 @@ pub fn excerpt(found: &Found) -> Option<String> {
 }
 
 /// `excerpt`, which also tells a match by meaning from one by words.
-pub fn why(found: &Found) -> Option<String> {
+pub fn why(found: &SearchResult) -> Option<String> {
     let excerpt = excerpt(found);
-    if found.matched_in == MatchedIn::Meaning {
+    if found.matched_in == MatchedIn::Semantic {
         return Some(excerpt.map_or("Similar".to_owned(), |text| format!("Similar: {text}")));
     }
     excerpt

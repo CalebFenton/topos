@@ -17,7 +17,7 @@ async fn a_walk_returns_each_issue_once_in_every_order(owner: PgPool) {
         .await;
     // Duplicate and null sort keys exercise keyset pagination tie-breakers.
     for n in (1..=45).step_by(3) {
-        let day = json!({ "due_date": format!("2026-12-0{}", n % 4 + 1), "status": "Done" });
+        let day = json!({ "dueDate": format!("2026-12-0{}", n % 4 + 1), "status": "Done" });
         agent.patch(&format!("/issues/ENG-{n}"), day).await.unwrap();
     }
     for sort in Sort::VARIANTS {
@@ -31,7 +31,7 @@ async fn a_walk_returns_each_issue_once_in_every_order(owner: PgPool) {
                 .await;
             assert_eq!(page["head"], whole["head"]);
             walked.extend(page["items"].as_array().unwrap().iter().cloned());
-            match page["next_cursor"].as_str() {
+            match page["nextCursor"].as_str() {
                 Some(next) => cursor = format!("&cursor={next}"),
                 None => break,
             }
@@ -53,7 +53,7 @@ async fn a_cursor_belongs_to_its_list(owner: PgPool) {
     let agent = server.acme().await;
     agent.issues(["a", "b", "c"]).await;
     let page = agent.get("/issues?limit=1&sort=created").await;
-    let cursor = page["next_cursor"].as_str().unwrap();
+    let cursor = page["nextCursor"].as_str().unwrap();
     for path in [
         format!("/issues?cursor={cursor}&sort=-created"),
         format!("/issues?cursor={cursor}&sort=created&filter=priority:none"),
@@ -63,7 +63,7 @@ async fn a_cursor_belongs_to_its_list(owner: PgPool) {
             .request(Method::Get, &path, Value::Null)
             .await
             .unwrap_err();
-        assert_eq!(problem.errors[0].field, "cursor", "{path}");
+        assert_eq!(problem.violations[0].field, "cursor", "{path}");
     }
     for (query, field) in [
         ("limit=0", "limit"),
@@ -77,7 +77,7 @@ async fn a_cursor_belongs_to_its_list(owner: PgPool) {
             .request(Method::Get, &path, Value::Null)
             .await
             .unwrap_err();
-        assert_eq!(problem.errors[0].field, field, "{path}");
+        assert_eq!(problem.violations[0].field, field, "{path}");
     }
 }
 
@@ -93,7 +93,7 @@ async fn a_list_of_small_things_is_whole_and_in_order(owner: PgPool) {
         .await;
     let listed = async |path: &str, field: &str| {
         let page = agent.get(path).await;
-        assert_eq!(page["next_cursor"], Value::Null, "{path}");
+        assert_eq!(page["nextCursor"], Value::Null, "{path}");
         let items = page["items"].as_array().unwrap().iter();
         Value::Array(items.map(|item| item[field].clone()).collect())
     };
@@ -116,7 +116,7 @@ async fn a_list_of_small_things_is_whole_and_in_order(owner: PgPool) {
     }
     assert_eq!(listed("/projects", "name").await, json!(["Alpha", "zeta"]));
     let limited = agent.request(Method::Get, "/labels?limit=2", Value::Null);
-    assert_eq!(limited.await.unwrap_err().errors[0].field, "limit");
+    assert_eq!(limited.await.unwrap_err().violations[0].field, "limit");
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
@@ -126,7 +126,7 @@ async fn a_list_leaves_out_long_text_unless_asked(owner: PgPool) {
     let new = json!({ "team": "ENG", "title": "t", "description": "long" });
     agent.post("/issues", new).await;
     let row = &agent.get("/issues").await["items"][0];
-    assert!(row.get("description").is_none() && row.get("sub_issues").is_none());
+    assert!(row.get("description").is_none() && row.get("subIssues").is_none());
     let row = &agent.get("/issues?fields=key,description").await["items"][0];
     assert_eq!(row, &json!({ "key": "ENG-1", "description": "long" }));
     let one = agent

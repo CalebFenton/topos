@@ -2,7 +2,7 @@ use axum::extract::State;
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
-use topos_api::{Code, Problem};
+use topos_api::{Problem, ProblemType};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -38,7 +38,7 @@ struct Readiness {
 ///
 /// Looks at nothing else: a database that is down makes a server unready, and does not make it
 /// need a restart.
-#[utoipa::path(get, path = "/healthz", operation_id = "alive", tag = "service", security(()),
+#[utoipa::path(get, path = "/health", operation_id = "getHealth", tag = "service", security(()),
     responses((status = 200, body = Health)))]
 async fn alive() -> Response {
     no_store(&Health {
@@ -51,7 +51,7 @@ async fn alive() -> Response {
 /// Say whether Topos can serve requests now.
 ///
 /// It can when the database answers and has every migration of this build, and changes are heard.
-#[utoipa::path(get, path = "/readyz", operation_id = "ready", tag = "service", security(()),
+#[utoipa::path(get, path = "/ready", operation_id = "getReadiness", tag = "service", security(()),
     responses((status = 200, body = Readiness)))]
 async fn ready(State(app): State<App>) -> Result<Response, ApiError> {
     let checked = if app.stopping.is_cancelled() {
@@ -59,12 +59,14 @@ async fn ready(State(app): State<App>) -> Result<Response, ApiError> {
     } else {
         app.store.ready().await
     };
-    checked.map_err(|reason| Problem::new(Code::Unavailable, format!("Not ready: {reason}.")))?;
+    checked.map_err(|reason| {
+        Problem::new(ProblemType::Unavailable, format!("Not ready: {reason}."))
+    })?;
     Ok(no_store(&Readiness { status: "ready" }))
 }
 
 /// Get this OpenAPI document.
-#[utoipa::path(get, path = "/openapi.json", operation_id = "document", tag = "service",
+#[utoipa::path(get, path = "/openapi.json", operation_id = "getOpenApiDocument", tag = "service",
     security(()), responses((status = 200, description = "OpenAPI 3.2", body = Object)))]
 async fn document(State(app): State<App>) -> Response {
     no_store(app.contract.document())

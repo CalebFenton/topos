@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx as _;
 use topos_api::{
-    Actor, CommentId, InboxState, IssueId, Notification, NotificationReason, NotificationRow,
-    NotificationsPatch, Page, TeamId, TrashedIssue, UnresolvedRefs, UserId,
+    Actor, CommentId, InboxState, IssueId, Notification, NotificationQuery, NotificationReason,
+    NotificationRow, NotificationsPatch, Page, TeamId, TrashedIssue, UnresolvedRefs, UserId,
 };
 use uuid::Uuid;
 
@@ -209,9 +209,11 @@ pub(super) async fn own(tx: &mut Tx) -> Result<Vec<NotificationRow>, Error> {
         .collect())
 }
 
-pub async fn list(tx: &mut Tx) -> Result<Page<Notification>, Error> {
+pub async fn list(tx: &mut Tx, query: NotificationQuery) -> Result<Page<Notification>, Error> {
+    let NotificationQuery { unread } = query;
     let user = tx.caller.user;
-    let told = shown(tx, user).await?;
+    let mut told = shown(tx, user).await?;
+    told.retain(|told| unread.is_none_or(|unread| told.read_at.is_none() == unread));
     Ok(whole(tx, told))
 }
 

@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{FieldCode, FieldError, Problem, Reason};
+use crate::{FieldCode, FieldViolation, Problem, ProblemType};
 
 /// Expected current field values in API form, such as `{"status": "Todo"}`.
-/// Any mismatch rejects the write with 409 `value_changed` and returns current values.
+/// Any mismatch rejects the write with 409 `/problems/value-changed` and returns current values.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -26,9 +26,9 @@ impl Expect {
             .0
             .keys()
             .filter(|field| !now.contains_key(*field))
-            .map(|field| FieldError {
+            .map(|field| FieldViolation {
                 allowed: now.keys().cloned().collect(),
-                ..FieldError::new(
+                ..FieldViolation::new(
                     format!("expect.{field}"),
                     FieldCode::UnknownField,
                     format!("This object has no field `{field}`."),
@@ -50,6 +50,9 @@ impl Expect {
             "Changed since you read it: {}. `current` has the present values.",
             fields.join(", ")
         );
-        Err(Problem::conflict(Reason::ValueChanged, detail).with("current", current))
+        Err(Problem {
+            current: Some(current),
+            ..Problem::new(ProblemType::ValueChanged, detail)
+        })
     }
 }

@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 use sqlx::PgPool;
 
-use crate::changes::some_key;
+use crate::parts::link_to;
+use crate::random_writes::some_key;
 use crate::world::{Agent, Browser, Server, randomly};
 
 #[derive(Clone)]
@@ -28,7 +29,7 @@ pub fn signature(secret: &str, body: &[u8]) -> String {
 impl GitHub {
     pub async fn connect(server: &Server, admin: &Browser) -> Self {
         let made = admin
-            .request(topos_api::Method::Put, "/github", Value::Null)
+            .request(topos_api::Method::Put, "/integrations/github", Value::Null)
             .await
             .unwrap();
         // Rewrite the test server's placeholder public URL to the local bind address.
@@ -152,7 +153,7 @@ async fn links(agent: &Agent, issue: &str) -> Vec<(Value, Value)> {
     let links = agent.get(&format!("/issues/{issue}/links")).await;
     let links = links["items"].as_array().unwrap().iter();
     links
-        .map(|link| (link["pull_request"].clone(), link["title"].clone()))
+        .map(|link| (link["pullRequest"].clone(), link["title"].clone()))
         .collect()
 }
 
@@ -188,7 +189,7 @@ async fn a_pull_request_moves_its_issue_from_draft_to_done(owner: PgPool) {
             json!({ "user": null, "agent": true, "client": "GitHub Codertocat/Hello-World#7" });
         assert_eq!(change["actor"], actor);
         let field = if change["object"] == "link" {
-            "pull_request"
+            "pullRequest"
         } else {
             "status"
         };
@@ -270,7 +271,7 @@ async fn a_link_that_somebody_removed_stays_away(owner: PgPool) {
     assert_eq!(status(&agent, &issue).await, "In Review");
     let back = json!({ "status": "In Progress" });
     agent.patch("/issues/ENG-1", back).await.unwrap();
-    let link = format!("/issues/ENG-1/links?url={}", pull.url());
+    let link = link_to(&agent, &issue, &pull.url()).await.unwrap();
     agent.delete(&link).await.unwrap();
     github.tell(&pull).await;
     github.tell(pull.is("merged")).await;
@@ -279,7 +280,7 @@ async fn a_link_that_somebody_removed_stays_away(owner: PgPool) {
 
     let mut other = Pull::new(8, "ENG-1: Login", "login-2");
     github.tell(&other).await;
-    let link = format!("/issues/ENG-1/links?url={}", other.url());
+    let link = link_to(&agent, &issue, &other.url()).await.unwrap();
     agent.delete(&link).await.unwrap();
     other.title = "Login".to_owned();
     github.tell(&other).await;
@@ -395,10 +396,7 @@ async fn an_issue_is_done_when_none_of_its_pull_requests_is_open(owner: PgPool) 
     let mut third = Pull::new(10, "ENG-1: Typed wrong", "four");
     github.tell(&third).await;
     let mine = json!({ "url": third.url(), "title": "Read this first" });
-    agent
-        .put(&format!("/issues/{other}/links"), mine)
-        .await
-        .unwrap();
+    agent.post(&format!("/issues/{other}/links"), mine).await;
     third.title = "ENG-2: Typed right".to_owned();
     github.tell(&third).await;
     assert_eq!(links(&agent, &issue).await.len(), 3);
@@ -423,8 +421,8 @@ async fn a_branch_of_a_fork_does_not_count(owner: PgPool) {
     let ping = include_bytes!("github-ping.json").to_vec();
     assert_eq!(github.send("ping", ping).await.status(), 200);
     assert_eq!(agent.head().await, head);
-    let settings = agent.get("/github").await;
-    assert!(settings["last_call_at"].is_string() && settings.get("secret").is_none());
+    let settings = agent.get("/integrations/github").await;
+    assert!(settings["lastCallAt"].is_string() && settings.get("secret").is_none());
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
@@ -464,7 +462,11 @@ async fn only_the_present_secret_of_the_workspace_counts(owner: PgPool) {
     assert_eq!(status(&agent, &issue).await, "In Review");
     assert_eq!(status(&zebra, "ENG-1").await, "Backlog");
 
-    let off = caleb.request(topos_api::Method::Delete, "/github", Value::Null);
+    let off = caleb.request(
+        topos_api::Method::Delete,
+        "/integrations/github",
+        Value::Null,
+    );
     off.await.unwrap();
     let answer = renewed.send("pull_request", event.into()).await;
     assert_eq!(answer.status(), 401, "after GitHub was disconnected");

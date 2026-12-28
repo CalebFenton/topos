@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use topos_api::{
-    FieldCode, FieldError, Issue, IssueId, IssuePatch, IssueRow, Issues, IssuesPatch, Names,
-    Problem, Reason, Ref, Status, TeamId, UnresolvedRef, UnresolvedRefs,
+    FieldCode, FieldViolation, Issue, IssueId, IssuePatch, IssueRow, Issues, IssuesPatch, Names,
+    Problem, ProblemType, Ref, Status, TeamId, UnresolvedRef, UnresolvedRefs,
 };
 
 use super::chain::refuse_loop;
@@ -29,7 +29,7 @@ pub async fn update_batch(tx: &mut WriteTx, batch: IssuesPatch) -> Result<Issues
         let id = unresolved.check(&field, id);
         if id.is_some_and(|id| !seen.insert(id)) {
             let message = format!("The list has {issue} before.");
-            twice.push(FieldError::new(field, FieldCode::InvalidValue, message));
+            twice.push(FieldViolation::new(field, FieldCode::InvalidValue, message));
         }
         ids.extend(id);
     }
@@ -39,7 +39,11 @@ pub async fn update_batch(tx: &mut WriteTx, batch: IssuesPatch) -> Result<Issues
     }
     let blame = |issue: &Issue, problem: Problem| {
         let detail = format!("{}: {}", issue.key, problem.detail);
-        Problem { detail, ..problem }.with("issue", issue.key.as_str())
+        Problem {
+            detail,
+            issue: Some(issue.key.clone()),
+            ..problem
+        }
     };
     match edit(tx, &ids, set, blame).await {
         Ok(items) => Ok(Issues { items }),
@@ -72,9 +76,9 @@ async fn edit(
             // One answer names every wrong field, so look for the others too.
             let (row, _) = &before[0];
             let others = patch.apply(row, &names, |issue| found.id(issue), None, tx.now);
-            let mut errors = others.map_or_else(|problem| problem.errors, |_| Vec::new());
-            errors.push(unknown);
-            return Err(Problem::invalid(errors).into());
+            let mut wrong = others.map_or_else(|problem| problem.violations, |_| Vec::new());
+            wrong.push(unknown);
+            return Err(Problem::invalid(wrong).into());
         }
     };
     let ranks = match place {
@@ -126,20 +130,21 @@ pub(in crate::store) async fn change_status(
         let count = found.len() - trashed;
         let detail = format!(
             "{count} issues, and {trashed} in the trash, have the status \"{}\". Name the \
-             status that takes them in `move_to`.",
+             status that takes them in `moveTo`.",
             from.name
         );
-        let conflict = Problem::conflict(Reason::StatusInUse, detail);
-        return Err(conflict
-            .with("count", count)
-            .with("trashed_count", trashed)
-            .into());
+        return Err(Problem {
+            count: Some(count),
+            trashed_count: Some(trashed),
+            ..Problem::new(ProblemType::StatusInUse, detail)
+        }
+        .into());
     };
     let now = tx.now;
     change_all(tx, names, &ids, |row| row.enter(names, to, now)).await
 }
 
-/// Updates and logs `ids` without bumping `updated_at`; `names` must contain
+/// Updates and logs `ids` without bumping `updatedAt`; `names` must contain
 /// all IDs referenced before and after the change.
 pub(in crate::store) async fn change_all(
     tx: &mut WriteTx,

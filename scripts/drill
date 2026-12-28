@@ -63,7 +63,13 @@ END
 
 production() { scripts/production "$@" >>"$dir/log" 2>&1; }
 psql() { scripts/production compose exec -T postgres psql -qtAU postgres -v ON_ERROR_STOP=1 topos "$@"; }
-build() { curl -fsS "$url/healthz" | jq -r .build; }
+# A version from before TOPOS-55 has its build at /healthz, and the web app at every other path.
+build() {
+  local path
+  for path in health healthz; do
+    curl -fsS "$url/$path" | jq -er .build 2>/dev/null && return
+  done
+}
 # Remove container-owned files via a container because host user lacks permissions.
 lose_the_disk() {
   production compose --profile operator down
@@ -232,6 +238,6 @@ check 'file of the comment' "$(api "$token" GET /issues/ENG-1/context | jq -r '.
 next=$(api "$token" POST /issues '{"team": "ENG", "title": "Written after the restore"}' | jq -r .key)
 [[ $next != "$lost" ]] || check 'key of the next issue' "$next" "another than $lost"
 echo "  key of the next issue: $next (the lost one was $lost)"
-api "$token" GET "/changes?after=$(jq .next_after <<<"$answer")" >"$dir/after"
+api "$token" GET "/changes?after=$(jq .nextAfter <<<"$answer")" >"$dir/after"
 check 'rows after the reset' "$(jq -r '.items[].op' "$dir/after")" create
 echo "The drill passed: $part."

@@ -21,15 +21,15 @@ use crate::topos::Topos;
 /// limit prompt token overhead and avoid client tool-folding); all others use
 /// `call_operation`.
 const TOOLS: [&str; 9] = [
-    "search",
-    "similar_issues",
-    "list_issues",
-    "get_issue_context",
-    "create_issue",
-    "update_issue",
-    "create_comment",
-    "put_link",
-    "add_relation",
+    "searchIssues",
+    "listSimilarIssues",
+    "listIssues",
+    "getIssueContext",
+    "createIssue",
+    "updateIssue",
+    "createComment",
+    "createLink",
+    "addRelation",
 ];
 
 /// Client tool-list cache TTL; bounded so server deploys surface new operations.
@@ -200,7 +200,7 @@ fn tool(operation: &Operation) -> Tool {
     // The way to try a write is worth no tokens in every tool; `describe_operation` has it.
     // `call` sets `similar`.
     if let Some(properties) = schema["properties"].as_object_mut() {
-        properties.remove("dry_run");
+        properties.remove("dryRun");
         properties.remove("similar");
     }
     // Strip `fields` description from per-tool schemas; instructions document it once.

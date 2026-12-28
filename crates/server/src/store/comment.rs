@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use topos_api::{
-    Actor, Code, Comment, CommentBody, CommentId, CommentPatch, CommentQuery, CommentVersion,
-    IssueId, NewComment, NotificationReason, ObjectKind, Op, Page, Problem, Reason, Ref, TeamId,
+    Actor, Comment, CommentBody, CommentId, CommentPatch, CommentQuery, CommentVersion, IssueId,
+    NewComment, NotificationReason, ObjectKind, Op, Page, Problem, ProblemType, Ref, TeamId,
     UnresolvedRef, UserId,
 };
 use uuid::Uuid;
@@ -18,9 +18,9 @@ use crate::store::{Error, description, issue};
 
 impl Logged for Comment {
     const OBJECT: ObjectKind = ObjectKind::Comment;
-    /// Omitted so erasing a comment leaves no body text in the change log. `edited_by` is the
+    /// Omitted so erasing a comment leaves no body text in the change log. `editedBy` is the
     /// actor of the change.
-    const LEFT_OUT: &'static [&'static str] = &["body", "mentions", "edited_by", "updated_at"];
+    const LEFT_OUT: &'static [&'static str] = &["body", "mentions", "editedBy", "updatedAt"];
 
     fn id(&self) -> Uuid {
         self.id.0
@@ -146,13 +146,13 @@ pub async fn update(
     let before = writable(tx, comment).await?;
     if tx.caller.user != before.author {
         let detail = "Only the author of a comment edits it. Write a comment of your own.";
-        return Err(Problem::new(Code::Forbidden, detail).into());
+        return Err(Problem::new(ProblemType::Forbidden, detail).into());
     }
     if before.comment.trashed_at.is_some() {
         let id = before.comment.id;
         let detail =
             format!("The comment is in the trash. Restore it first: POST /comments/{id}/restore.");
-        let conflict = Problem::conflict(Reason::InTrash, detail);
+        let conflict = Problem::new(ProblemType::InTrash, detail);
         return Err(Problem {
             existing: Some(id.to_string()),
             ..conflict
@@ -248,7 +248,7 @@ async fn removable(tx: &mut WriteTx, comment: &Ref) -> Result<Found, Error> {
     if tx.caller.user != found.author && !tx.caller.admin() {
         let detail = "The author of a comment or an admin deletes it and puts it back. An agent's \
                       token does not act as an admin.";
-        return Err(Problem::new(Code::Forbidden, detail).into());
+        return Err(Problem::new(ProblemType::Forbidden, detail).into());
     }
     Ok(found)
 }
@@ -365,7 +365,7 @@ async fn find(tx: &mut Tx, comment: &Ref) -> Result<Found, Error> {
         Some(id) => load(tx, &[id]).await?.pop(),
         None => None,
     };
-    let missing = || Problem::new(Code::NotFound, format!("No comment \"{comment}\"."));
+    let missing = || Problem::new(ProblemType::NotFound, format!("No comment \"{comment}\"."));
     Ok(found.ok_or_else(missing)?)
 }
 

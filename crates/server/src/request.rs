@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use topos_api::{
-    Code, FileId, IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, Problem, TIME_ZONE, TOPOS_SEQ,
+    FileId, IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, Problem, ProblemType, TIME_ZONE, TOPOS_SEQ,
     TOPOS_WORKSPACE,
 };
 use uuid::Uuid;
@@ -136,7 +136,7 @@ impl<Q> Read<Q> {
         TimeZone::get(name).map_err(|_| {
             let detail =
                 format!("{TIME_ZONE}: no zone \"{name}\". Send one such as Europe/Berlin.");
-            Problem::new(Code::MalformedRequest, detail)
+            Problem::new(ProblemType::MalformedRequest, detail)
         })
     }
 }
@@ -236,7 +236,7 @@ pub async fn in_time<T>(
     match tokio::time::timeout(limit, work).await {
         Ok(done) => Ok(done?),
         Err(_) => Err(ApiError(Problem::new(
-            Code::Unavailable,
+            ProblemType::Unavailable,
             "Topos did not finish in time. A write may be saved: send it again with the same \
              Idempotency-Key.",
         ))),
@@ -417,7 +417,7 @@ pub async fn input<B: DeserializeOwned>(
         (decode_query(query)?, Value::Null)
     } else {
         let detail = "This operation takes no body.";
-        return Err(Problem::new(Code::MalformedRequest, detail).into());
+        return Err(Problem::new(ProblemType::MalformedRequest, detail).into());
     };
     Ok(Input {
         value,
@@ -461,9 +461,12 @@ fn matched(parts: &Parts) -> &str {
 fn unreadable(status: StatusCode) -> Problem {
     if status == StatusCode::PAYLOAD_TOO_LARGE {
         let detail = "A body is at most 2 MiB. Split a batch.";
-        return Problem::new(Code::TooLarge, detail);
+        return Problem::new(ProblemType::TooLarge, detail);
     }
-    Problem::new(Code::MalformedRequest, "The body did not arrive whole.")
+    Problem::new(
+        ProblemType::MalformedRequest,
+        "The body did not arrive whole.",
+    )
 }
 
 fn check_media_type(headers: &HeaderMap, wanted: &str) -> Result<(), Problem> {
@@ -475,7 +478,7 @@ fn check_media_type(headers: &HeaderMap, wanted: &str) -> Result<(), Problem> {
         return Ok(());
     }
     let detail = format!("Send the body with `Content-Type: {wanted}`.");
-    Err(Problem::new(Code::UnsupportedMediaType, detail))
+    Err(Problem::new(ProblemType::UnsupportedMediaType, detail))
 }
 
 fn token(headers: &HeaderMap) -> Result<Option<&str>, Problem> {
@@ -494,7 +497,7 @@ fn token(headers: &HeaderMap) -> Result<Option<&str>, Problem> {
 fn no_credential() -> Problem {
     let detail = "Send a token as `Authorization: Bearer topos_…`. With the CLI, run \
                   `toposctl auth login` or set TOPOS_TOKEN.";
-    Problem::new(Code::Unauthenticated, detail)
+    Problem::new(ProblemType::Unauthenticated, detail)
 }
 
 async fn look_up(method: &Method, headers: &HeaderMap, app: &App) -> Result<Caller, ApiError> {
@@ -505,14 +508,14 @@ async fn look_up(method: &Method, headers: &HeaderMap, app: &App) -> Result<Call
             && !workspace.eq_ignore_ascii_case(caller.workspace_slug())
         {
             let detail = format!("This token belongs to another workspace than \"{workspace}\".");
-            return Err(Problem::new(Code::Forbidden, detail).into());
+            return Err(Problem::new(ProblemType::Forbidden, detail).into());
         }
         return Ok(caller);
     }
     let secret = session::secret(method, headers)?.ok_or_else(no_credential)?;
     let workspace = workspace.ok_or_else(|| {
         let detail = format!("A session is not of one workspace: name it in `{TOPOS_WORKSPACE}`.");
-        Problem::new(Code::MalformedRequest, detail)
+        Problem::new(ProblemType::MalformedRequest, detail)
     })?;
     Ok(app.store.session_in(secret, workspace).await?)
 }
@@ -537,7 +540,7 @@ fn retry(parts: &Parts, query: &Value, body: &[u8]) -> Result<Option<Retry>, Pro
         .unwrap_or(key);
     if key.is_empty() || key.len() > 255 {
         let detail = format!("{IDEMPOTENCY_KEY} is 1 to 255 characters.");
-        return Err(Problem::new(Code::MalformedRequest, detail));
+        return Err(Problem::new(ProblemType::MalformedRequest, detail));
     }
     let method: &Method = &parts.method;
     let head = format!("{method} {}\n{query}\n", parts.uri.path());
@@ -560,5 +563,5 @@ pub fn text_header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a 
         return Ok(Some(value.trim()));
     }
     let detail = format!("Send `{name}` once, in ASCII.");
-    Err(Problem::new(Code::MalformedRequest, detail))
+    Err(Problem::new(ProblemType::MalformedRequest, detail))
 }

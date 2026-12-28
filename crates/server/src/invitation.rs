@@ -15,7 +15,7 @@ pub fn routes() -> OpenApiRouter<App> {
 }
 
 /// List pending invitations by email address.
-#[utoipa::path(get, path = "/invitations", operation_id = "list_invitations", tag = "invitations",
+#[utoipa::path(get, path = "/invitations", operation_id = "listInvitations", tag = "invitations",
     responses((status = 200, body = Page<Invitation>)))]
 async fn list(read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| invitation::list(tx).await)
@@ -25,7 +25,7 @@ async fn list(read: Read<Nothing>) -> HandlerResult {
 /// Invite people by email address and send invitation mail. Admin only.
 ///
 /// Invitations expire after 14 days.
-#[utoipa::path(post, path = "/invitations", operation_id = "create_invitations",
+#[utoipa::path(post, path = "/invitations", operation_id = "createInvitations",
     tag = "invitations", security(("admin" = [])), request_body = NewInvitations,
     responses((status = 201, body = Invitations)))]
 async fn create(write: Write<NewInvitations>) -> HandlerResult {
@@ -60,7 +60,7 @@ async fn create(write: Write<NewInvitations>) -> HandlerResult {
 }
 
 /// Withdraw a pending invitation. Admin only.
-#[utoipa::path(delete, path = "/invitations/{invitation}", operation_id = "delete_invitation",
+#[utoipa::path(delete, path = "/invitations/{invitation}", operation_id = "deleteInvitation",
     tag = "invitations", security(("admin" = [])), responses((status = 204)))]
 async fn delete(Path(email): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
     write

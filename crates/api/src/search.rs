@@ -3,15 +3,16 @@ use serde::{Deserialize, Serialize};
 use crate::{Call, Category, CommentId, IssueId, Ref};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-pub struct Found {
+pub struct SearchResult {
     pub id: IssueId,
     pub key: String,
     pub title: String,
     pub status: String,
     pub category: Category,
     pub matched_in: MatchedIn,
-    /// Comment ID when matched in or via a comment: `matched_in` is `comment`, or `meaning` and a
+    /// Comment ID when matched in or via a comment: `matchedIn` is `comment`, or `semantic` and a
     /// comment is nearest.
     pub comment: Option<CommentId>,
     /// Semantic similarity score (1 is identical; `null` for lexical matches). Not a percentage;
@@ -24,9 +25,10 @@ pub struct Found {
 
 /// Issues that a search found, best match first. There is no next page.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct SearchPage {
-    pub items: Vec<Found>,
+    pub items: Vec<SearchResult>,
     /// Always `null`.
     pub next_cursor: Option<String>,
     /// Latest workspace change sequence when the page was read.
@@ -38,7 +40,7 @@ pub struct SearchPage {
 
 /// Highest-precedence match source: `key` (exact issue key), `title` (all words in title),
 /// `description` (all words across title and description), `comment` (all words across title and
-/// one comment), or `meaning` (vector similarity of a passage of the description or a comment).
+/// one comment), or `semantic` (vector similarity of a passage of the description or a comment).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -52,7 +54,7 @@ pub enum MatchedIn {
     Title,
     Description,
     Comment,
-    Meaning,
+    Semantic,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,7 +68,7 @@ pub struct SearchQuery {
         feature = "schema",
         param(min_length = 1, max_length = 2000, example = "login \"by email\"")
     )]
-    pub q: String,
+    pub query: String,
     /// Issue list filter (such as `team:ENG -category:canceled`); bare words match titles only.
     pub filter: Option<String>,
     /// Default: 10 (range 1 to 50).
@@ -85,8 +87,8 @@ pub struct SimilarQuery {
     pub limit: Option<u32>,
 }
 
-impl Found {
-    /// Max characters accepted in `q`; matches the embedding model's effective input window.
+impl SearchResult {
+    /// Max characters accepted in `query`; matches the embedding model's effective input window.
     pub const LONGEST: usize = 2000;
 
     pub fn search(query: &SearchQuery) -> Call<SearchPage> {

@@ -5,8 +5,8 @@ mod update;
 
 use clap::{Args, Subcommand};
 use topos_api::{
-    DescriptionVersion, Followers, Found, Issue, IssueContext, IssueQuery, Issues, MergeIssue,
-    NewIssues, Priority, Ref, Sort,
+    DescriptionVersion, Followers, Issue, IssueContext, IssueQuery, Issues, MergeIssue, NewIssues,
+    Priority, Ref, SearchResult, Sort,
 };
 
 use crate::change::history;
@@ -39,8 +39,8 @@ pub enum Command {
     Create(Box<create::Create>),
     /// Create up to 50 issues: all or none.
     #[command(
-        after_help = "  [{\"ref\":\"api\",\"team\":\"ENG\",\"title\":\"API\"},{\"team\":\"ENG\",\"title\":\"UI\",\"parent\":\"ref:api\",\"blocked_by\":[\"ref:api\"]}]\n\
-                      Field names: toposctl call create_issue --help"
+        after_help = "  [{\"ref\":\"api\",\"team\":\"ENG\",\"title\":\"API\"},{\"team\":\"ENG\",\"title\":\"UI\",\"parent\":\"ref:api\",\"blockedBy\":[\"ref:api\"]}]\n\
+                      Field names: toposctl call createIssue --help"
     )]
     CreateMany {
         /// File with a JSON array of issues; - reads stdin.
@@ -205,7 +205,12 @@ impl Command {
             }
             Self::Update(update) => update.run(topos).await,
             Self::Claim { issue } => claim::claim(topos, &issue).await,
-            Self::Delete { issue } => topos.show(Issue::trash(&issue)).await,
+            Self::Delete { issue } => {
+                let name = issue.to_string();
+                topos
+                    .done(Issue::trash(&issue), "Trashed", "issue", &name)
+                    .await
+            }
             Self::Restore { issue } => topos.show(Issue::restore(&issue)).await,
             Self::Merge { issue, into, sure } => {
                 let what = format!(
@@ -216,7 +221,7 @@ impl Command {
                 topos.show(Issue::merge(&issue, &MergeIssue { into })).await
             }
             Self::Similar { issue, which } => {
-                search::print(topos, Found::similar(&issue, &which.into())).await
+                search::print(topos, SearchResult::similar(&issue, &which.into())).await
             }
             Self::Versions { issue, version } => match version {
                 None => topos.show(DescriptionVersion::list(&issue)).await,

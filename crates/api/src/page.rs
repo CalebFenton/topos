@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-/// List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.
+/// List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Page<T> {
     pub items: Vec<T>,

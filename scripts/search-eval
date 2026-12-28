@@ -35,7 +35,7 @@ TOPOS_DATABASE_URL=postgres://topos_app:topos@$at/topos_eval TOPOS_LISTEN=127.0.
   "$bin/topos-server" serve >/dev/null &
 server=$!
 trap 'kill $server; wait $server || true; psql -c "drop database topos_eval with (force)"; rm -rf target/eval-files' EXIT
-until curl -fsS --output /dev/null "$TOPOS_URL/readyz" 2>/dev/null; do
+until curl -fsS --output /dev/null "$TOPOS_URL/ready" 2>/dev/null; do
   kill -0 $server
   sleep 0.1
 done
@@ -113,7 +113,7 @@ fact=$(say "$night"$'\n\nWe swapped the default allocator for jemalloc. Memory s
 say 'The report of the job goes to the operations channel now.' >/dev/null
 
 started=$SECONDS
-while pending=$(toposctl search "$smoke" --json | jq .pending_vectors) && ((pending > 0)); do
+while pending=$(toposctl search "$smoke" --json | jq .pendingVectors) && ((pending > 0)); do
   printf '\r%6d texts wait for the model' "$pending" >&2
   sleep 5
 done
@@ -156,7 +156,7 @@ for name in ("similar", "search"):
         if name == "similar":
             items, took = ask(f"/issues/{own}/similar", limit=10)
         else:
-            items, took = ask("/search", q=titles[pair["dup"]], limit=11)
+            items, took = ask("/search", query=titles[pair["dup"]], limit=11)
         found = [item["key"] for item in items if item["key"] != own][:10]
         canonical = f"EVAL-{pair['canonical']}"
         ranks.append(found.index(canonical) + 1 if canonical in found else 11)
@@ -165,7 +165,7 @@ for name in ("similar", "search"):
     print(f"{name:8} {len(pairs):5}  {recall[0]:8.3f}  {recall[1]:8.3f}  {recall[2]:9.3f}  {statistics.median(times):3.0f} ms")
 
 question = "has somebody already tried a different memory allocator, and did memory use still grow"
-items, _ = ask("/search", q=question, limit=10)
+items, _ = ask("/search", query=question, limit=10)
 hit = next((item for item in items if item["key"] == smoke), None)
 if not hit or hit["comment"] != fact or "jemalloc" not in (hit["snippet"] or ""):
     sys.exit(f"FAILED: the fact in a comment of {smoke} is not found: {json.dumps(items, indent=2)}")

@@ -2,7 +2,7 @@
 
 use jiff::SignedDuration;
 use jiff_sqlx::ToSqlx as _;
-use topos_api::{Actor, Code, DescriptionVersion, IssueId, Problem, Ref};
+use topos_api::{Actor, DescriptionVersion, IssueId, Problem, ProblemType, Ref};
 use uuid::Uuid;
 
 use crate::store::Error;
@@ -153,6 +153,6 @@ pub(super) fn pick_version<T>(
     let found = versions.find(|known| Some(number(known)) == wanted);
     found.ok_or_else(|| Problem {
         candidates,
-        ..Problem::new(Code::NotFound, missing)
+        ..Problem::new(ProblemType::NotFound, missing)
     })
 }

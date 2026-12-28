@@ -5,7 +5,7 @@ use axum::http::{HeaderMap, header};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use topos_api::{Code, Problem};
+use topos_api::{Problem, ProblemType};
 
 use super::{
     Checked, HandlerResult, Write, authenticate, check_media_type, collection, matched, retry,
@@ -95,11 +95,11 @@ fn length(headers: &HeaderMap, most: u64) -> Result<u64, Problem> {
     };
     let Some(length) = length else {
         let detail = "Send the size of the file as `Content-Length`.";
-        return Err(Problem::new(Code::MalformedRequest, detail));
+        return Err(Problem::new(ProblemType::MalformedRequest, detail));
     };
     if length > most {
         let detail = format!("A file is at most {most} bytes, and this one is {length}.");
-        return Err(Problem::new(Code::TooLarge, detail));
+        return Err(Problem::new(ProblemType::TooLarge, detail));
     }
     Ok(length)
 }

@@ -5,6 +5,7 @@ use crate::{Call, CycleId, Page, Progress, Ref};
 
 /// Team time box managed automatically from the team's `CycleSchedule`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Cycle {
     pub id: CycleId,
@@ -38,7 +39,7 @@ pub enum CycleState {
 
 /// Contiguous cycle cadence for a team.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct CycleSchedule {
     /// Duration of each cycle in weeks (range 1 to 8).

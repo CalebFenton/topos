@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use topos_api::replica::{Group, List, Row};
-use topos_api::{Found, IssueId, Layout};
+use topos_api::{IssueId, Layout, SearchResult};
 
 use crate::text_matches;
 
@@ -19,7 +19,7 @@ const BEYOND: usize = 12;
 pub struct Browse {
     list: List,
     /// What the last group of `list` shows, if that is the one of `text_matches`.
-    pub found: Vec<Found>,
+    pub found: Vec<SearchResult>,
     /// Cursor tracked by ID, not index, so remote row shifts do not retarget it.
     current: Option<IssueId>,
     /// Row index of `current`, or its last index after leaving the list so navigation resumes there.
@@ -67,7 +67,7 @@ impl Browse {
     }
 
     /// The search result behind a row that the filter does not match by itself.
-    pub fn hit(&self, issue: IssueId) -> Option<&Found> {
+    pub fn hit(&self, issue: IssueId) -> Option<&SearchResult> {
         self.found.iter().find(|one| one.id == issue)
     }
 

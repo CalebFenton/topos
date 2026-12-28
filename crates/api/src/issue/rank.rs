@@ -1,5 +1,5 @@
 use super::IssuePatch;
-use crate::{FieldCode, FieldError, Problem, Ref};
+use crate::{FieldCode, FieldViolation, Problem, Ref};
 
 /// Default rank spacing: allows 32 consecutive insertions at the same spot before rebalancing,
 /// and 2M issues in either direction within IEEE 754's exact 2^53 JSON integer range.
@@ -19,10 +19,10 @@ impl IssuePatch {
             (None, None) => Ok(None),
             (Some(after), None) => Ok(Some(Place::After(after.as_ref()))),
             (None, Some(before)) => Ok(Some(Place::Before(before.as_ref()))),
-            (Some(_), Some(_)) => Err(Problem::invalid(vec![FieldError::new(
-                "rank_before",
+            (Some(_), Some(_)) => Err(Problem::invalid(vec![FieldViolation::new(
+                "rankBefore",
                 FieldCode::InvalidValue,
-                "Send either `rank_after` or `rank_before`.",
+                "Send either `rankAfter` or `rankBefore`.",
             )])),
         }
     }

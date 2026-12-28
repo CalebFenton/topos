@@ -86,7 +86,7 @@ const BEST: &str = " order by p.bits <~> (select bits from asked) limit 800
        limit 200 + (select count(*) from named)
      )
      select best.issue_id as issue, best.comment_id as comment, best.start_offset,
-            coalesce(best.matched_in, 'meaning') as matched_in,
+            coalesce(best.matched_in, 'semantic') as matched_in,
             case when best.rank is null then best.similarity::real end as similarity
      from best cross join asked
      join issue_words w on w.issue_id = best.issue_id

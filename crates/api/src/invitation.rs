@@ -5,6 +5,7 @@ use crate::{Call, Email, Page, Ref, Role};
 
 /// Workspace invitation matched by email on sign-in (carries no secret token).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Invitation {
     /// Handle for this invitation.

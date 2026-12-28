@@ -17,7 +17,7 @@ pub struct ReadMark {
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct ReadBy {
     pub user: String,
-    /// `description_version` that was read.
+    /// `descriptionVersion` that was read.
     pub version: i32,
     pub at: Timestamp,
     /// True if title and description are unchanged since this mark.
@@ -30,7 +30,7 @@ pub struct ReadBy {
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "schema", schema(example = json!({ "version": 3, "title": "Login by email" })))]
 pub struct MarkRead {
-    /// `description_version` that you read.
+    /// `descriptionVersion` that you read.
     pub version: i32,
     pub title: String,
 }
@@ -43,10 +43,10 @@ impl IssueRow {
 
 impl Issue {
     pub fn mark_read(issue: &Ref, mark: &MarkRead) -> Call<Self> {
-        Call::put(["issues", issue.as_str(), "read"]).body(mark)
+        Call::put(["issues", issue.as_str(), "read-mark"]).body(mark)
     }
 
     pub fn unmark_read(issue: &Ref) -> Call<Self> {
-        Call::delete(["issues", issue.as_str(), "read"])
+        Call::delete(["issues", issue.as_str(), "read-mark"])
     }
 }

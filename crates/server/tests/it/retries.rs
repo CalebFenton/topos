@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 use sqlx::PgPool;
-use topos_api::{Call, ClientError, Code, Issue, NewIssue, Reason};
+use topos_api::{Call, ClientError, Issue, NewIssue, ProblemType};
 
 use crate::world::Server;
 
@@ -98,7 +98,7 @@ async fn a_key_is_of_one_request(owner: PgPool) {
     let other_body = agent.send(new_issue("Second").key("k")).await.err();
     let other_path = agent.send(label.key("k")).await.err();
     for refused in [other_body, other_path] {
-        assert_eq!(refused.unwrap().code, Code::IdempotencyKeyReused);
+        assert_eq!(refused.unwrap().r#type, ProblemType::IdempotencyKeyReused);
     }
     assert_eq!(agent.head().await, head);
     let again = agent.client.answer(&new_issue("First").key("k")).await;
@@ -151,8 +151,11 @@ async fn one_of_many_claims_wins(owner: PgPool) {
         match answer.await.unwrap() {
             Ok(_) => won += 1,
             Err(problem) => {
-                assert_eq!(problem.reason, Some(Reason::ValueChanged));
-                assert_eq!(problem.more["current"], json!({ "assignee": "caleb" }));
+                assert_eq!(problem.r#type, ProblemType::ValueChanged);
+                assert_eq!(
+                    problem.current,
+                    json!({ "assignee": "caleb" }).as_object().cloned()
+                );
             }
         }
     }
@@ -163,7 +166,7 @@ async fn one_of_many_claims_wins(owner: PgPool) {
         .patch(&format!("/issues/{key}"), misspelled)
         .await
         .unwrap_err();
-    assert_eq!(problem.errors[0].field, "expect.owner");
+    assert_eq!(problem.violations[0].field, "expect.owner");
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]

@@ -32,11 +32,11 @@ export async function signIn(page: Page, email: string) {
 export async function signedIn(context: BrowserContext, email: string) {
   const headers = caller();
   const before = (await codes(email)).length;
-  const asked = await context.request.post("/api/v1/auth/code", { data: { email }, headers });
+  const asked = await context.request.post("/api/v1/sign-in-codes", { data: { email }, headers });
   const { id } = await asked.json();
   await expect.poll(async () => (await codes(email)).length).toBe(before + 1);
   const code = (await codes(email))[before];
-  const answer = await context.request.post("/api/v1/auth/sign-in", { data: { id, code }, headers });
+  const answer = await context.request.post("/api/v1/sessions", { data: { id, code }, headers });
   expect(answer.status()).toBe(200);
 }
 

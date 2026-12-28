@@ -7,7 +7,7 @@ use crate::store::{Caller, Store};
 use axum::extract::{Path, State};
 use futures_util::{StreamExt as _, stream};
 use tokio_util::sync::CancellationToken;
-use topos_api::{Code, Problem, Ref, SearchPage, SearchQuery, SimilarQuery};
+use topos_api::{Problem, ProblemType, Ref, SearchPage, SearchQuery, SimilarQuery};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -32,13 +32,13 @@ pub fn routes() -> OpenApiRouter<App> {
 /// and issues that reference it. Semantic search compares every passage of the
 /// descriptions and comments (English) on Topos's local model; `comment` names
 /// the comment that is nearest. Word search updates immediately; semantic search
-/// updates about a second after write, and `pending_vectors` counts what it still
+/// updates about a second after write, and `pendingVectors` counts what it still
 /// unresolved after a large batch. Results are not paginated.
-#[utoipa::path(get, path = "/search", operation_id = "search", tag = "search",
+#[utoipa::path(get, path = "/search", operation_id = "searchIssues", tag = "search",
     params(SearchQuery), responses((status = 200, body = SearchPage)))]
 async fn find(State(app): State<App>, read: Read<SearchQuery>) -> HandlerResult {
     let zone = read.time_zone()?;
-    let named = Ref::from(read.input.q.trim());
+    let named = Ref::from(read.input.query.trim());
     let is_key = named.issue_key().is_some()
         && read
             .value(async |tx, _| search::is_issue(tx, &named).await)
@@ -50,7 +50,7 @@ async fn find(State(app): State<App>, read: Read<SearchQuery>) -> HandlerResult 
     } else {
         Some(
             app.model
-                .read(read.input.q.clone())
+                .read(read.input.query.clone())
                 .await
                 .map_err(|error| cannot_read(&error))?,
         )
@@ -62,7 +62,7 @@ async fn find(State(app): State<App>, read: Read<SearchQuery>) -> HandlerResult 
 /// List issues most similar in meaning to this issue, closest first (with title word overlap).
 ///
 /// Likely duplicates. It compares titles and the starts of descriptions, and no comments.
-#[utoipa::path(get, path = "/issues/{issue}/similar", operation_id = "similar_issues",
+#[utoipa::path(get, path = "/issues/{issue}/similar", operation_id = "listSimilarIssues",
     tag = "search", params(SimilarQuery), responses((status = 200, body = SearchPage)))]
 async fn similar(
     State(app): State<App>,
@@ -92,7 +92,7 @@ async fn similar(
 fn cannot_read(error: &anyhow::Error) -> ApiError {
     tracing::error!(?error, "the model cannot read a text");
     ApiError(Problem::new(
-        Code::Internal,
+        ProblemType::Internal,
         "The model that searches by meaning failed. `GET /issues?filter=` finds words in titles.",
     ))
 }

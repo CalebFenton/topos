@@ -1,7 +1,7 @@
 use crate::store::{Caller, github};
 use axum::body::{Body, Bytes};
 use axum::extract::{FromRequest, FromRequestParts as _, Path, Request};
-use topos_api::{Code, GitHub, GitHubEvent, Heard, Problem};
+use topos_api::{GitHub, GitHubDeliveryResult, GitHubEvent, Problem, ProblemType};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -18,7 +18,7 @@ pub fn routes() -> OpenApiRouter<App> {
 }
 
 /// Return GitHub connection status and webhook URL.
-#[utoipa::path(get, path = "/github", operation_id = "get_github", tag = "github",
+#[utoipa::path(get, path = "/integrations/github", operation_id = "getGitHub", tag = "github",
     responses((status = 200, body = GitHub)))]
 async fn get(read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| github::get(tx).await).await
@@ -30,8 +30,8 @@ async fn get(read: Read<Nothing>) -> HandlerResult {
 /// previous secret. Configure a GitHub webhook with `url`, `secret`, content type
 /// `application/json`, and the "Pull requests" event (one per organization, or
 /// one per repository on a personal account). Matching pull requests link and
-/// transition issues according to `receive_github`.
-#[utoipa::path(put, path = "/github", operation_id = "connect_github", tag = "github",
+/// transition issues according to `receiveGitHubEvent`.
+#[utoipa::path(put, path = "/integrations/github", operation_id = "connectGitHub", tag = "github",
     security(("admin" = [])),
     responses((status = 200, body = GitHub)))]
 async fn connect(write: Write<Nothing>) -> HandlerResult {
@@ -44,7 +44,7 @@ async fn connect(write: Write<Nothing>) -> HandlerResult {
 }
 
 /// Disconnect GitHub and reject subsequent webhook deliveries. Admin only.
-#[utoipa::path(delete, path = "/github", operation_id = "disconnect_github", tag = "github",
+#[utoipa::path(delete, path = "/integrations/github", operation_id = "disconnectGitHub", tag = "github",
     security(("admin" = [])),
     responses((status = 204)))]
 async fn disconnect(write: Write<Nothing>) -> HandlerResult {
@@ -78,9 +78,9 @@ async fn disconnect(write: Write<Nothing>) -> HandlerResult {
 ///
 /// Duplicate or out-of-order deliveries are harmless. Each event carries full PR
 /// state, so later events recover missed ones; redeliver a lost merge from GitHub.
-#[utoipa::path(post, path = "/github/{workspace}", operation_id = "receive_github",
+#[utoipa::path(post, path = "/webhooks/github/{workspaceSlug}", operation_id = "receiveGitHubEvent",
     tag = "github", security(("github" = [])), request_body = GitHubEvent,
-    responses((status = 200, body = Heard)))]
+    responses((status = 200, body = GitHubDeliveryResult)))]
 async fn hear(signed: Signed) -> HandlerResult {
     let Signed { app, caller, event } = signed;
     let limit = app.store.time_to_answer();
@@ -91,9 +91,12 @@ async fn hear(signed: Signed) -> HandlerResult {
             .write(&caller, None, 200, async |tx| github::hear(tx, event).await);
         in_time(limit, write).await
     });
-    let answer = write
-        .await
-        .map_err(|_| Problem::new(Code::Internal, "A fault in Topos. Deliver the event again."))?;
+    let answer = write.await.map_err(|_| {
+        Problem::new(
+            ProblemType::Internal,
+            "A fault in Topos. Deliver the event again.",
+        )
+    })?;
     Ok(ApiResponse::from(answer?))
 }
 
@@ -115,7 +118,7 @@ impl FromRequest<App> for Signed {
         let signature = text_header(&parts.headers, "X-Hub-Signature-256")?.ok_or_else(|| {
             let detail = "Only GitHub calls this address, and signs each call. Give the webhook \
                           the secret that Topos showed.";
-            Problem::new(Code::Unauthenticated, detail)
+            Problem::new(ProblemType::Unauthenticated, detail)
         })?;
         let body: Bytes = read_body(&parts, body, app).await?;
         let caller = app.store.github_caller(&workspace, signature, &body);

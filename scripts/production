@@ -45,14 +45,45 @@ rollback() {
   start
 }
 
+# Ends a deploy that has not come to its new server: the one before it serves again.
+resume() {
+  id "$current" >/dev/null || die "$1"
+  start
+  die "$1 The version before $next serves again."
+}
+
+backup() { compose exec -T backup bash /topos-backup; }
+
 build() {
   [[ -z $(git status --porcelain) ]] || die "The checkout has changes that are in no commit."
   next=topos:$(git rev-parse --short=12 HEAD)
   docker --context default image inspect "$next" &>/dev/null || mise run build
 }
 
+# Prints `t` when a workspace is there. A database of a fresh host has no tables yet.
+filled() {
+  compose exec -T postgres psql -qtAU postgres -v ON_ERROR_STOP=1 topos <<'END'
+select to_regclass('public.workspaces') is not null as made \gset
+\if :made
+select exists (select from workspaces);
+\endif
+END
+}
+# Prints how many migrations the database has.
+migrations() {
+  compose exec -T postgres psql -qtAU postgres -v ON_ERROR_STOP=1 topos <<'END'
+select to_regclass('public._sqlx_migrations') is not null as made \gset
+\if :made
+select count(*) from _sqlx_migrations;
+\endif
+END
+}
+
+# Stop, dump, migrate, start: no release ever runs against the schema of another
+# one, so a migration may change what the running release reads. Caddy holds the
+# requests that come in meanwhile, for 30 s.
 deploy() {
-  local moved=0
+  local moved=0 had dumped='' before
   build
   if [[ $DOCKER_CONTEXT != default ]]; then
     docker --context default save "$next" | docker load
@@ -60,8 +91,17 @@ deploy() {
   # Pre-create /files owned by nobody:nogroup; Docker otherwise creates bind dirs as root.
   TOPOS_OPERATOR_IMAGE=$next compose run --rm --no-TTY --user root --entrypoint install operator \
     --directory --owner nobody --group nogroup /files
-  # Run migrations before swapping the container so a failed migration leaves the running server intact.
-  TOPOS_OPERATOR_IMAGE=$next operator migrate
+  had=$(filled)
+  before=$(migrations)
+  # Start what the dump needs while the old server still serves: a missing backup disk ends the deploy here.
+  if [[ $had == t ]]; then compose up --detach backup; fi
+  compose stop server
+  if [[ $had == t ]]; then
+    backup || resume "The dump before the migration failed."
+    dumped=$(compose exec -T backup bash -c 'ls /backups/topos-*.dump | tail -n 1')
+  fi
+  # `sqlx` runs each migration in its own transaction.
+  TOPOS_OPERATOR_IMAGE=$next operator migrate || resume "The migration failed."
   if [[ $(id "$current") != "$(id "$next")" ]]; then
     if id "$current" >/dev/null; then docker tag "$current" "$previous"; fi
     docker tag "$next" "$current"
@@ -71,6 +111,9 @@ deploy() {
     compose logs --tail 50 server >&2
     # When this image was the current one already, `previous` is of the deploy before that.
     ((moved)) || die "$next did not start. It was the current image already, so nothing was rolled back."
+    # The version before it may not read the new schema.
+    [[ $(migrations) == "$before" ]] || die "$next did not start, and it has changed the schema. Fix it and deploy again, \
+or go back: scripts/production rollback, then scripts/production restore ${dumped##*/}"
     rollback
     die "$next did not start. The version before it runs again."
   fi
@@ -129,10 +172,9 @@ deploy | rollback | restore)
   "$command" "$@"
   # Start remaining services (including backup) last so an unmounted backup disk does not block deploy.
   compose up --detach
-  compose exec -T server curl -fsS http://127.0.0.1:7310/healthz
+  compose exec -T server curl -fsS http://127.0.0.1:7310/health
   echo
   ;;
-build | operator | compose) "$command" "$@" ;;
-backup) compose exec -T backup bash /topos-backup ;;
+build | operator | compose | backup) "$command" "$@" ;;
 *) die "$usage" ;;
 esac

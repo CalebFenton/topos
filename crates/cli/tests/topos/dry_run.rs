@@ -23,7 +23,7 @@ async fn a_dry_run_checks_everything_and_saves_nothing(owner: PgPool) {
                 "issue update ENG-1 ENG-2 --category completed",
                 "ENG-1  Done",
             ),
-            ("issue delete ENG-1", "ENG-1  Backlog"),
+            ("issue delete ENG-1", "Trashed issue ENG-1."),
             ("issue merge ENG-1 --into ENG-2", "ENG-2  Backlog"),
             ("comment create ENG-1 -b Hi", "0"),
             ("link create ENG-1 https://x.test/", "https://x.test/"),
@@ -51,13 +51,13 @@ async fn a_dry_run_checks_everything_and_saves_nothing(owner: PgPool) {
         assert_eq!(json.stderr, b"");
         let json: Value = serde_json::from_slice(&json.stdout).unwrap();
         assert_eq!(
-            (&json["priority"], &json["dry_run"]),
+            (&json["priority"], &json["dryRun"]),
             (&"high".into(), &true.into())
         );
-        let call = dry(&["call", "create_label", "name=bug"]);
+        let call = dry(&["call", "createLabel", "name=bug"]);
         let call: Value = serde_json::from_slice(&call.stdout).unwrap();
         assert_eq!(
-            (&call["name"], &call["dry_run"]),
+            (&call["name"], &call["dryRun"]),
             (&"bug".into(), &true.into())
         );
 
@@ -75,7 +75,7 @@ async fn a_dry_run_checks_everything_and_saves_nothing(owner: PgPool) {
                 "--attach uploads",
             ),
             (
-                "call create_invitations emails=a@b.test role=member",
+                "call createInvitations emails=a@b.test role=member",
                 2,
                 "--dry-run",
             ),

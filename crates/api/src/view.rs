@@ -5,6 +5,7 @@ use crate::{Call, Expect, Field, Name, Page, Ref, Sort, ViewId};
 
 /// Workspace-wide saved issue filter and display configuration.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct View {
     pub id: ViewId,
@@ -32,7 +33,7 @@ pub enum GroupBy {
     #[default]
     Status,
     /// By status name in workflow order from backlog to canceled.
-    Steps,
+    Workflow,
     None,
 }
 
@@ -53,7 +54,7 @@ pub enum Layout {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "schema", schema(example = json!({
     "name": "Waiting for review", "filter": "status:\"In Review\"", "sort": "updated"
@@ -77,7 +78,7 @@ pub struct NewView {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "schema", schema(example = json!({ "name": "Review queue", "layout": "board" })))]
 pub struct ViewPatch {

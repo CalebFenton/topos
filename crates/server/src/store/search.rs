@@ -8,7 +8,8 @@ mod rank;
 use jiff::tz::TimeZone;
 use sqlx::types::Uuid;
 use topos_api::{
-    Filter, Found, Issue, IssueId, Names, Ref, SearchPage, SearchQuery, SimilarQuery, UnresolvedRef,
+    Filter, Issue, IssueId, Names, Ref, SearchPage, SearchQuery, SearchResult, SimilarQuery,
+    UnresolvedRef,
 };
 
 pub use self::passage::{UnembeddedText, head, keep_embeddings, unembedded};
@@ -46,10 +47,10 @@ pub async fn search(
     let only = query.filter.as_deref().unwrap_or_default();
     let filter = filter::parse(tx, &names, &[only], zone).await?;
     let wanted = Wanted {
-        words: words(&query.q),
-        key: issue::resolve(tx, &query.q.trim().into()).await?.ok(),
-        words_first: query.q.split_whitespace().count() <= NAMES_IT,
-        text: &query.q,
+        words: words(&query.query),
+        key: issue::resolve(tx, &query.query.trim().into()).await?.ok(),
+        words_first: query.query.split_whitespace().count() <= NAMES_IT,
+        text: &query.query,
         meaning: meaning.map(comparable),
         like: None,
     };
@@ -111,7 +112,7 @@ pub async fn introduce(
     tx: &mut WriteTx,
     new: &Issue,
     meaning: &Meaning,
-) -> Result<Vec<Found>, Error> {
+) -> Result<Vec<SearchResult>, Error> {
     passage::keep_head(tx, new, meaning).await?;
     let names = names::load(tx).await?;
     let filter = filter::parse(tx, &names, &[""], &TimeZone::UTC).await?;
@@ -126,7 +127,7 @@ async fn like(
     meaning: (&str, String),
     filter: &Filter,
     limit: u32,
-) -> Result<Vec<Found>, Error> {
+) -> Result<Vec<SearchResult>, Error> {
     let wanted = Wanted {
         words: String::new(),
         key: None,
@@ -139,7 +140,7 @@ async fn like(
     show(tx, names, &hits, "").await
 }
 
-async fn page(tx: &mut Tx, items: Vec<Found>) -> Result<SearchPage, Error> {
+async fn page(tx: &mut Tx, items: Vec<SearchResult>) -> Result<SearchPage, Error> {
     let pending =
         sqlx::query_scalar!(r#"select count(*) as "count!" from passages where needs_embedding"#);
     let pending = pending.fetch_one(&mut *tx.db).await?;
@@ -151,7 +152,12 @@ async fn page(tx: &mut Tx, items: Vec<Found>) -> Result<SearchPage, Error> {
     })
 }
 
-async fn show(tx: &mut Tx, names: &Names, hits: &[Hit], words: &str) -> Result<Vec<Found>, Error> {
+async fn show(
+    tx: &mut Tx,
+    names: &Names,
+    hits: &[Hit],
+    words: &str,
+) -> Result<Vec<SearchResult>, Error> {
     let ids: Vec<_> = hits.iter().map(|hit| hit.issue).collect();
     // `without_punctuation` replaces each punctuation character 1:1 with a
     // space, so the match offset in the headline maps directly into `text.body`.
@@ -191,7 +197,7 @@ async fn show(tx: &mut Tx, names: &Names, hits: &[Hit], words: &str) -> Result<V
             (at, 0) if at > 0 => at + BEFORE,
             (at, word) => at + word,
         };
-        Found {
+        SearchResult {
             id: issue.id,
             key: issue.key,
             title: issue.title,

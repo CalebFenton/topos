@@ -1,7 +1,8 @@
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx as _;
 use topos_api::{
-    Code, FieldCode, FieldError, MyToken, NewToken, Page, Problem, Ref, Token, TokenId, TokenKind,
+    CurrentToken, FieldCode, FieldViolation, NewToken, Page, Problem, ProblemType, Ref, Token,
+    TokenId, TokenKind,
 };
 
 use crate::store::Error;
@@ -35,10 +36,10 @@ async fn own(tx: &mut Tx) -> Result<Vec<Token>, Error> {
     Ok(tokens.collect())
 }
 
-pub(super) async fn mine(tx: &mut Tx) -> Result<Option<MyToken>, Error> {
+pub(super) async fn mine(tx: &mut Tx) -> Result<Option<CurrentToken>, Error> {
     let id = TokenId(tx.caller.credential);
     let token = own(tx).await?.into_iter().find(|token| token.id == id);
-    Ok(token.map(|token| MyToken {
+    Ok(token.map(|token| CurrentToken {
         name: token.name,
         kind: token.kind,
         expires_at: token.expires_at,
@@ -54,7 +55,7 @@ pub async fn get(tx: &mut Tx, token: &Ref) -> Result<Token, Error> {
     let found = own(tx).await?.into_iter().find(named);
     let missing = || {
         let detail = format!("You have no token \"{token}\". `GET /tokens` has them all.");
-        Problem::new(Code::NotFound, detail)
+        Problem::new(ProblemType::NotFound, detail)
     };
     Ok(found.ok_or_else(missing)?)
 }
@@ -68,11 +69,11 @@ pub async fn create(tx: &mut WriteTx, by: &Person, new: NewToken) -> Result<Toke
     } = new;
     if tx.caller.token.is_some() {
         let detail = "A token cannot make a token. Do it in the browser, on the page Tokens.";
-        return Err(Problem::new(Code::Forbidden, detail).into());
+        return Err(Problem::new(ProblemType::Forbidden, detail).into());
     }
     let expires_at = expires_at.0;
     if expires_at.is_some_and(|at: Timestamp| at <= tx.now) {
-        let error = FieldError::new("expires_at", FieldCode::InvalidValue, "It is in the past.");
+        let error = FieldViolation::new("expiresAt", FieldCode::InvalidValue, "It is in the past.");
         return Err(Problem::invalid(vec![error]).into());
     }
     let secret = new_secret("topos_");

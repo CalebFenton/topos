@@ -4,7 +4,7 @@ use jiff::SignedDuration;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio_util::sync::CancellationToken;
-use topos_api::{Code, Method};
+use topos_api::{Method, ProblemType};
 use topos_server::store::Store;
 use topos_server::{Limits, Mail, mail_unread};
 
@@ -73,7 +73,10 @@ async fn mail_goes_out_once_for_what_stays_unread(owner: PgPool) {
     let off = json!({ "mail": false });
     assert_eq!(change(ann, "/users/me", off.clone()).await["mail"], false);
     let other = caleb.request(Method::Patch, "/users/ann", json!({ "mail": true }));
-    assert_eq!(other.await.unwrap_err().code, topos_api::Code::Forbidden);
+    assert_eq!(
+        other.await.unwrap_err().r#type,
+        topos_api::ProblemType::Forbidden
+    );
     comment("Not by mail").await;
     assert_eq!(mails(&world, ann_mail).await, None);
     change(ann, "/users/me", json!({ "mail": true })).await;
@@ -121,8 +124,8 @@ async fn a_mail_server_that_says_nothing_holds_up_nobody(owner: PgPool) {
     server.mails.is(Mood::Silent);
     let nobody = Browser::new(&server.url, "");
     soon(&mut Box::pin(async {
-        let asked = nobody.request(Method::Post, "/auth/code", json!({ "email": caleb }));
-        assert_eq!(asked.await.unwrap_err().code, Code::Unavailable);
+        let asked = nobody.request(Method::Post, "/sign-in-codes", json!({ "email": caleb }));
+        assert_eq!(asked.await.unwrap_err().r#type, ProblemType::Unavailable);
     }))
     .await;
 

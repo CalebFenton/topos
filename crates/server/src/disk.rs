@@ -14,7 +14,7 @@ use futures_util::StreamExt as _;
 use sha2::{Digest as _, Sha256};
 use tokio::fs;
 use tokio::io::AsyncWriteExt as _;
-use topos_api::{Code, FileId, Problem, WorkspaceId};
+use topos_api::{FileId, Problem, ProblemType, WorkspaceId};
 use uuid::Uuid;
 
 use crate::middleware::ApiError;
@@ -149,7 +149,7 @@ impl Disk {
              fit. Ask whoever runs Topos for more. A file that you delete stays in the trash \
              for 30 days, and its room is free after that."
         );
-        Problem::new(Code::TooLarge, detail)
+        Problem::new(ProblemType::TooLarge, detail)
     }
 
     pub async fn erase(&self, workspace: WorkspaceId, file: FileId) {
@@ -218,13 +218,13 @@ impl Drop for Unfinished {
 
 pub fn cut() -> ApiError {
     let detail = "The body did not arrive whole.";
-    ApiError(Problem::new(Code::MalformedRequest, detail))
+    ApiError(Problem::new(ProblemType::MalformedRequest, detail))
 }
 
 fn failed(error: &io::Error) -> ApiError {
     tracing::error!(%error, "a file cannot be stored");
     let detail = "Topos cannot store the file now. Send it again with the same Idempotency-Key.";
-    ApiError(Problem::new(Code::Unavailable, detail))
+    ApiError(Problem::new(ProblemType::Unavailable, detail))
 }
 
 /// Sniffs content type from the streamed bytes; user filename and headers are ignored.

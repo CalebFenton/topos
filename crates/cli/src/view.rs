@@ -56,7 +56,7 @@ pub struct Look {
         allow_hyphen_values = true
     )]
     sort: Option<Sort>,
-    /// status, steps or none.
+    /// status, workflow or none.
     #[arg(long, value_name = "HOW", value_parser = input::word::<GroupBy>)]
     group_by: Option<GroupBy>,
     /// list or board.

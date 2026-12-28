@@ -6,7 +6,9 @@ use jiff::Timestamp;
 use jiff_sqlx::ToSqlx as _;
 use serde::Serialize;
 use sqlx::{AssertSqlSafe, PgPool, Postgres, Transaction};
-use topos_api::{Code, IssueId, Names, ObjectKind, Problem, Role, TeamId, UserId, WorkspaceId};
+use topos_api::{
+    IssueId, Names, ObjectKind, Problem, ProblemType, Role, TeamId, UserId, WorkspaceId,
+};
 use uuid::Uuid;
 
 use crate::store::change::{Logged, Recorded};
@@ -144,7 +146,7 @@ impl Store {
         self.transact(caller, retry, false, status, work).await
     }
 
-    /// A write, or with `dry_run` the same work and checks and answer, and nothing saved: no row,
+    /// A write, or with `dryRun` the same work and checks and answer, and nothing saved: no row,
     /// no change, no `Idempotency-Key`.
     pub async fn transact<T: Serialize>(
         &self,
@@ -279,7 +281,7 @@ impl WriteTx {
         {
             let detail = "This Idempotency-Key was used for a different request. \
                           Make a new key for each write.";
-            return Err(Problem::new(Code::IdempotencyKeyReused, detail));
+            return Err(Problem::new(ProblemType::IdempotencyKeyReused, detail));
         }
         Ok(Some(answer))
     }

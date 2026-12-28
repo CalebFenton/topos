@@ -44,18 +44,15 @@ async fn an_issue_has_one_taker(owner: PgPool) {
         );
         assert_eq!(cli.text(&["issue", "claim", "ENG-1"]), dry);
         let taken = refused("ENG-1");
-        assert!(
-            taken.starts_with("toposctl: ENG-1 is In Progress already, since "),
-            "{taken}"
-        );
-        assert!(
-            taken.ends_with(" by caleb (agent test). Nothing was changed.\n"),
-            "{taken}"
-        );
-        assert_eq!(
-            refused("ENG-2"),
-            "toposctl: ENG-2 is assigned to ben. Nothing was changed.\n"
-        );
+        let mut lines = taken.lines();
+        let first = lines.next().unwrap();
+        let started = "toposctl: ENG-1 is In Progress already. Nothing was changed. \
+                       It is In Progress since ";
+        assert!(first.starts_with(started), "{taken}");
+        assert!(first.ends_with(" by caleb (agent test)."), "{taken}");
+        let assigned = "toposctl: ENG-2 is assigned to ben. Nothing was changed.\n";
+        let taken = refused("ENG-2");
+        assert!(taken.starts_with(assigned), "{taken}");
         // It waits for the agent's own person, and stays theirs.
         let mine = cli.text(&["start", "ENG-3"]);
         assert!(mine.starts_with("ENG-3  In Progress  none  caleb  Mine\n"));

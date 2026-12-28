@@ -22,7 +22,7 @@ pub(super) trait Logged: Serialize {
     }
 }
 
-/// `Logged::update` of an object with a trash, from its `trashed_at` before and after.
+/// `Logged::update` of an object with a trash, from its `trashedAt` before and after.
 pub(super) const fn trash_op(before: Option<Timestamp>, after: Option<Timestamp>) -> Op {
     match (before, after) {
         (None, Some(_)) => Op::Trash,
@@ -197,5 +197,5 @@ fn not_yet(head: i64) -> Problem {
     let message =
         format!("The newest change is {head}. After a restored backup, read everything again.");
     let code = topos_api::FieldCode::InvalidValue;
-    Problem::invalid(vec![topos_api::FieldError::new("after", code, message)])
+    Problem::invalid(vec![topos_api::FieldViolation::new("after", code, message)])
 }

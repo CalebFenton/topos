@@ -1,21 +1,25 @@
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use topos_api::{Found, MatchedIn, Method, Problem, SearchQuery, SimilarQuery};
+use topos_api::{MatchedIn, Method, Problem, SearchQuery, SearchResult, SimilarQuery};
 
 use crate::world::{self, Agent, Server};
 
-pub async fn search(agent: &Agent, q: &str) -> Vec<Found> {
+pub async fn search(agent: &Agent, q: &str) -> Vec<SearchResult> {
     let query = SearchQuery {
-        q: q.to_owned(),
+        query: q.to_owned(),
         ..SearchQuery::default()
     };
-    agent.send(Found::search(&query)).await.unwrap().items
+    agent
+        .send(SearchResult::search(&query))
+        .await
+        .unwrap()
+        .items
 }
 
 async fn with_words(agent: &Agent, q: &str) -> Vec<String> {
     let found = search(agent, q).await.into_iter();
     found
-        .filter(|found| found.matched_in != MatchedIn::Meaning)
+        .filter(|found| found.matched_in != MatchedIn::Semantic)
         .map(|found| found.key)
         .collect()
 }
@@ -110,7 +114,7 @@ async fn words_are_found_at_once_wherever_they_are(owner: PgPool) {
     agent.delete(&path).await.unwrap();
     assert_eq!(with_words(&agent, "passkey").await, [""; 0]);
 
-    let edit = json!({ "description": "Timeout", "description_version": 1 });
+    let edit = json!({ "description": "Timeout", "descriptionVersion": 1 });
     agent.patch("/issues/ENG-1", edit).await.unwrap();
     assert_eq!(with_words(&agent, "econnrefused").await, [""; 0]);
     assert_eq!(with_words(&agent, "timeout").await, ["ENG-1"]);
@@ -142,31 +146,31 @@ async fn a_search_keeps_to_its_filter_its_limit_and_its_workspace(owner: PgPool)
             .map(|item| item["key"].as_str().unwrap().to_owned());
         keys.collect()
     };
-    let done = get("/search?q=login&filter=category:completed").await;
+    let done = get("/search?query=login&filter=category:completed").await;
     assert_eq!(keys(done), ["ENG-2"]);
-    assert_eq!(keys(get("/search?q=login&limit=2").await).len(), 2);
+    assert_eq!(keys(get("/search?query=login&limit=2").await).len(), 2);
     assert_eq!(
-        keys(get("/search?q=eng-1&filter=status:Canceled").await),
+        keys(get("/search?query=eng-1&filter=status:Canceled").await),
         [""; 0]
     );
 
     for (path, field) in [
-        ("/search", "q"),
-        ("/search?q=", "q"),
-        ("/search?q=a%00b", "q"),
-        ("/search?q=a&limit=51", "limit"),
-        ("/search?q=a&filter=colour:red", "filter"),
+        ("/search", "query"),
+        ("/search?query=", "query"),
+        ("/search?query=a%00b", "query"),
+        ("/search?query=a&limit=51", "limit"),
+        ("/search?query=a&filter=colour:red", "filter"),
         ("/issues/ENG-1/similar?limit=0", "limit"),
     ] {
         assert_eq!(
-            get(path).await.unwrap_err().errors[0].field,
+            get(path).await.unwrap_err().violations[0].field,
             field,
             "{path}"
         );
     }
-    let long = format!("/search?q={}", "a".repeat(2001));
+    let long = format!("/search?query={}", "a".repeat(2001));
     let refused = agent.request(Method::Get, &long, Value::Null).await;
-    assert_eq!(refused.unwrap_err().errors[0].field, "q");
+    assert_eq!(refused.unwrap_err().violations[0].field, "query");
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
@@ -182,11 +186,11 @@ async fn a_search_follows_the_trash_a_merge_and_a_purge(owner: PgPool) {
     agent.delete("/issues/ENG-1").await.unwrap();
     assert_eq!(with_words(&agent, "yak").await, [""; 0]);
     assert_eq!(with_words(&agent, "ENG-1").await, [""; 0]);
-    for path in ["/issues/ENG-2/similar", "/search?q=mountains"] {
+    for path in ["/issues/ENG-2/similar", "/search?query=mountains"] {
         let found = agent.get(path).await.to_string();
         assert!(!found.contains("ENG-1"), "{found}");
     }
-    let trashed = agent.get("/search?q=yak&filter=trashed:yes").await;
+    let trashed = agent.get("/search?query=yak&filter=trashed:yes").await;
     assert_eq!(trashed["items"][0]["key"], "ENG-1");
     agent.post("/issues/ENG-1/restore", Value::Null).await;
 
@@ -266,7 +270,7 @@ async fn a_duplicate_in_other_words_is_found(owner: PgPool) {
     let head = agent.head().await;
     let query = SimilarQuery::default();
     let similar = agent
-        .send(Found::similar(&"eng-4".into(), &query))
+        .send(SearchResult::similar(&"eng-4".into(), &query))
         .await
         .unwrap();
     assert_eq!(similar.head, head, "reading a text is not a change");
@@ -277,7 +281,7 @@ async fn a_duplicate_in_other_words_is_found(owner: PgPool) {
         .collect();
     assert_eq!(keys[0], "ENG-1");
     assert!(!keys.contains(&"ENG-4") && keys.len() == 3, "{keys:?}");
-    assert_eq!(similar.items[0].matched_in, MatchedIn::Meaning);
+    assert_eq!(similar.items[0].matched_in, MatchedIn::Semantic);
     assert!(similar.items[0].similarity > similar.items[1].similarity);
 
     let found = search(&agent, "Authentication fails when credentials are renewed").await;
@@ -295,7 +299,7 @@ async fn a_duplicate_in_other_words_is_found(owner: PgPool) {
     agent.patch("/issues/ENG-4", edit).await.unwrap();
     all_read(&server).await;
     let similar = agent
-        .send(Found::similar(&"ENG-3".into(), &query))
+        .send(SearchResult::similar(&"ENG-3".into(), &query))
         .await
         .unwrap();
     assert_eq!(similar.items[0].key, "ENG-4");
@@ -306,7 +310,9 @@ async fn a_duplicate_in_other_words_is_found(owner: PgPool) {
                  where i.number = 2)
                where source_id = (select id from issues where number = 3)";
     sqlx::query(odd).execute(&server.owner).await.unwrap();
-    let similar = agent.send(Found::similar(&"ENG-3".into(), &query)).await;
+    let similar = agent
+        .send(SearchResult::similar(&"ENG-3".into(), &query))
+        .await;
     let nearest = &similar.unwrap().items[0];
     assert_eq!(nearest.key, "ENG-2");
     assert!(nearest.similarity.unwrap() > 0.99);

@@ -6,7 +6,7 @@ cognitive-complexity-threshold = 30
 doc-valid-idents = ["OpenAPI", ".."]
 # A `Problem` is an error on a cold path; boxing it at every call site costs
 # more to read than the copy costs to run.
-large-error-threshold = 320
+large-error-threshold = 384
 disallowed-methods = [
   { path = "axum::Router::route", reason = "`OpenApiRouter::routes` also puts the operation in the document" },
   { path = "utoipa_axum::router::OpenApiRouter::route", reason = "`routes` also puts the operation in the document" },

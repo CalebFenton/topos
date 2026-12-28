@@ -22,7 +22,7 @@
         ],
         "summary": "Return the signed-in account, its workspaces, and pending invitations.",
         "description": "One account spans all workspaces. Only `topos-server create-workspace` creates\nworkspaces.",
-        "operationId": "get_account",
+        "operationId": "getAccount",
         "responses": {
           "200": {
             "content": {
@@ -78,14 +78,14 @@
         "parameters": []
       }
     },
-    "/api/v1/account/invitations/{workspace}": {
+    "/api/v1/account/invitations/{workspaceSlug}": {
       "delete": {
         "tags": [
           "account"
         ],
         "summary": "Decline a workspace invitation.",
         "description": "Returns 404 if the invitation expired or belongs to another address.",
-        "operationId": "decline_invitation",
+        "operationId": "declineInvitation",
         "responses": {
           "204": {
             "headers": {
@@ -133,24 +133,24 @@
         ],
         "parameters": [
           {
-            "$ref": "#/components/parameters/Workspace"
+            "$ref": "#/components/parameters/WorkspaceSlug"
           }
         ]
       }
     },
-    "/api/v1/account/invitations/{workspace}/accept": {
+    "/api/v1/account/memberships": {
       "post": {
         "tags": [
           "account"
         ],
         "summary": "Accept a workspace invitation and return the member record.",
-        "description": "Returns 404 if the invitation expired or belongs to another address. A former\nmember who rejoins gets the role from the new invitation.",
-        "operationId": "accept_invitation",
+        "description": "Returns 422 on `workspaceSlug` if the invitation expired or is for another address.\nA former member who comes back gets the role from the new invitation.",
+        "operationId": "acceptInvitation",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Join"
+                "$ref": "#/components/schemas/AcceptInvitation"
               }
             }
           },
@@ -190,15 +190,12 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
           "406": {
             "$ref": "#/components/responses/NotAcceptable"
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `name_taken`."
+            "description": "The present state does not allow it: `/problems/name-taken`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -224,222 +221,8 @@
             "session": []
           }
         ],
-        "x-topos-conflicts": [
-          "name_taken"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Workspace"
-          }
-        ]
-      }
-    },
-    "/api/v1/auth/code": {
-      "post": {
-        "tags": [
-          "sign-in"
-        ],
-        "summary": "Mail a sign-in code to a member or invited address.",
-        "description": "Unknown addresses receive the same 202 response and timing with no mail sent.\nReturns 503 for every address if the mail server is unreachable. Limited to\nfour codes per address in 10 minutes.",
-        "operationId": "request_code",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CodeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CodeSent"
-                }
-              }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "RateLimit": {
-                "$ref": "#/components/headers/RateLimit"
-              },
-              "RateLimit-Policy": {
-                "$ref": "#/components/headers/RateLimitPolicy"
-              }
-            },
-            "description": "`CodeSent`, as it is after the write."
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "406": {
-            "$ref": "#/components/responses/NotAcceptable"
-          },
-          "413": {
-            "$ref": "#/components/responses/ContentTooLarge"
-          },
-          "415": {
-            "$ref": "#/components/responses/UnsupportedMediaType"
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContent"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          },
-          "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
-          }
-        },
-        "security": [
-          {}
-        ],
-        "parameters": []
-      }
-    },
-    "/api/v1/auth/sign-in": {
-      "post": {
-        "tags": [
-          "sign-in"
-        ],
-        "summary": "Start a browser session with a sign-in code.",
-        "description": "Creates an account for a newly invited address. Codes expire after 10 minutes\nor five attempts; wrong or expired codes return 422 on `code`. Sessions expire\nafter 30 days without use. The `__Host-` cookie is `Secure` and `HttpOnly`, so\nHTTPS is required except on localhost.",
-        "operationId": "sign_in",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SignIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Account"
-                }
-              }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "RateLimit": {
-                "$ref": "#/components/headers/RateLimit"
-              },
-              "RateLimit-Policy": {
-                "$ref": "#/components/headers/RateLimitPolicy"
-              }
-            },
-            "description": "`Account`, as it is after the write."
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "406": {
-            "$ref": "#/components/responses/NotAcceptable"
-          },
-          "413": {
-            "$ref": "#/components/responses/ContentTooLarge"
-          },
-          "415": {
-            "$ref": "#/components/responses/UnsupportedMediaType"
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContent"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          },
-          "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
-          }
-        },
-        "security": [
-          {}
-        ],
-        "parameters": []
-      }
-    },
-    "/api/v1/auth/sign-out": {
-      "post": {
-        "tags": [
-          "sign-in"
-        ],
-        "summary": "End the current browser session, or all sessions for the account.",
-        "operationId": "sign_out",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SignOut"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "headers": {
-              "X-Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "RateLimit": {
-                "$ref": "#/components/headers/RateLimit"
-              },
-              "RateLimit-Policy": {
-                "$ref": "#/components/headers/RateLimitPolicy"
-              }
-            },
-            "description": "It is done, and there is nothing to say."
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "413": {
-            "$ref": "#/components/responses/ContentTooLarge"
-          },
-          "415": {
-            "$ref": "#/components/responses/UnsupportedMediaType"
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContent"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          },
-          "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
+        "x-problem-types": [
+          "/problems/name-taken"
         ],
         "parameters": []
       }
@@ -451,7 +234,7 @@
         ],
         "summary": "List workspace changes after `after`, oldest first.",
         "description": "With `wait`, blocks until a change arrives or the wait expires. File uploads\nare not separate changes; file deletion emits one change per referencing issue.",
-        "operationId": "list_changes",
+        "operationId": "listChanges",
         "parameters": [
           {
             "name": "after",
@@ -578,7 +361,7 @@
           "comments"
         ],
         "summary": "Get a comment, including a trashed one.",
-        "operationId": "get_comment",
+        "operationId": "getComment",
         "responses": {
           "200": {
             "content": {
@@ -656,7 +439,7 @@
         ],
         "summary": "Move your own comment, or any comment as an admin in person, to the trash for\n30 days.",
         "description": "An admin's `agent` token cannot delete another user's comment. A trashed\ncomment leaves its issue and the search, and `GET /comments/{comment}` still\nshows its text to every member. After 30 days Topos erases it with its earlier\ntexts. The change log never stores comment text.",
-        "operationId": "delete_comment",
+        "operationId": "trashComment",
         "responses": {
           "204": {
             "headers": {
@@ -692,7 +475,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `in_trash`."
+            "description": "The present state does not allow it: `/problems/in-trash`."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent"
@@ -707,8 +490,8 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "in_trash"
+        "x-problem-types": [
+          "/problems/in-trash"
         ],
         "security": [
           {
@@ -746,8 +529,8 @@
           "comments"
         ],
         "summary": "Replace the body of your own comment.",
-        "description": "A user and their agent tokens count as one author; `edited_by` says which of\nthem wrote the present text. The replaced text stays under\n`/comments/{comment}/versions`.",
-        "operationId": "update_comment",
+        "description": "A user and their agent tokens count as one author; `editedBy` says which of\nthem wrote the present text. The replaced text stays under\n`/comments/{comment}/versions`.",
+        "operationId": "updateComment",
         "requestBody": {
           "content": {
             "application/json": {
@@ -803,7 +586,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `in_trash`, `value_changed`."
+            "description": "The present state does not allow it: `/problems/in-trash`, `/problems/value-changed`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -824,9 +607,9 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "in_trash",
-          "value_changed"
+        "x-problem-types": [
+          "/problems/in-trash",
+          "/problems/value-changed"
         ],
         "security": [
           {
@@ -866,7 +649,7 @@
           "comments"
         ],
         "summary": "Restore a trashed comment. Whoever may delete it may restore it.",
-        "operationId": "restore_comment",
+        "operationId": "restoreComment",
         "responses": {
           "200": {
             "content": {
@@ -912,7 +695,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `in_trash`."
+            "description": "The present state does not allow it: `/problems/in-trash`."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent"
@@ -927,8 +710,8 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "in_trash"
+        "x-problem-types": [
+          "/problems/in-trash"
         ],
         "security": [
           {
@@ -968,7 +751,7 @@
           "comments"
         ],
         "summary": "List the replaced texts of a comment, newest first.",
-        "operationId": "list_comment_versions",
+        "operationId": "listCommentVersions",
         "responses": {
           "200": {
             "content": {
@@ -1048,7 +831,7 @@
         ],
         "summary": "Get one replaced text of a comment.",
         "description": "Patch `body` with it to put it back.",
-        "operationId": "get_comment_version",
+        "operationId": "getCommentVersion",
         "responses": {
           "200": {
             "content": {
@@ -1131,7 +914,7 @@
         ],
         "summary": "List your favorites, oldest first.",
         "description": "Favorites are private to each user and do not appear in the change log.\nAdding an existing favorite or removing an absent one is a no-op. Favorites\nare deleted when their target object is deleted.",
-        "operationId": "list_favorites",
+        "operationId": "listFavorites",
         "responses": {
           "200": {
             "content": {
@@ -1204,7 +987,7 @@
           "favorites"
         ],
         "summary": "Favorite an issue.",
-        "operationId": "add_favorite_issue",
+        "operationId": "addFavoriteIssue",
         "responses": {
           "200": {
             "content": {
@@ -1297,7 +1080,7 @@
           "favorites"
         ],
         "summary": "Unfavorite an issue.",
-        "operationId": "remove_favorite_issue",
+        "operationId": "removeFavoriteIssue",
         "responses": {
           "204": {
             "headers": {
@@ -1382,7 +1165,7 @@
           "favorites"
         ],
         "summary": "Favorite a project.",
-        "operationId": "add_favorite_project",
+        "operationId": "addFavoriteProject",
         "responses": {
           "200": {
             "content": {
@@ -1475,7 +1258,7 @@
           "favorites"
         ],
         "summary": "Unfavorite a project.",
-        "operationId": "remove_favorite_project",
+        "operationId": "removeFavoriteProject",
         "responses": {
           "204": {
             "headers": {
@@ -1560,7 +1343,7 @@
           "favorites"
         ],
         "summary": "Favorite a view.",
-        "operationId": "add_favorite_view",
+        "operationId": "addFavoriteView",
         "responses": {
           "200": {
             "content": {
@@ -1653,7 +1436,7 @@
           "favorites"
         ],
         "summary": "Unfavorite a view.",
-        "operationId": "remove_favorite_view",
+        "operationId": "removeFavoriteView",
         "responses": {
           "204": {
             "headers": {
@@ -1739,7 +1522,7 @@
         ],
         "summary": "Upload a file (up to 25 MB).",
         "description": "Send raw bytes as `application/octet-stream` with `Content-Length`, then embed\nthe returned `markdown` in a description or comment. Unreferenced files are\ndeleted after 30 days. Interrupted uploads (including 502 during deploy) leave\nno file; retry with the same `Idempotency-Key`. Exceeding the per-file limit\nor the workspace total limit (20 GB by default) returns 413.",
-        "operationId": "upload_file",
+        "operationId": "uploadFile",
         "parameters": [
           {
             "name": "name",
@@ -1855,7 +1638,7 @@
           "files"
         ],
         "summary": "Get what Topos knows about a file, also when it is in the trash.",
-        "operationId": "get_file",
+        "operationId": "getFile",
         "responses": {
           "200": {
             "content": {
@@ -1933,7 +1716,7 @@
         ],
         "summary": "Move a file you uploaded, or any file as an admin in person, to the trash for\n30 days.",
         "description": "Its bytes are then readable by nobody, and the Markdown that names it stays as\nit is. The history of each issue that names it says who did this, and\n`GET /changes` does for a file that no issue names. After 30 days Topos erases\nthe file: its bytes leave disk within two hours and backups after\n14 days, and count towards the workspace's limit until then.",
-        "operationId": "delete_file",
+        "operationId": "trashFile",
         "responses": {
           "204": {
             "headers": {
@@ -2019,7 +1802,7 @@
         ],
         "summary": "Download a file's bytes.",
         "description": "`Content-Type` is `image/png`, `image/jpeg`, `image/gif`, `image/webp`,\n`text/plain`, or `application/octet-stream`. Readable by workspace members only.\nA trashed file returns 404 until somebody restores it.",
-        "operationId": "get_file_content",
+        "operationId": "getFileContent",
         "parameters": [
           {
             "$ref": "#/components/parameters/File"
@@ -2157,7 +1940,7 @@
           "files"
         ],
         "summary": "Restore a trashed file. Whoever may delete it may restore it.",
-        "operationId": "restore_file",
+        "operationId": "restoreFile",
         "responses": {
           "200": {
             "content": {
@@ -2246,13 +2029,13 @@
         ]
       }
     },
-    "/api/v1/github": {
+    "/api/v1/integrations/github": {
       "get": {
         "tags": [
           "github"
         ],
         "summary": "Return GitHub connection status and webhook URL.",
-        "operationId": "get_github",
+        "operationId": "getGitHub",
         "responses": {
           "200": {
             "content": {
@@ -2323,8 +2106,8 @@
           "github"
         ],
         "summary": "Connect GitHub or rotate the webhook secret. Admin only.",
-        "description": "The response is the only time `secret` is returned; rotating invalidates the\nprevious secret. Configure a GitHub webhook with `url`, `secret`, content type\n`application/json`, and the \"Pull requests\" event (one per organization, or\none per repository on a personal account). Matching pull requests link and\ntransition issues according to `receive_github`.",
-        "operationId": "connect_github",
+        "description": "The response is the only time `secret` is returned; rotating invalidates the\nprevious secret. Configure a GitHub webhook with `url`, `secret`, content type\n`application/json`, and the \"Pull requests\" event (one per organization, or\none per repository on a personal account). Matching pull requests link and\ntransition issues according to `receiveGitHubEvent`.",
+        "operationId": "connectGitHub",
         "responses": {
           "200": {
             "content": {
@@ -2400,7 +2183,7 @@
           "github"
         ],
         "summary": "Disconnect GitHub and reject subsequent webhook deliveries. Admin only.",
-        "operationId": "disconnect_github",
+        "operationId": "disconnectGitHub",
         "responses": {
           "204": {
             "headers": {
@@ -2471,84 +2254,13 @@
         ]
       }
     },
-    "/api/v1/github/{workspace}": {
-      "post": {
-        "tags": [
-          "github"
-        ],
-        "summary": "Receive a signed GitHub pull request webhook.",
-        "description": "Authenticated only by `X-Hub-Signature-256`; invalid signatures and unknown\nworkspaces both return 401.\n\nMatches current or former issue keys (case-insensitive) in the PR title or\nbranch name. Descriptions, comments, commits, and fork PRs are ignored.\n\nMoves issues forward only when the PR state changes or newly names an issue:\ndraft moves to the team's first `started` status; open moves to the first\n`review` status (or first `started` if none); merged moves to the first\n`completed` status if no other linked PR is draft or open. Closing without\nmerge and trashed issues do not move. Manual status changes stay until the PR\nstate changes again; closed issues stay closed.\n\nLinks show PR state and title unless manually titled. Removing a key from the\ntitle drops auto-created links; manually added links stay and do not move\nissues. Manually removed links are not recreated until the PR names the issue\nagain.\n\nDuplicate or out-of-order deliveries are harmless. Each event carries full PR\nstate, so later events recover missed ones; redeliver a lost merge from GitHub.",
-        "operationId": "receive_github",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GitHubEvent"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Heard"
-                }
-              }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              }
-            },
-            "description": "`Heard`, as it is after the write."
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "406": {
-            "$ref": "#/components/responses/NotAcceptable"
-          },
-          "413": {
-            "$ref": "#/components/responses/ContentTooLarge"
-          },
-          "415": {
-            "$ref": "#/components/responses/UnsupportedMediaType"
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContent"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          },
-          "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
-          }
-        },
-        "security": [
-          {
-            "github": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Workspace"
-          }
-        ]
-      }
-    },
     "/api/v1/invitations": {
       "get": {
         "tags": [
           "invitations"
         ],
         "summary": "List pending invitations by email address.",
-        "operationId": "list_invitations",
+        "operationId": "listInvitations",
         "responses": {
           "200": {
             "content": {
@@ -2620,7 +2332,7 @@
         ],
         "summary": "Invite people by email address and send invitation mail. Admin only.",
         "description": "Invitations expire after 14 days.",
-        "operationId": "create_invitations",
+        "operationId": "createInvitations",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2714,7 +2426,7 @@
           "invitations"
         ],
         "summary": "Withdraw a pending invitation. Admin only.",
-        "operationId": "delete_invitation",
+        "operationId": "deleteInvitation",
         "responses": {
           "204": {
             "headers": {
@@ -2797,7 +2509,7 @@
           "issues"
         ],
         "summary": "List issues matching a filter.",
-        "operationId": "list_issues",
+        "operationId": "listIssues",
         "parameters": [
           {
             "name": "filter",
@@ -2859,7 +2571,7 @@
           {
             "name": "cursor",
             "in": "query",
-            "description": "`next_cursor` from the previous page.",
+            "description": "`nextCursor` from the previous page.",
             "required": false,
             "schema": {
               "type": "string"
@@ -2937,8 +2649,8 @@
           "issues"
         ],
         "summary": "Create an issue.",
-        "description": "Search first and comment on an existing issue instead of creating a duplicate. With\n`similar=true` the answer lists the issues nearest in meaning, and with `dry_run=true` too it\ndoes so before anything is created. A fault of the model leaves `similar` out and does not stop\nthe create.",
-        "operationId": "create_issue",
+        "description": "Search first and comment on an existing issue instead of creating a duplicate. With\n`similar=true` the answer lists the issues nearest in meaning, and with `dryRun=true` too it\ndoes so before anything is created. A fault of the model leaves `similar` out and does not stop\nthe create.",
+        "operationId": "createIssue",
         "parameters": [
           {
             "name": "similar",
@@ -3014,7 +2726,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `id_taken`, `name_taken`, `in_trash`, `cycle`."
+            "description": "The present state does not allow it: `/problems/id-taken`, `/problems/name-taken`, `/problems/in-trash`, `/problems/cycle`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -3035,11 +2747,11 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "id_taken",
-          "name_taken",
-          "in_trash",
-          "cycle"
+        "x-problem-types": [
+          "/problems/id-taken",
+          "/problems/name-taken",
+          "/problems/in-trash",
+          "/problems/cycle"
         ],
         "security": [
           {
@@ -3066,7 +2778,7 @@
         ],
         "summary": "Create up to 50 issues atomically.",
         "description": "Entries with a `ref` can be referenced by earlier or later entries in the batch.\nIssue numbers and response list rows follow request order. Validation errors\nreport every invalid entry at once, such as `issues[3].status`.",
-        "operationId": "create_issues",
+        "operationId": "createIssues",
         "requestBody": {
           "content": {
             "application/json": {
@@ -3119,7 +2831,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `id_taken`, `name_taken`, `in_trash`, `cycle`."
+            "description": "The present state does not allow it: `/problems/id-taken`, `/problems/name-taken`, `/problems/in-trash`, `/problems/cycle`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -3140,11 +2852,11 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "id_taken",
-          "name_taken",
-          "in_trash",
-          "cycle"
+        "x-problem-types": [
+          "/problems/id-taken",
+          "/problems/name-taken",
+          "/problems/in-trash",
+          "/problems/cycle"
         ],
         "security": [
           {
@@ -3179,8 +2891,8 @@
           "issues"
         ],
         "summary": "Apply one patch to up to 50 issues atomically.",
-        "description": "`set` follows `update_issue` rules per issue (status names resolve in each\nissue's team). Returns list rows in request order. Errors identify the entry\n(`issues[3]`) or field (`set.status`), with `issue` naming a conflicting key.\nDuplicate issues (including former keys) are rejected. `rank_after` and\n`rank_before` place the issues consecutively in request order. No batch delete\nexists.",
-        "operationId": "update_issues",
+        "description": "`set` follows `updateIssue` rules per issue (status names resolve in each\nissue's team). Returns list rows in request order. Errors identify the entry\n(`issues[3]`) or field (`set.status`), with `issue` naming a conflicting key.\nDuplicate issues (including former keys) are rejected. `rankAfter` and\n`rankBefore` place the issues consecutively in request order. No batch delete\nexists.",
+        "operationId": "updateIssues",
         "requestBody": {
           "content": {
             "application/json": {
@@ -3233,7 +2945,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `value_changed`, `description_changed`, `edit_mismatch`, `in_trash`, `cycle`."
+            "description": "The present state does not allow it: `/problems/value-changed`, `/problems/description-changed`, `/problems/edit-mismatch`, `/problems/in-trash`, `/problems/cycle`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -3254,12 +2966,12 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "value_changed",
-          "description_changed",
-          "edit_mismatch",
-          "in_trash",
-          "cycle"
+        "x-problem-types": [
+          "/problems/value-changed",
+          "/problems/description-changed",
+          "/problems/edit-mismatch",
+          "/problems/in-trash",
+          "/problems/cycle"
         ],
         "security": [
           {
@@ -3296,7 +3008,7 @@
           "issues"
         ],
         "summary": "Get an issue, including trashed issues.",
-        "operationId": "get_issue",
+        "operationId": "getIssue",
         "responses": {
           "200": {
             "content": {
@@ -3373,17 +3085,10 @@
           "issues"
         ],
         "summary": "Move an issue to the trash for 30 days.",
-        "description": "Trashed issues are read-only (writes to the issue, its comments, links, or\nrelations return 409 with `in_trash`), cannot accept sub-issues or relative rank,\nleave lists and counts, and block nothing. Filter with `trashed:yes` to list\nthem. Sub-issues keep their `parent` and appear at top level. Trashing again\nreturns the same issue without resetting the 30-day timer. After 30 days Topos\npermanently erases the issue: its key returns 404, sub-issues clear `parent`,\nand relations are removed with change-log entries.",
-        "operationId": "trash_issue",
+        "description": "Trashed issues are read-only (writes to the issue, its comments, links, or\nrelations return 409 with `/problems/in-trash`), cannot accept sub-issues or relative rank,\nleave lists and counts, and block nothing. Filter with `trashed:yes` to list\nthem. Sub-issues keep their `parent` and appear at top level. Trashing again\nchanges nothing and does not reset the 30-day timer. After 30 days Topos\npermanently erases the issue: its key returns 404, sub-issues clear `parent`,\nand relations are removed with change-log entries.",
+        "operationId": "trashIssue",
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Issue"
-                }
-              }
-            },
+          "204": {
             "headers": {
               "Topos-Seq": {
                 "$ref": "#/components/headers/ToposSeq"
@@ -3401,7 +3106,7 @@
                 "$ref": "#/components/headers/RateLimitPolicy"
               }
             },
-            "description": "`Issue`, as it is after the write."
+            "description": "It is done, and there is nothing to say."
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -3414,9 +3119,6 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
-          },
-          "406": {
-            "$ref": "#/components/responses/NotAcceptable"
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent"
@@ -3467,7 +3169,7 @@
           "issues"
         ],
         "summary": "Update the specified fields on an issue.",
-        "operationId": "update_issue",
+        "operationId": "updateIssue",
         "requestBody": {
           "content": {
             "application/json": {
@@ -3523,7 +3225,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `value_changed`, `description_changed`, `edit_mismatch`, `in_trash`, `cycle`."
+            "description": "The present state does not allow it: `/problems/value-changed`, `/problems/description-changed`, `/problems/edit-mismatch`, `/problems/in-trash`, `/problems/cycle`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -3544,12 +3246,116 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "value_changed",
-          "description_changed",
-          "edit_mismatch",
-          "in_trash",
-          "cycle"
+        "x-problem-types": [
+          "/problems/value-changed",
+          "/problems/description-changed",
+          "/problems/edit-mismatch",
+          "/problems/in-trash",
+          "/problems/cycle"
+        ],
+        "security": [
+          {
+            "token": [
+              "agent"
+            ]
+          },
+          {
+            "token": [
+              "person"
+            ]
+          },
+          {
+            "session": [],
+            "workspace": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Issue"
+          },
+          {
+            "$ref": "#/components/parameters/Fields"
+          },
+          {
+            "$ref": "#/components/parameters/DryRun"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/issues/{issue}/claim": {
+      "post": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "Take an issue to work on it, and return it.",
+        "description": "Moves it to the first `started` status of its team that is no `review` status, if it is open,\nnot started, and not assigned to another person. Else it returns 409 with\n`/problems/already-claimed`, also when the same caller asks a second time. Of two callers at\nonce, one gets it. The assignee stays: that is the person whom the issue waits for.",
+        "operationId": "claimIssue",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Issue"
+                }
+              }
+            },
+            "headers": {
+              "Topos-Seq": {
+                "$ref": "#/components/headers/ToposSeq"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/IdempotencyReplayed"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "description": "`Issue`, as it is after the write."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict",
+            "description": "The present state does not allow it: `/problems/already-claimed`, `/problems/in-trash`."
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-problem-types": [
+          "/problems/already-claimed",
+          "/problems/in-trash"
         ],
         "security": [
           {
@@ -3589,7 +3395,7 @@
           "comments"
         ],
         "summary": "List an issue's comments, oldest first.",
-        "operationId": "list_comments",
+        "operationId": "listComments",
         "parameters": [
           {
             "$ref": "#/components/parameters/Issue"
@@ -3609,7 +3415,7 @@
           {
             "name": "cursor",
             "in": "query",
-            "description": "`next_cursor` from the previous page.",
+            "description": "`nextCursor` from the previous page.",
             "required": false,
             "schema": {
               "type": "string"
@@ -3688,7 +3494,7 @@
         ],
         "summary": "Create a comment on an issue.",
         "description": "`@username` notifies a member by current or former username; mentions inside\ncode, links, or email addresses such as `ann@example.com` are ignored.",
-        "operationId": "create_comment",
+        "operationId": "createComment",
         "requestBody": {
           "content": {
             "application/json": {
@@ -3747,7 +3553,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `id_taken`, `in_trash`."
+            "description": "The present state does not allow it: `/problems/id-taken`, `/problems/in-trash`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -3768,9 +3574,9 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "id_taken",
-          "in_trash"
+        "x-problem-types": [
+          "/problems/id-taken",
+          "/problems/in-trash"
         ],
         "security": [
           {
@@ -3810,7 +3616,7 @@
           "issues"
         ],
         "summary": "Get an issue with its comments, links, and referenced issues.",
-        "operationId": "get_issue_context",
+        "operationId": "getIssueContext",
         "responses": {
           "200": {
             "content": {
@@ -3889,7 +3695,7 @@
           "issues"
         ],
         "summary": "List previous description versions of an issue, newest first, then those of\nissues merged into it.",
-        "operationId": "list_description_versions",
+        "operationId": "listDescriptionVersions",
         "responses": {
           "200": {
             "content": {
@@ -3969,7 +3775,7 @@
         ],
         "summary": "Get one previous description version.",
         "description": "Patch `description` with its text to restore it.",
-        "operationId": "get_description_version",
+        "operationId": "getDescriptionVersion",
         "responses": {
           "200": {
             "content": {
@@ -4045,193 +3851,13 @@
         ]
       }
     },
-    "/api/v1/issues/{issue}/follow": {
-      "put": {
-        "tags": [
-          "inbox"
-        ],
-        "summary": "Follow an issue to receive notifications on comments, PR reviews, and closure.",
-        "description": "You automatically follow issues you create, are assigned to, are mentioned in,\nor that your agent starts. Reassigning an issue removes auto-follow unless\nanother rule still applies.",
-        "operationId": "follow_issue",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Followers"
-                }
-              }
-            },
-            "headers": {
-              "Topos-Seq": {
-                "$ref": "#/components/headers/ToposSeq"
-              },
-              "Idempotency-Replayed": {
-                "$ref": "#/components/headers/IdempotencyReplayed"
-              },
-              "X-Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "RateLimit": {
-                "$ref": "#/components/headers/RateLimit"
-              },
-              "RateLimit-Policy": {
-                "$ref": "#/components/headers/RateLimitPolicy"
-              }
-            },
-            "description": "`Followers`, as it is after the write."
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "406": {
-            "$ref": "#/components/responses/NotAcceptable"
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContent"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          },
-          "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
-          }
-        },
-        "security": [
-          {
-            "token": [
-              "person"
-            ]
-          },
-          {
-            "session": [],
-            "workspace": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Issue"
-          },
-          {
-            "$ref": "#/components/parameters/Fields"
-          },
-          {
-            "$ref": "#/components/parameters/DryRun"
-          },
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "inbox"
-        ],
-        "summary": "Stop following an issue, even if you created it or are assigned to it.",
-        "description": "Direct mentions still notify you without re-following the issue.",
-        "operationId": "unfollow_issue",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Followers"
-                }
-              }
-            },
-            "headers": {
-              "Topos-Seq": {
-                "$ref": "#/components/headers/ToposSeq"
-              },
-              "Idempotency-Replayed": {
-                "$ref": "#/components/headers/IdempotencyReplayed"
-              },
-              "X-Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "RateLimit": {
-                "$ref": "#/components/headers/RateLimit"
-              },
-              "RateLimit-Policy": {
-                "$ref": "#/components/headers/RateLimitPolicy"
-              }
-            },
-            "description": "`Followers`, as it is after the write."
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "406": {
-            "$ref": "#/components/responses/NotAcceptable"
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContent"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          },
-          "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
-          }
-        },
-        "security": [
-          {
-            "token": [
-              "person"
-            ]
-          },
-          {
-            "session": [],
-            "workspace": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Issue"
-          },
-          {
-            "$ref": "#/components/parameters/Fields"
-          },
-          {
-            "$ref": "#/components/parameters/DryRun"
-          },
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          }
-        ]
-      }
-    },
     "/api/v1/issues/{issue}/links": {
       "get": {
         "tags": [
           "links"
         ],
         "summary": "List an issue's links, oldest first.",
-        "operationId": "list_links",
+        "operationId": "listLinks",
         "responses": {
           "200": {
             "content": {
@@ -4303,25 +3929,26 @@
           }
         ]
       },
-      "put": {
+      "post": {
         "tags": [
           "links"
         ],
-        "summary": "Add a link or update the title of an existing URL on an issue.",
+        "summary": "Add a link to an issue, or change the title of the link that has this URL already.",
         "description": "Each URL appears at most once per issue. Topos never fetches linked URLs.\nReference non-public local agent sessions in a comment instead of a link.",
-        "operationId": "put_link",
+        "operationId": "createLink",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PutLink"
+                "$ref": "#/components/schemas/NewLink"
               }
             }
           },
           "required": true
         },
         "responses": {
-          "200": {
+          "201": {
+            "description": "The new `Link`, or the one that was there.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4344,9 +3971,11 @@
               },
               "RateLimit-Policy": {
                 "$ref": "#/components/headers/RateLimitPolicy"
+              },
+              "Location": {
+                "$ref": "#/components/headers/Location"
               }
-            },
-            "description": "`Link`, as it is after the write."
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -4365,7 +3994,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `in_trash`."
+            "description": "The present state does not allow it: `/problems/in-trash`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -4386,8 +4015,8 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "in_trash"
+        "x-problem-types": [
+          "/problems/in-trash"
         ],
         "security": [
           {
@@ -4417,105 +4046,6 @@
           },
           {
             "$ref": "#/components/parameters/IdempotencyKey"
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "links"
-        ],
-        "summary": "Remove the link with this URL. Succeeds if absent.",
-        "operationId": "delete_link",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Issue"
-          },
-          {
-            "name": "url",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/LinkUrl"
-            },
-            "example": "https://github.com/acme/api/pull/7"
-          },
-          {
-            "$ref": "#/components/parameters/Fields"
-          },
-          {
-            "$ref": "#/components/parameters/DryRun"
-          },
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          }
-        ],
-        "responses": {
-          "204": {
-            "headers": {
-              "Topos-Seq": {
-                "$ref": "#/components/headers/ToposSeq"
-              },
-              "Idempotency-Replayed": {
-                "$ref": "#/components/headers/IdempotencyReplayed"
-              },
-              "X-Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "RateLimit": {
-                "$ref": "#/components/headers/RateLimit"
-              },
-              "RateLimit-Policy": {
-                "$ref": "#/components/headers/RateLimitPolicy"
-              }
-            },
-            "description": "It is done, and there is nothing to say."
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `in_trash`."
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContent"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          },
-          "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
-          }
-        },
-        "x-topos-conflicts": [
-          "in_trash"
-        ],
-        "security": [
-          {
-            "token": [
-              "agent"
-            ]
-          },
-          {
-            "token": [
-              "person"
-            ]
-          },
-          {
-            "session": [],
-            "workspace": []
           }
         ]
       }
@@ -4526,8 +4056,8 @@
           "issues"
         ],
         "summary": "Merge an issue into another issue and return the target.",
-        "description": "Irreversible. Moves comments, links, relations, and sub-issues to the target\nand aliases the source key to the target. Appends the source title and\ndescription as a comment on the target; target fields stay unchanged, and other\nsource fields (such as labels) are dropped. The source's earlier descriptions\nstay readable under the target's `description-versions`, with `from_issue`. Drops\nduplicate links or relations, relations between the two issues, and source\n`duplicate_of`. Merging into a descendant is allowed. Returns 409 with `cycle`\nif combined relations would form a cycle, or `in_trash` if either issue is\ntrashed. Retrying a completed merge is a no-op.",
-        "operationId": "merge_issue",
+        "description": "Irreversible. Moves comments, links, relations, and sub-issues to the target\nand aliases the source key to the target. Appends the source title and\ndescription as a comment on the target; target fields stay unchanged, and other\nsource fields (such as labels) are dropped. The source's earlier descriptions\nstay readable under the target's `description-versions`, with `fromIssue`. Drops\nduplicate links or relations, relations between the two issues, and source\n`duplicate_of`. Merging into a descendant is allowed. Returns 409 with `/problems/cycle`\nif combined relations would form a cycle, or `/problems/in-trash` if either issue is\ntrashed. Retrying a completed merge is a no-op.",
+        "operationId": "mergeIssue",
         "requestBody": {
           "content": {
             "application/json": {
@@ -4583,7 +4113,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `in_trash`, `cycle`."
+            "description": "The present state does not allow it: `/problems/in-trash`, `/problems/cycle`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -4604,9 +4134,9 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "in_trash",
-          "cycle"
+        "x-problem-types": [
+          "/problems/in-trash",
+          "/problems/cycle"
         ],
         "security": [
           {
@@ -4640,14 +4170,14 @@
         ]
       }
     },
-    "/api/v1/issues/{issue}/read": {
+    "/api/v1/issues/{issue}/read-mark": {
       "put": {
         "tags": [
           "read-marks"
         ],
         "summary": "Record that you read the current title and description version. Browser session only.",
-        "description": "Every token, including `person` tokens, returns 403. Each issue stores only the\nlatest mark. Returns 409 with `description_changed` (and `current` holding both)\nif the title or description changed. Comments do not affect the mark, and marking\ndoes not change `updated_at`. Later edits to title or description keep the mark\nrecord, set `current` to false, notify the reader once, and match `read:no`.",
-        "operationId": "mark_issue_read",
+        "description": "Every token, including `person` tokens, returns 403. Each issue stores only the\nlatest mark. Returns 409 with `/problems/description-changed` (and `current` holding both)\nif the title or description changed. Comments do not affect the mark, and marking\ndoes not change `updatedAt`. Later edits to title or description keep the mark\nrecord, set `current` to false, notify the reader once, and match `read:no`.",
+        "operationId": "markIssueRead",
         "requestBody": {
           "content": {
             "application/json": {
@@ -4703,7 +4233,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `description_changed`, `in_trash`."
+            "description": "The present state does not allow it: `/problems/description-changed`, `/problems/in-trash`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -4730,9 +4260,9 @@
             "workspace": []
           }
         ],
-        "x-topos-conflicts": [
-          "description_changed",
-          "in_trash"
+        "x-problem-types": [
+          "/problems/description-changed",
+          "/problems/in-trash"
         ],
         "parameters": [
           {
@@ -4755,7 +4285,7 @@
         ],
         "summary": "Clear your read mark on an issue.",
         "description": "Allowed only for the user who set the mark, in a browser session.",
-        "operationId": "unmark_issue_read",
+        "operationId": "unmarkIssueRead",
         "responses": {
           "200": {
             "content": {
@@ -4801,7 +4331,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `in_trash`."
+            "description": "The present state does not allow it: `/problems/in-trash`."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent"
@@ -4822,8 +4352,8 @@
             "workspace": []
           }
         ],
-        "x-topos-conflicts": [
-          "in_trash"
+        "x-problem-types": [
+          "/problems/in-trash"
         ],
         "parameters": [
           {
@@ -4841,14 +4371,14 @@
         ]
       }
     },
-    "/api/v1/issues/{issue}/relations/{type}/{other}": {
+    "/api/v1/issues/{issue}/relations/{relationType}/{relatedIssue}": {
       "put": {
         "tags": [
           "issues"
         ],
         "summary": "Add a relation from this issue to another and return the issue.",
-        "description": "Marking an open issue as `duplicate_of` moves it to its team's first `canceled`\nstatus. Issues can be in different teams, and a pair can have multiple relation\ntypes. Adding an existing relation is a no-op. An issue can be `duplicate_of`\nat most one other issue. Self-relations and `blocks` or `duplicate_of` cycles\n(including trashed issues) return 409 with `cycle`.",
-        "operationId": "add_relation",
+        "description": "Marking an open issue as `duplicate_of` moves it to its team's first `canceled`\nstatus. Issues can be in different teams, and a pair can have multiple relation\ntypes. Adding an existing relation is a no-op. An issue can be `duplicate_of`\nat most one other issue. Self-relations and `blocks` or `duplicate_of` cycles\n(including trashed issues) return 409 with `/problems/cycle`.",
+        "operationId": "addRelation",
         "responses": {
           "200": {
             "content": {
@@ -4894,7 +4424,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `in_trash`, `cycle`, `already_duplicate`."
+            "description": "The present state does not allow it: `/problems/in-trash`, `/problems/cycle`, `/problems/already-duplicate`."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent"
@@ -4909,10 +4439,10 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "in_trash",
-          "cycle",
-          "already_duplicate"
+        "x-problem-types": [
+          "/problems/in-trash",
+          "/problems/cycle",
+          "/problems/already-duplicate"
         ],
         "security": [
           {
@@ -4935,10 +4465,10 @@
             "$ref": "#/components/parameters/Issue"
           },
           {
-            "$ref": "#/components/parameters/Type"
+            "$ref": "#/components/parameters/RelationType"
           },
           {
-            "$ref": "#/components/parameters/Other"
+            "$ref": "#/components/parameters/RelatedIssue"
           },
           {
             "$ref": "#/components/parameters/Fields"
@@ -4957,7 +4487,7 @@
         ],
         "summary": "Remove a relation and return the issue.",
         "description": "Removing an absent relation is a no-op. Removing `duplicate_of` does not reopen\nthe issue.",
-        "operationId": "remove_relation",
+        "operationId": "removeRelation",
         "responses": {
           "200": {
             "content": {
@@ -5003,7 +4533,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `in_trash`."
+            "description": "The present state does not allow it: `/problems/in-trash`."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent"
@@ -5018,8 +4548,8 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "in_trash"
+        "x-problem-types": [
+          "/problems/in-trash"
         ],
         "security": [
           {
@@ -5042,10 +4572,10 @@
             "$ref": "#/components/parameters/Issue"
           },
           {
-            "$ref": "#/components/parameters/Type"
+            "$ref": "#/components/parameters/RelationType"
           },
           {
-            "$ref": "#/components/parameters/Other"
+            "$ref": "#/components/parameters/RelatedIssue"
           },
           {
             "$ref": "#/components/parameters/Fields"
@@ -5065,7 +4595,7 @@
           "issues"
         ],
         "summary": "Restore a trashed issue and reattach its sub-issues.",
-        "operationId": "restore_issue",
+        "operationId": "restoreIssue",
         "responses": {
           "200": {
             "content": {
@@ -5161,7 +4691,7 @@
         ],
         "summary": "List issues most similar in meaning to this issue, closest first (with title word overlap).",
         "description": "Likely duplicates. It compares titles and the starts of descriptions, and no comments.",
-        "operationId": "similar_issues",
+        "operationId": "listSimilarIssues",
         "parameters": [
           {
             "$ref": "#/components/parameters/Issue"
@@ -5258,13 +4788,193 @@
         ]
       }
     },
+    "/api/v1/issues/{issue}/subscription": {
+      "put": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Follow an issue to receive notifications on comments, PR reviews, and closure.",
+        "description": "You automatically follow issues you create, are assigned to, are mentioned in,\nor that your agent starts. Reassigning an issue removes auto-follow unless\nanother rule still applies.",
+        "operationId": "followIssue",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Followers"
+                }
+              }
+            },
+            "headers": {
+              "Topos-Seq": {
+                "$ref": "#/components/headers/ToposSeq"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/IdempotencyReplayed"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "description": "`Followers`, as it is after the write."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "token": [
+              "person"
+            ]
+          },
+          {
+            "session": [],
+            "workspace": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Issue"
+          },
+          {
+            "$ref": "#/components/parameters/Fields"
+          },
+          {
+            "$ref": "#/components/parameters/DryRun"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Stop following an issue, even if you created it or are assigned to it.",
+        "description": "Direct mentions still notify you without re-following the issue.",
+        "operationId": "unfollowIssue",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Followers"
+                }
+              }
+            },
+            "headers": {
+              "Topos-Seq": {
+                "$ref": "#/components/headers/ToposSeq"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/IdempotencyReplayed"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "description": "`Followers`, as it is after the write."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "token": [
+              "person"
+            ]
+          },
+          {
+            "session": [],
+            "workspace": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Issue"
+          },
+          {
+            "$ref": "#/components/parameters/Fields"
+          },
+          {
+            "$ref": "#/components/parameters/DryRun"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
     "/api/v1/labels": {
       "get": {
         "tags": [
           "labels"
         ],
         "summary": "List workspace labels by name (shared across all teams).",
-        "operationId": "list_labels",
+        "operationId": "listLabels",
         "responses": {
           "200": {
             "content": {
@@ -5335,7 +5045,7 @@
           "labels"
         ],
         "summary": "Create a label.",
-        "operationId": "create_label",
+        "operationId": "createLabel",
         "requestBody": {
           "content": {
             "application/json": {
@@ -5391,7 +5101,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `name_taken`, `id_taken`."
+            "description": "The present state does not allow it: `/problems/name-taken`, `/problems/id-taken`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -5412,9 +5122,9 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "name_taken",
-          "id_taken"
+        "x-problem-types": [
+          "/problems/name-taken",
+          "/problems/id-taken"
         ],
         "security": [
           {
@@ -5451,7 +5161,7 @@
           "labels"
         ],
         "summary": "Get a label.",
-        "operationId": "get_label",
+        "operationId": "getLabel",
         "responses": {
           "200": {
             "content": {
@@ -5528,7 +5238,7 @@
           "labels"
         ],
         "summary": "Delete a label and remove it from all issues.",
-        "operationId": "delete_label",
+        "operationId": "deleteLabel",
         "responses": {
           "204": {
             "headers": {
@@ -5611,7 +5321,7 @@
           "labels"
         ],
         "summary": "Update a label's name or color.",
-        "operationId": "update_label",
+        "operationId": "updateLabel",
         "requestBody": {
           "content": {
             "application/json": {
@@ -5667,7 +5377,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `name_taken`, `value_changed`."
+            "description": "The present state does not allow it: `/problems/name-taken`, `/problems/value-changed`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -5688,9 +5398,9 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "name_taken",
-          "value_changed"
+        "x-problem-types": [
+          "/problems/name-taken",
+          "/problems/value-changed"
         ],
         "security": [
           {
@@ -5724,13 +5434,182 @@
         ]
       }
     },
+    "/api/v1/links/{link}": {
+      "get": {
+        "tags": [
+          "links"
+        ],
+        "summary": "Get a link of an issue.",
+        "operationId": "getLink",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Link"
+                }
+              }
+            },
+            "headers": {
+              "Topos-Seq": {
+                "$ref": "#/components/headers/ToposSeq"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "description": "`Link`."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "session": [],
+            "workspace": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Link"
+          },
+          {
+            "$ref": "#/components/parameters/Fields"
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "links"
+        ],
+        "summary": "Take a link off its issue.",
+        "operationId": "deleteLink",
+        "responses": {
+          "204": {
+            "headers": {
+              "Topos-Seq": {
+                "$ref": "#/components/headers/ToposSeq"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/IdempotencyReplayed"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "description": "It is done, and there is nothing to say."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict",
+            "description": "The present state does not allow it: `/problems/in-trash`."
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-problem-types": [
+          "/problems/in-trash"
+        ],
+        "security": [
+          {
+            "token": [
+              "agent"
+            ]
+          },
+          {
+            "token": [
+              "person"
+            ]
+          },
+          {
+            "session": [],
+            "workspace": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Link"
+          },
+          {
+            "$ref": "#/components/parameters/Fields"
+          },
+          {
+            "$ref": "#/components/parameters/DryRun"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
         "tags": [
           "workspace"
         ],
         "summary": "Return the calling user and credential metadata.",
-        "operationId": "get_me",
+        "operationId": "getMe",
         "responses": {
           "200": {
             "content": {
@@ -5804,7 +5683,21 @@
         ],
         "summary": "List up to 500 notifications, unread first, newest first within each group.",
         "description": "An agent token sees its user's notifications. Users are not notified of their\nown writes, except when their agent mentions them, assigns them an issue,\nmoves an issue to review, or edits text they marked as read. An agent that\nrewrites, closes, merges, or trashes an issue, comment, or file that a person\nmade notifies that person, also when it is their own agent. To ask your user\nsomething, mention them in a comment. Cycle transitions and status deletions do\nnot notify. Read notifications are deleted after 30 days.",
-        "operationId": "list_notifications",
+        "operationId": "listNotifications",
+        "parameters": [
+          {
+            "name": "unread",
+            "in": "query",
+            "description": "`true` for those that are not read, `false` for those that are, and both without it.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Fields"
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -5863,11 +5756,6 @@
             "session": [],
             "workspace": []
           }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Fields"
-          }
         ]
       },
       "patch": {
@@ -5875,7 +5763,7 @@
           "inbox"
         ],
         "summary": "Mark notifications as read or unread.",
-        "operationId": "update_notifications",
+        "operationId": "updateNotifications",
         "requestBody": {
           "content": {
             "application/json": {
@@ -5975,7 +5863,7 @@
           "service"
         ],
         "summary": "Get this OpenAPI document.",
-        "operationId": "document",
+        "operationId": "getOpenApiDocument",
         "responses": {
           "200": {
             "description": "OpenAPI 3.2",
@@ -6011,7 +5899,7 @@
           "projects"
         ],
         "summary": "List projects by name.",
-        "operationId": "list_projects",
+        "operationId": "listProjects",
         "responses": {
           "200": {
             "content": {
@@ -6082,7 +5970,7 @@
           "projects"
         ],
         "summary": "Create a project.",
-        "operationId": "create_project",
+        "operationId": "createProject",
         "requestBody": {
           "content": {
             "application/json": {
@@ -6138,7 +6026,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `name_taken`, `id_taken`."
+            "description": "The present state does not allow it: `/problems/name-taken`, `/problems/id-taken`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -6159,9 +6047,9 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "name_taken",
-          "id_taken"
+        "x-problem-types": [
+          "/problems/name-taken",
+          "/problems/id-taken"
         ],
         "security": [
           {
@@ -6198,7 +6086,7 @@
           "projects"
         ],
         "summary": "Get a project with its description and milestones.",
-        "operationId": "get_project",
+        "operationId": "getProject",
         "responses": {
           "200": {
             "content": {
@@ -6276,7 +6164,7 @@
         ],
         "summary": "Delete a project that has no active issues and permanently erase its description.",
         "description": "Trashed issues do not block deletion and are detached from the project. To hide\na finished project with issues, set its status to `completed` or `canceled`.",
-        "operationId": "delete_project",
+        "operationId": "deleteProject",
         "responses": {
           "204": {
             "headers": {
@@ -6312,7 +6200,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `project_in_use`."
+            "description": "The present state does not allow it: `/problems/project-in-use`."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent"
@@ -6327,8 +6215,8 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "project_in_use"
+        "x-problem-types": [
+          "/problems/project-in-use"
         ],
         "security": [
           {
@@ -6366,7 +6254,7 @@
           "projects"
         ],
         "summary": "Update the specified fields on a project.",
-        "operationId": "update_project",
+        "operationId": "updateProject",
         "requestBody": {
           "content": {
             "application/json": {
@@ -6422,7 +6310,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `name_taken`, `value_changed`, `description_changed`, `edit_mismatch`, `project_in_use`."
+            "description": "The present state does not allow it: `/problems/name-taken`, `/problems/value-changed`, `/problems/description-changed`, `/problems/edit-mismatch`, `/problems/project-in-use`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -6443,12 +6331,12 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "name_taken",
-          "value_changed",
-          "description_changed",
-          "edit_mismatch",
-          "project_in_use"
+        "x-problem-types": [
+          "/problems/name-taken",
+          "/problems/value-changed",
+          "/problems/description-changed",
+          "/problems/edit-mismatch",
+          "/problems/project-in-use"
         ],
         "security": [
           {
@@ -6488,7 +6376,7 @@
           "projects"
         ],
         "summary": "List previous description versions of a project, newest first (retained until deletion).",
-        "operationId": "list_project_description_versions",
+        "operationId": "listProjectDescriptionVersions",
         "responses": {
           "200": {
             "content": {
@@ -6567,7 +6455,7 @@
           "projects"
         ],
         "summary": "Get one description version of a project; the present one says who wrote it.",
-        "operationId": "get_project_description_version",
+        "operationId": "getProjectDescriptionVersion",
         "responses": {
           "200": {
             "content": {
@@ -6649,7 +6537,7 @@
           "milestones"
         ],
         "summary": "List a project's milestones by position.",
-        "operationId": "list_milestones",
+        "operationId": "listMilestones",
         "responses": {
           "200": {
             "content": {
@@ -6726,7 +6614,7 @@
           "milestones"
         ],
         "summary": "Create a milestone in a project.",
-        "operationId": "create_milestone",
+        "operationId": "createMilestone",
         "requestBody": {
           "content": {
             "application/json": {
@@ -6785,7 +6673,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `name_taken`, `id_taken`."
+            "description": "The present state does not allow it: `/problems/name-taken`, `/problems/id-taken`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -6806,9 +6694,9 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "name_taken",
-          "id_taken"
+        "x-problem-types": [
+          "/problems/name-taken",
+          "/problems/id-taken"
         ],
         "security": [
           {
@@ -6848,7 +6736,7 @@
           "milestones"
         ],
         "summary": "Get a milestone of a project.",
-        "operationId": "get_milestone",
+        "operationId": "getMilestone",
         "responses": {
           "200": {
             "content": {
@@ -6928,7 +6816,7 @@
           "milestones"
         ],
         "summary": "Delete a milestone. Its issues stay in the project.",
-        "operationId": "delete_milestone",
+        "operationId": "deleteMilestone",
         "responses": {
           "204": {
             "headers": {
@@ -7014,7 +6902,7 @@
           "milestones"
         ],
         "summary": "Update a milestone's name, target date, or position.",
-        "operationId": "update_milestone",
+        "operationId": "updateMilestone",
         "requestBody": {
           "content": {
             "application/json": {
@@ -7070,7 +6958,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `name_taken`, `value_changed`."
+            "description": "The present state does not allow it: `/problems/name-taken`, `/problems/value-changed`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -7091,9 +6979,9 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "name_taken",
-          "value_changed"
+        "x-problem-types": [
+          "/problems/name-taken",
+          "/problems/value-changed"
         ],
         "security": [
           {
@@ -7136,11 +7024,11 @@
           "search"
         ],
         "summary": "Search issues by words and meaning, best match first.",
-        "description": "Send a title or draft before filing an issue to find duplicates, including\ncompleted and canceled issues. Word matches require the title plus either the\ndescription or a comment to contain all query words. Queries of up to three\nwords rank word matches first, then semantic matches; longer queries rank by\ncombined semantic similarity and word overlap. An issue key matches that issue\nand issues that reference it. Semantic search compares every passage of the\ndescriptions and comments (English) on Topos's local model; `comment` names\nthe comment that is nearest. Word search updates immediately; semantic search\nupdates about a second after write, and `pending_vectors` counts what it still\nunresolved after a large batch. Results are not paginated.",
-        "operationId": "search",
+        "description": "Send a title or draft before filing an issue to find duplicates, including\ncompleted and canceled issues. Word matches require the title plus either the\ndescription or a comment to contain all query words. Queries of up to three\nwords rank word matches first, then semantic matches; longer queries rank by\ncombined semantic similarity and word overlap. An issue key matches that issue\nand issues that reference it. Semantic search compares every passage of the\ndescriptions and comments (English) on Topos's local model; `comment` names\nthe comment that is nearest. Word search updates immediately; semantic search\nupdates about a second after write, and `pendingVectors` counts what it still\nunresolved after a large batch. Results are not paginated.",
+        "operationId": "searchIssues",
         "parameters": [
           {
-            "name": "q",
+            "name": "query",
             "in": "query",
             "description": "Keywords or draft text (1 to 2,000 characters). Words match prefixes; `\"quoted phrases\"`\nmatch exact sequences. Case-insensitive, English-stemmed, stop words ignored, punctuation\nsplits tokens (`tx.rs` matches `crates/store/src/tx.rs`).",
             "required": true,
@@ -7240,13 +7128,217 @@
         ]
       }
     },
+    "/api/v1/sessions": {
+      "post": {
+        "tags": [
+          "sign-in"
+        ],
+        "summary": "Start a browser session with a sign-in code.",
+        "description": "Creates an account for a newly invited address. Codes expire after 10 minutes\nor five attempts; wrong or expired codes return 422 on `code`. Sessions expire\nafter 30 days without use. The `__Host-` cookie is `Secure` and `HttpOnly`, so\nHTTPS is required except on localhost.",
+        "operationId": "createSession",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "description": "`Account`, as it is after the write."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "413": {
+            "$ref": "#/components/responses/ContentTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "parameters": []
+      }
+    },
+    "/api/v1/sessions/current": {
+      "delete": {
+        "tags": [
+          "sign-in"
+        ],
+        "summary": "End this browser session, or all sessions of the account.",
+        "operationId": "deleteCurrentSession",
+        "parameters": [
+          {
+            "name": "everywhere",
+            "in": "query",
+            "description": "`true` also ends the sessions in all other browsers.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "description": "It is done, and there is nothing to say."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/sign-in-codes": {
+      "post": {
+        "tags": [
+          "sign-in"
+        ],
+        "summary": "Mail a sign-in code to a member or invited address.",
+        "description": "Unknown addresses receive the same 202 response and timing with no mail sent.\nReturns 503 for every address if the mail server is unreachable. Limited to\nfour codes per address in 10 minutes.",
+        "operationId": "createSignInCode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInCodeChallenge"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "description": "`SignInCodeChallenge`, as it is after the write."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "413": {
+            "$ref": "#/components/responses/ContentTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "parameters": []
+      }
+    },
     "/api/v1/teams": {
       "get": {
         "tags": [
           "teams"
         ],
         "summary": "List teams by key. Visible to all workspace members.",
-        "operationId": "list_teams",
+        "operationId": "listTeams",
         "responses": {
           "200": {
             "content": {
@@ -7318,7 +7410,7 @@
         ],
         "summary": "Create a team with default statuses.",
         "description": "Creates Backlog (default), Todo, In Progress (`started`), In Review (`started`,\n`review`), Done, and Canceled. Returns 409 if another team has the key or\nholds it as a former key.",
-        "operationId": "create_team",
+        "operationId": "createTeam",
         "requestBody": {
           "content": {
             "application/json": {
@@ -7374,7 +7466,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `name_taken`, `id_taken`."
+            "description": "The present state does not allow it: `/problems/name-taken`, `/problems/id-taken`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -7395,9 +7487,9 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "name_taken",
-          "id_taken"
+        "x-problem-types": [
+          "/problems/name-taken",
+          "/problems/id-taken"
         ],
         "security": [
           {
@@ -7434,7 +7526,7 @@
           "teams"
         ],
         "summary": "Get a team with its statuses.",
-        "operationId": "get_team",
+        "operationId": "getTeam",
         "responses": {
           "200": {
             "content": {
@@ -7511,7 +7603,7 @@
           "teams"
         ],
         "summary": "Update a team's key, name, default status, or cycle schedule.",
-        "operationId": "update_team",
+        "operationId": "updateTeam",
         "requestBody": {
           "content": {
             "application/json": {
@@ -7567,7 +7659,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `name_taken`, `value_changed`."
+            "description": "The present state does not allow it: `/problems/name-taken`, `/problems/value-changed`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -7588,9 +7680,9 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "name_taken",
-          "value_changed"
+        "x-problem-types": [
+          "/problems/name-taken",
+          "/problems/value-changed"
         ],
         "security": [
           {
@@ -7630,8 +7722,8 @@
           "cycles"
         ],
         "summary": "List a team's cycles by number.",
-        "description": "Topos creates, starts, and closes cycles on the schedule set by `update_team`\nand maintains three upcoming cycles. When a cycle ends, its open issues move\nto the next cycle with change-log entries. Completed cycles keep their closing\n`progress` and never hold open issues.",
-        "operationId": "list_cycles",
+        "description": "Topos creates, starts, and closes cycles on the schedule set by `updateTeam`\nand maintains three upcoming cycles. When a cycle ends, its open issues move\nto the next cycle with change-log entries. Completed cycles keep their closing\n`progress` and never hold open issues.",
+        "operationId": "listCycles",
         "responses": {
           "200": {
             "content": {
@@ -7710,7 +7802,7 @@
           "cycles"
         ],
         "summary": "Get a cycle by number, `active`, or `next`.",
-        "operationId": "get_cycle",
+        "operationId": "getCycle",
         "responses": {
           "200": {
             "content": {
@@ -7792,7 +7884,7 @@
           "statuses"
         ],
         "summary": "List a team's statuses by position.",
-        "operationId": "list_statuses",
+        "operationId": "listStatuses",
         "responses": {
           "200": {
             "content": {
@@ -7869,7 +7961,7 @@
           "statuses"
         ],
         "summary": "Create a status in a team. Its category cannot change after creation.",
-        "operationId": "create_status",
+        "operationId": "createStatus",
         "requestBody": {
           "content": {
             "application/json": {
@@ -7928,7 +8020,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `name_taken`, `id_taken`."
+            "description": "The present state does not allow it: `/problems/name-taken`, `/problems/id-taken`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -7949,9 +8041,9 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "name_taken",
-          "id_taken"
+        "x-problem-types": [
+          "/problems/name-taken",
+          "/problems/id-taken"
         ],
         "security": [
           {
@@ -7991,7 +8083,7 @@
           "statuses"
         ],
         "summary": "Get a status of a team.",
-        "operationId": "get_status",
+        "operationId": "getStatus",
         "responses": {
           "200": {
             "content": {
@@ -8071,8 +8163,8 @@
           "statuses"
         ],
         "summary": "Delete a status after moving its issues to another status in the team.",
-        "description": "`move_to` is required when any issue (including trashed issues) uses the status.\nThe team's default status and the last status in a category cannot be deleted.",
-        "operationId": "delete_status",
+        "description": "`moveTo` is required when any issue (including trashed issues) uses the status.\nThe team's default status and the last status in a category cannot be deleted.",
+        "operationId": "deleteStatus",
         "parameters": [
           {
             "$ref": "#/components/parameters/Team"
@@ -8081,7 +8173,7 @@
             "$ref": "#/components/parameters/Status"
           },
           {
-            "name": "move_to",
+            "name": "moveTo",
             "in": "query",
             "description": "Replacement status in the same team; required when any issue uses the deleted status.",
             "required": false,
@@ -8135,7 +8227,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `status_in_use`, `default_status`, `last_in_category`."
+            "description": "The present state does not allow it: `/problems/status-in-use`, `/problems/default-status`, `/problems/last-in-category`."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent"
@@ -8150,10 +8242,10 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "status_in_use",
-          "default_status",
-          "last_in_category"
+        "x-problem-types": [
+          "/problems/status-in-use",
+          "/problems/default-status",
+          "/problems/last-in-category"
         ],
         "security": [
           {
@@ -8178,7 +8270,7 @@
         ],
         "summary": "Update a status's name, position, color, or `review` flag.",
         "description": "Positions are 0-based and contiguous; every shifted status emits a change.",
-        "operationId": "update_status",
+        "operationId": "updateStatus",
         "requestBody": {
           "content": {
             "application/json": {
@@ -8234,7 +8326,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `name_taken`, `value_changed`."
+            "description": "The present state does not allow it: `/problems/name-taken`, `/problems/value-changed`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -8255,9 +8347,9 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "name_taken",
-          "value_changed"
+        "x-problem-types": [
+          "/problems/name-taken",
+          "/problems/value-changed"
         ],
         "security": [
           {
@@ -8300,7 +8392,7 @@
           "tokens"
         ],
         "summary": "List your tokens in this workspace, by name.",
-        "operationId": "list_tokens",
+        "operationId": "listTokens",
         "responses": {
           "200": {
             "content": {
@@ -8372,7 +8464,7 @@
         ],
         "summary": "Create a personal or agent token. Browser session only.",
         "description": "Tokens cannot create tokens. The response is the only time `secret` is returned;\nif lost, revoke the token and create a new one.",
-        "operationId": "create_token",
+        "operationId": "createToken",
         "requestBody": {
           "content": {
             "application/json": {
@@ -8425,7 +8517,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `name_taken`."
+            "description": "The present state does not allow it: `/problems/name-taken`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -8452,8 +8544,8 @@
             "workspace": []
           }
         ],
-        "x-topos-conflicts": [
-          "name_taken"
+        "x-problem-types": [
+          "/problems/name-taken"
         ],
         "parameters": [
           {
@@ -8468,7 +8560,7 @@
           "tokens"
         ],
         "summary": "Get one of your tokens, without its secret.",
-        "operationId": "get_token",
+        "operationId": "getToken",
         "responses": {
           "200": {
             "content": {
@@ -8546,7 +8638,7 @@
         ],
         "summary": "Revoke one of your own tokens.",
         "description": "`me` refers to the calling token, which is the only token an `agent` token can revoke.",
-        "operationId": "delete_token",
+        "operationId": "deleteToken",
         "responses": {
           "204": {
             "headers": {
@@ -8631,7 +8723,7 @@
           "users"
         ],
         "summary": "List workspace members by username, including former members.",
-        "operationId": "list_users",
+        "operationId": "listUsers",
         "responses": {
           "200": {
             "content": {
@@ -8704,7 +8796,7 @@
           "users"
         ],
         "summary": "Get a member. Use `me` for the caller.",
-        "operationId": "get_user",
+        "operationId": "getUser",
         "responses": {
           "200": {
             "content": {
@@ -8781,8 +8873,8 @@
           "users"
         ],
         "summary": "Remove a member from the workspace as an admin, or leave it yourself with `me`.",
-        "description": "Revokes their tokens and closes active browser sessions within 15 seconds. Their\nname remains on authored items, assigned issues, led projects, and `list_users`.\nRemoving the last admin returns 409 with `last_admin`.",
-        "operationId": "remove_user",
+        "description": "Revokes their tokens and closes active browser sessions within 15 seconds. Their\nname remains on authored items, assigned issues, led projects, and `listUsers`.\nRemoving the last admin returns 409 with `/problems/last-admin`.",
+        "operationId": "removeUser",
         "responses": {
           "200": {
             "content": {
@@ -8828,7 +8920,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `last_admin`."
+            "description": "The present state does not allow it: `/problems/last-admin`."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent"
@@ -8854,8 +8946,8 @@
             "workspace": []
           }
         ],
-        "x-topos-conflicts": [
-          "last_admin"
+        "x-problem-types": [
+          "/problems/last-admin"
         ],
         "parameters": [
           {
@@ -8877,8 +8969,8 @@
           "users"
         ],
         "summary": "Update your own name, username, or mail preference, or update a member's role as an admin.",
-        "description": "Demoting the last admin returns 409 with `last_admin`.",
-        "operationId": "update_user",
+        "description": "Demoting the last admin returns 409 with `/problems/last-admin`.",
+        "operationId": "updateUser",
         "requestBody": {
           "content": {
             "application/json": {
@@ -8934,7 +9026,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `name_taken`, `last_admin`, `value_changed`."
+            "description": "The present state does not allow it: `/problems/name-taken`, `/problems/last-admin`, `/problems/value-changed`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -8966,10 +9058,10 @@
             "workspace": []
           }
         ],
-        "x-topos-conflicts": [
-          "name_taken",
-          "last_admin",
-          "value_changed"
+        "x-problem-types": [
+          "/problems/name-taken",
+          "/problems/last-admin",
+          "/problems/value-changed"
         ],
         "parameters": [
           {
@@ -8993,7 +9085,7 @@
           "views"
         ],
         "summary": "List saved views by name.",
-        "operationId": "list_views",
+        "operationId": "listViews",
         "responses": {
           "200": {
             "content": {
@@ -9064,7 +9156,7 @@
           "views"
         ],
         "summary": "Create a saved view. Invalid filters return 422 with suggested candidates.",
-        "operationId": "create_view",
+        "operationId": "createView",
         "requestBody": {
           "content": {
             "application/json": {
@@ -9120,7 +9212,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `name_taken`, `id_taken`."
+            "description": "The present state does not allow it: `/problems/name-taken`, `/problems/id-taken`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -9141,9 +9233,9 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "name_taken",
-          "id_taken"
+        "x-problem-types": [
+          "/problems/name-taken",
+          "/problems/id-taken"
         ],
         "security": [
           {
@@ -9180,7 +9272,7 @@
           "views"
         ],
         "summary": "Get a saved view.",
-        "operationId": "get_view",
+        "operationId": "getView",
         "responses": {
           "200": {
             "content": {
@@ -9257,7 +9349,7 @@
           "views"
         ],
         "summary": "Delete a workspace-wide saved view.",
-        "operationId": "delete_view",
+        "operationId": "deleteView",
         "responses": {
           "204": {
             "headers": {
@@ -9340,7 +9432,7 @@
           "views"
         ],
         "summary": "Update a workspace-wide saved view.",
-        "operationId": "update_view",
+        "operationId": "updateView",
         "requestBody": {
           "content": {
             "application/json": {
@@ -9396,7 +9488,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `name_taken`, `value_changed`."
+            "description": "The present state does not allow it: `/problems/name-taken`, `/problems/value-changed`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -9417,9 +9509,9 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "x-topos-conflicts": [
-          "name_taken",
-          "value_changed"
+        "x-problem-types": [
+          "/problems/name-taken",
+          "/problems/value-changed"
         ],
         "security": [
           {
@@ -9453,13 +9545,84 @@
         ]
       }
     },
+    "/api/v1/webhooks/github/{workspaceSlug}": {
+      "post": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Receive a signed GitHub pull request webhook.",
+        "description": "Authenticated only by `X-Hub-Signature-256`; invalid signatures and unknown\nworkspaces both return 401.\n\nMatches current or former issue keys (case-insensitive) in the PR title or\nbranch name. Descriptions, comments, commits, and fork PRs are ignored.\n\nMoves issues forward only when the PR state changes or newly names an issue:\ndraft moves to the team's first `started` status; open moves to the first\n`review` status (or first `started` if none); merged moves to the first\n`completed` status if no other linked PR is draft or open. Closing without\nmerge and trashed issues do not move. Manual status changes stay until the PR\nstate changes again; closed issues stay closed.\n\nLinks show PR state and title unless manually titled. Removing a key from the\ntitle drops auto-created links; manually added links stay and do not move\nissues. Manually removed links are not recreated until the PR names the issue\nagain.\n\nDuplicate or out-of-order deliveries are harmless. Each event carries full PR\nstate, so later events recover missed ones; redeliver a lost merge from GitHub.",
+        "operationId": "receiveGitHubEvent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitHubEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubDeliveryResult"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "description": "`GitHubDeliveryResult`, as it is after the write."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          },
+          "413": {
+            "$ref": "#/components/responses/ContentTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "github": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WorkspaceSlug"
+          }
+        ]
+      }
+    },
     "/api/v1/workspace": {
       "get": {
         "tags": [
           "workspace"
         ],
         "summary": "Return the caller's workspace.",
-        "operationId": "get_workspace",
+        "operationId": "getWorkspace",
         "responses": {
           "200": {
             "content": {
@@ -9530,7 +9693,7 @@
           "workspace"
         ],
         "summary": "Rename the workspace. Admin only.",
-        "operationId": "update_workspace",
+        "operationId": "updateWorkspace",
         "requestBody": {
           "content": {
             "application/json": {
@@ -9583,7 +9746,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The present state does not allow it: `value_changed`."
+            "description": "The present state does not allow it: `/problems/value-changed`."
           },
           "413": {
             "$ref": "#/components/responses/ContentTooLarge"
@@ -9618,8 +9781,8 @@
             "workspace": []
           }
         ],
-        "x-topos-conflicts": [
-          "value_changed"
+        "x-problem-types": [
+          "/problems/value-changed"
         ],
         "parameters": [
           {
@@ -9634,14 +9797,14 @@
         ]
       }
     },
-    "/healthz": {
+    "/health": {
       "get": {
         "tags": [
           "service"
         ],
         "summary": "Say that the process is alive, and which build it is.",
         "description": "Looks at nothing else: a database that is down makes a server unready, and does not make it\nneed a restart.",
-        "operationId": "alive",
+        "operationId": "getHealth",
         "responses": {
           "200": {
             "content": {
@@ -9671,14 +9834,14 @@
         "parameters": []
       }
     },
-    "/readyz": {
+    "/ready": {
       "get": {
         "tags": [
           "service"
         ],
         "summary": "Say whether Topos can serve requests now.",
         "description": "It can when the database answers and has every migration of this build, and changes are heard.",
-        "operationId": "ready",
+        "operationId": "getReadiness",
         "responses": {
           "200": {
             "content": {
@@ -9714,6 +9877,31 @@
   },
   "components": {
     "schemas": {
+      "AcceptInvitation": {
+        "type": "object",
+        "required": [
+          "workspaceSlug",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/Name"
+          },
+          "username": {
+            "$ref": "#/components/schemas/Username",
+            "description": "1 to 32 lowercase letters, digits, `.`, `_`, or `-`, starting with a letter or digit.\nDerived from the email if omitted; returning members keep their prior username."
+          },
+          "workspaceSlug": {
+            "type": "string",
+            "description": "`slug` of the invitation in `GET /account`."
+          }
+        },
+        "additionalProperties": false,
+        "example": {
+          "workspaceSlug": "acme",
+          "name": "Ann Okafor"
+        }
+      },
       "Account": {
         "type": "object",
         "required": [
@@ -9728,7 +9916,7 @@
           "invitations": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/AskedToJoin"
+              "$ref": "#/components/schemas/PendingInvitation"
             }
           },
           "workspaces": {
@@ -9761,35 +9949,6 @@
               "null"
             ],
             "description": "Username, or `null` for automated system and integration writes (such as Topos or GitHub)."
-          }
-        }
-      },
-      "AskedToJoin": {
-        "type": "object",
-        "required": [
-          "expires_at",
-          "invited_by",
-          "name",
-          "role",
-          "slug"
-        ],
-        "properties": {
-          "expires_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "invited_by": {
-            "type": "string",
-            "description": "Name of the inviting admin."
-          },
-          "name": {
-            "type": "string"
-          },
-          "role": {
-            "$ref": "#/components/schemas/Role"
-          },
-          "slug": {
-            "type": "string"
           }
         }
       },
@@ -9898,7 +10057,7 @@
         "required": [
           "head",
           "items",
-          "next_after"
+          "nextAfter"
         ],
         "properties": {
           "head": {
@@ -9912,33 +10071,12 @@
               "$ref": "#/components/schemas/Change"
             }
           },
-          "next_after": {
+          "nextAfter": {
             "type": "integer",
             "format": "int64",
             "description": "Pass as `after` on the next call."
           }
         }
-      },
-      "Code": {
-        "type": "string",
-        "enum": [
-          "malformed_request",
-          "unauthenticated",
-          "forbidden",
-          "not_found",
-          "method_not_allowed",
-          "not_acceptable",
-          "conflict",
-          "too_large",
-          "unsupported_media_type",
-          "range_not_satisfiable",
-          "validation_failed",
-          "idempotency_key_reused",
-          "rate_limited",
-          "internal",
-          "unavailable",
-          "unknown"
-        ]
       },
       "CodeId": {
         "type": "string",
@@ -9960,23 +10098,6 @@
           "email": "ann@example.com"
         }
       },
-      "CodeSent": {
-        "type": "object",
-        "description": "Returned identically for every address, including ones that receive no email.",
-        "required": [
-          "expires_at",
-          "id"
-        ],
-        "properties": {
-          "expires_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "id": {
-            "$ref": "#/components/schemas/CodeId"
-          }
-        }
-      },
       "Color": {
         "type": "string",
         "description": "Hex color `#rrggbb` (lowercase).",
@@ -9987,14 +10108,14 @@
         "description": "Identified by `id` (comments have no handle).",
         "required": [
           "body",
-          "created_at",
-          "created_by",
-          "edited_by",
+          "createdAt",
+          "createdBy",
+          "editedBy",
           "id",
           "issue",
           "mentions",
-          "trashed_at",
-          "updated_at",
+          "trashedAt",
+          "updatedAt",
           "version"
         ],
         "properties": {
@@ -10002,14 +10123,14 @@
             "type": "string",
             "description": "Markdown, stored as written."
           },
-          "created_at": {
+          "createdAt": {
             "type": "string",
             "format": "date-time"
           },
-          "created_by": {
+          "createdBy": {
             "$ref": "#/components/schemas/Actor"
           },
-          "edited_by": {
+          "editedBy": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Actor",
@@ -10034,7 +10155,7 @@
             },
             "description": "Usernames mentioned with `@`; unknown names notify nobody."
           },
-          "trashed_at": {
+          "trashedAt": {
             "type": [
               "string",
               "null"
@@ -10042,7 +10163,7 @@
             "format": "date-time",
             "description": "Set while in the trash; modify via `DELETE /comments/{comment}` or\n`POST /comments/{comment}/restore`."
           },
-          "updated_at": {
+          "updatedAt": {
             "type": "string",
             "format": "date-time",
             "description": "When the present text was written."
@@ -10067,11 +10188,11 @@
       },
       "CommentPage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -10085,7 +10206,7 @@
               "$ref": "#/components/schemas/Comment"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -10140,11 +10261,11 @@
       },
       "CommentVersionPage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -10158,7 +10279,7 @@
               "$ref": "#/components/schemas/CommentVersion"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -10167,20 +10288,43 @@
           }
         }
       },
+      "CurrentToken": {
+        "type": "object",
+        "required": [
+          "expiresAt",
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TokenKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "Cycle": {
         "type": "object",
         "description": "Team time box managed automatically from the team's `CycleSchedule`.",
         "required": [
-          "ends_on",
+          "endsOn",
           "id",
           "number",
           "progress",
-          "starts_on",
+          "startsOn",
           "state",
           "team"
         ],
         "properties": {
-          "ends_on": {
+          "endsOn": {
             "type": "string",
             "format": "date",
             "description": "Inclusive last day, in the schedule's time zone."
@@ -10204,7 +10348,7 @@
               }
             ]
           },
-          "starts_on": {
+          "startsOn": {
             "type": "string",
             "format": "date",
             "description": "First day, in the schedule's time zone."
@@ -10225,11 +10369,11 @@
       },
       "CyclePage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -10243,7 +10387,7 @@
               "$ref": "#/components/schemas/Cycle"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -10257,16 +10401,16 @@
         "description": "Contiguous cycle cadence for a team.",
         "required": [
           "weeks",
-          "starts_on",
-          "time_zone"
+          "startsOn",
+          "timeZone"
         ],
         "properties": {
-          "starts_on": {
+          "startsOn": {
             "type": "string",
             "format": "date",
             "description": "Anchor start date; subsequent cycles follow at whole-cycle intervals.\nChanging the schedule ends any active cycle the day before the next start."
           },
-          "time_zone": {
+          "timeZone": {
             "type": "string",
             "description": "IANA time zone name, such as `Europe/Berlin`."
           },
@@ -10293,7 +10437,7 @@
         "required": [
           "actor",
           "at",
-          "from_issue",
+          "fromIssue",
           "version"
         ],
         "properties": {
@@ -10308,7 +10452,7 @@
             "type": "string",
             "description": "Omitted from list responses unless requested via `fields`."
           },
-          "from_issue": {
+          "fromIssue": {
             "type": [
               "string",
               "null"
@@ -10323,11 +10467,11 @@
       },
       "DescriptionVersionPage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -10341,7 +10485,7 @@
               "$ref": "#/components/schemas/DescriptionVersion"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -10358,7 +10502,7 @@
       },
       "Expect": {
         "type": "object",
-        "description": "Expected current field values in API form, such as `{\"status\": \"Todo\"}`.\nAny mismatch rejects the write with 409 `value_changed` and returns current values.",
+        "description": "Expected current field values in API form, such as `{\"status\": \"Todo\"}`.\nAny mismatch rejects the write with 409 `/problems/value-changed` and returns current values.",
         "additionalProperties": {},
         "propertyNames": {
           "type": "string"
@@ -10384,11 +10528,11 @@
       },
       "FavoritePage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -10402,7 +10546,7 @@
               "$ref": "#/components/schemas/Favorite"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -10420,11 +10564,10 @@
           "ambiguous_reference",
           "invalid_value",
           "too_long",
-          "read_only",
-          "unknown"
+          "read_only"
         ]
       },
-      "FieldError": {
+      "FieldViolation": {
         "type": "object",
         "required": [
           "field",
@@ -10449,7 +10592,7 @@
           },
           "field": {
             "type": "string",
-            "description": "Field path such as `status` or `issues[3].status`; empty for whole-body errors."
+            "description": "Path of the field, such as `status` or `issues[3].status`; empty for the whole body."
           },
           "message": {
             "type": "string"
@@ -10460,25 +10603,25 @@
         "type": "object",
         "description": "Uploaded file. Referencing its `markdown` in a description or comment attaches it to that\nissue or project. Erasing the last referencing comment, issue, or project erases the file;\nediting the link out keeps the file because an earlier text can be restored.",
         "required": [
-          "content_type",
-          "created_at",
-          "created_by",
+          "contentType",
+          "createdAt",
+          "createdBy",
           "id",
           "markdown",
           "name",
           "size",
-          "trashed_at"
+          "trashedAt"
         ],
         "properties": {
-          "content_type": {
+          "contentType": {
             "type": "string",
             "description": "Sniffed from bytes regardless of filename: `image/png`, `image/jpeg`, `image/gif`,\n`image/webp`, `text/plain`, or `application/octet-stream`. HTML and SVG are served as\n`text/plain` so browsers do not execute them."
           },
-          "created_at": {
+          "createdAt": {
             "type": "string",
             "format": "date-time"
           },
-          "created_by": {
+          "createdBy": {
             "$ref": "#/components/schemas/Actor"
           },
           "id": {
@@ -10496,7 +10639,7 @@
             "format": "int64",
             "description": "Size in bytes."
           },
-          "trashed_at": {
+          "trashedAt": {
             "type": [
               "string",
               "null"
@@ -10526,76 +10669,16 @@
           }
         }
       },
-      "Found": {
-        "type": "object",
-        "required": [
-          "category",
-          "comment",
-          "id",
-          "key",
-          "matched_in",
-          "similarity",
-          "snippet",
-          "status",
-          "title"
-        ],
-        "properties": {
-          "category": {
-            "$ref": "#/components/schemas/Category"
-          },
-          "comment": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/CommentId",
-                "description": "Comment ID when matched in or via a comment: `matched_in` is `comment`, or `meaning` and a\ncomment is nearest."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "id": {
-            "$ref": "#/components/schemas/IssueId"
-          },
-          "key": {
-            "type": "string"
-          },
-          "matched_in": {
-            "$ref": "#/components/schemas/MatchedIn"
-          },
-          "similarity": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "float",
-            "description": "Semantic similarity score (1 is identical; `null` for lexical matches). Not a percentage;\nresponses fill up to `limit` even with distant matches, so inspect titles."
-          },
-          "snippet": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Single-line excerpt from the description or matching comment, from the passage that matched;\n`null` if no description."
-          },
-          "status": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          }
-        }
-      },
       "GitHub": {
         "type": "object",
         "description": "GitHub webhook configuration for this workspace.",
         "required": [
-          "connected_at",
-          "last_call_at",
+          "connectedAt",
+          "lastCallAt",
           "url"
         ],
         "properties": {
-          "connected_at": {
+          "connectedAt": {
             "type": [
               "string",
               "null"
@@ -10603,7 +10686,7 @@
             "format": "date-time",
             "description": "When the current secret was generated; `null` if disconnected."
           },
-          "last_call_at": {
+          "lastCallAt": {
             "type": [
               "string",
               "null"
@@ -10621,9 +10704,24 @@
           }
         }
       },
+      "GitHubDeliveryResult": {
+        "type": "object",
+        "required": [
+          "issues"
+        ],
+        "properties": {
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Issue keys referenced by the pull request."
+          }
+        }
+      },
       "GitHubEvent": {
         "type": "object",
-        "description": "Subset of a GitHub webhook payload. Unknown fields are ignored because GitHub extends payloads.",
+        "description": "Subset of a GitHub webhook payload, with the names that GitHub gives its fields. Unknown fields are ignored because GitHub extends payloads.",
         "properties": {
           "pull_request": {
             "oneOf": [
@@ -10669,7 +10767,7 @@
         "description": "List grouping; board layout always groups by status column.",
         "enum": [
           "status",
-          "steps",
+          "workflow",
           "none"
         ]
       },
@@ -10690,21 +10788,6 @@
           }
         }
       },
-      "Heard": {
-        "type": "object",
-        "required": [
-          "issues"
-        ],
-        "properties": {
-          "issues": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Issue keys referenced by the pull request."
-          }
-        }
-      },
       "InboxState": {
         "type": "object",
         "required": [
@@ -10721,14 +10804,14 @@
         "type": "object",
         "description": "Workspace invitation matched by email on sign-in (carries no secret token).",
         "required": [
-          "created_at",
+          "createdAt",
           "email",
-          "expires_at",
-          "invited_by",
+          "expiresAt",
+          "invitedBy",
           "role"
         ],
         "properties": {
-          "created_at": {
+          "createdAt": {
             "type": "string",
             "format": "date-time"
           },
@@ -10736,15 +10819,15 @@
             "type": "string",
             "description": "Handle for this invitation."
           },
-          "email_sent": {
+          "emailSent": {
             "type": "boolean",
             "description": "Present only in the creation response. False if email delivery failed; the invitation still holds."
           },
-          "expires_at": {
+          "expiresAt": {
             "type": "string",
             "format": "date-time"
           },
-          "invited_by": {
+          "invitedBy": {
             "type": "string",
             "description": "Username of the inviting admin."
           },
@@ -10755,11 +10838,11 @@
       },
       "InvitationPage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -10773,7 +10856,7 @@
               "$ref": "#/components/schemas/Invitation"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -10800,14 +10883,14 @@
         "type": "object",
         "required": [
           "assignee",
-          "canceled_at",
+          "canceledAt",
           "category",
-          "completed_at",
-          "created_at",
-          "created_by",
+          "completedAt",
+          "createdAt",
+          "createdBy",
           "cycle",
-          "description_version",
-          "due_date",
+          "descriptionVersion",
+          "dueDate",
           "estimate",
           "id",
           "key",
@@ -10818,12 +10901,12 @@
           "project",
           "rank",
           "read",
-          "started_at",
+          "startedAt",
           "status",
           "team",
           "title",
-          "trashed_at",
-          "updated_at",
+          "trashedAt",
+          "updatedAt",
           "url"
         ],
         "properties": {
@@ -10833,7 +10916,7 @@
               "null"
             ]
           },
-          "blocked_by": {
+          "blockedBy": {
             "type": "array",
             "items": {
               "type": "string"
@@ -10845,33 +10928,33 @@
             "items": {
               "type": "string"
             },
-            "description": "Issues waiting on this one. Omitted from list responses; modify via `/issues/{issue}/relations/{type}/{other}`."
+            "description": "Issues waiting on this one. Omitted from list responses; modify via `/issues/{issue}/relations/{relationType}/{relatedIssue}`."
           },
-          "canceled_at": {
+          "canceledAt": {
             "type": [
               "string",
               "null"
             ],
             "format": "date-time",
-            "description": "Set on entering `canceled`; keeps `started_at` and clears `completed_at`. Change `status` to update."
+            "description": "Set on entering `canceled`; keeps `startedAt` and clears `completedAt`. Change `status` to update."
           },
           "category": {
             "$ref": "#/components/schemas/Category",
             "description": "Derived from `status`; change `status` to update."
           },
-          "completed_at": {
+          "completedAt": {
             "type": [
               "string",
               "null"
             ],
             "format": "date-time",
-            "description": "Set on entering `completed`; keeps `started_at`, clears `canceled_at`, and persists across `completed` statuses."
+            "description": "Set on entering `completed`; keeps `startedAt`, clears `canceledAt`, and persists across `completed` statuses."
           },
-          "created_at": {
+          "createdAt": {
             "type": "string",
             "format": "date-time"
           },
-          "created_by": {
+          "createdBy": {
             "$ref": "#/components/schemas/Actor"
           },
           "cycle": {
@@ -10888,26 +10971,26 @@
             ],
             "description": "Markdown; omitted from list responses unless requested via `fields`. Empty text reads as `null`."
           },
-          "description_version": {
+          "descriptionVersion": {
             "type": "integer",
             "format": "int32",
             "description": "Starts at 1 and increments on each description change."
           },
-          "due_date": {
+          "dueDate": {
             "type": [
               "string",
               "null"
             ],
             "format": "date"
           },
-          "duplicate_of": {
+          "duplicateOf": {
             "type": [
               "string",
               "null"
             ],
             "description": "Omitted from list responses."
           },
-          "duplicated_by": {
+          "duplicatedBy": {
             "type": "array",
             "items": {
               "type": "string"
@@ -10961,7 +11044,7 @@
           "rank": {
             "type": "integer",
             "format": "int64",
-            "description": "Workspace-wide manual sort key, lowest first (`sort=rank`). Set via `rank_after` or `rank_before`.\nNew issues append at the end; rebalancing renumbers neighbors and logs a change per moved issue."
+            "description": "Workspace-wide manual sort key, lowest first (`sort=rank`). Set via `rankAfter` or `rankBefore`.\nNew issues append at the end; rebalancing renumbers neighbors and logs a change per moved issue."
           },
           "read": {
             "oneOf": [
@@ -10984,11 +11067,11 @@
           "similar": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Found"
+              "$ref": "#/components/schemas/SearchResult"
             },
             "description": "Up to 5 issues nearest in meaning, of any status; only in the answer to a create with\n`similar=true`. The nearest may have nothing to do with it: read the titles."
           },
-          "started_at": {
+          "startedAt": {
             "type": [
               "string",
               "null"
@@ -10999,7 +11082,7 @@
           "status": {
             "type": "string"
           },
-          "sub_issues": {
+          "subIssues": {
             "$ref": "#/components/schemas/SubIssues",
             "description": "Omitted from list responses; set `parent` on child issues to update."
           },
@@ -11009,7 +11092,7 @@
           "title": {
             "type": "string"
           },
-          "trashed_at": {
+          "trashedAt": {
             "type": [
               "string",
               "null"
@@ -11017,7 +11100,7 @@
             "format": "date-time",
             "description": "Set while in the trash; modify via `DELETE /issues/{issue}` or `POST /issues/{issue}/restore`."
           },
-          "updated_at": {
+          "updatedAt": {
             "type": "string",
             "format": "date-time",
             "description": "Updated on changes to the issue, labels, comments, links, or relations (both sides).\nUnchanged by label/status renames or deletions, or automatic cycle rollovers."
@@ -11040,7 +11123,7 @@
               "followers",
               "issues",
               "links",
-              "next_cursor"
+              "nextCursor"
             ],
             "properties": {
               "comments": {
@@ -11067,7 +11150,7 @@
               "issues": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/NearIssue"
+                  "$ref": "#/components/schemas/RelatedIssue"
                 },
                 "description": "Parent, relations, and non-trashed sub-issues. An issue in multiple roles appears once per\nrole; trashed parents and related issues have `trashed: true`."
               },
@@ -11077,7 +11160,7 @@
                   "$ref": "#/components/schemas/Link"
                 }
               },
-              "next_cursor": {
+              "nextCursor": {
                 "type": [
                   "string",
                   "null"
@@ -11096,11 +11179,11 @@
       },
       "IssuePage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -11114,7 +11197,7 @@
               "$ref": "#/components/schemas/Issue"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -11126,7 +11209,7 @@
       "IssuePatch": {
         "type": "object",
         "properties": {
-          "add_labels": {
+          "addLabels": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Ref"
@@ -11164,23 +11247,23 @@
                 "$ref": "#/components/schemas/Markdown"
               }
             ],
-            "description": "Requires `description_version` when replacing non-empty text (missing returns 422; stale\nreturns 409 with `current`). Sending unchanged text succeeds regardless of version.\n`@username` mentions notify workspace members."
+            "description": "Requires `descriptionVersion` when replacing non-empty text (missing returns 422; stale\nreturns 409 with `current`). Sending unchanged text succeeds regardless of version.\n`@username` mentions notify workspace members."
           },
-          "description_edits": {
+          "descriptionEdits": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TextEdit"
             },
-            "description": "Atomic ordered search-and-replace edits (1 to 50). Each `old` must match once or the request\nreturns 409 `edit_mismatch` with `entry` and `count`. Mutually exclusive with `description`.",
+            "description": "Atomic ordered search-and-replace edits (1 to 50). Each `old` must match once or the request\nreturns 409 `/problems/edit-mismatch` with `entry` and `count`. Mutually exclusive with `description`.",
             "maxItems": 50,
             "minItems": 1
           },
-          "description_version": {
+          "descriptionVersion": {
             "type": "integer",
             "format": "int32",
-            "description": "Required with `description` when replacing existing text; acts as an optimistic lock with `description_edits`."
+            "description": "Required with `description` when replacing existing text; acts as an optimistic lock with `descriptionEdits`."
           },
-          "due_date": {
+          "dueDate": {
             "type": [
               "string",
               "null"
@@ -11205,7 +11288,7 @@
             "items": {
               "$ref": "#/components/schemas/Ref"
             },
-            "description": "Replaces all labels. Applied before `add_labels`, then `remove_labels`, if combined.",
+            "description": "Replaces all labels. Applied before `addLabels`, then `removeLabels`, if combined.",
             "maxItems": 50
           },
           "milestone": {
@@ -11244,7 +11327,7 @@
             ],
             "description": "Changing `project` clears `milestone` unless `milestone` is also set."
           },
-          "rank_after": {
+          "rankAfter": {
             "oneOf": [
               {
                 "type": "null"
@@ -11253,9 +11336,9 @@
                 "$ref": "#/components/schemas/Ref"
               }
             ],
-            "description": "Place immediately after this issue in manual order (`null` places first). Mutually exclusive with `rank_before`."
+            "description": "Place immediately after this issue in manual order (`null` places first). Mutually exclusive with `rankBefore`."
           },
-          "rank_before": {
+          "rankBefore": {
             "oneOf": [
               {
                 "type": "null"
@@ -11264,9 +11347,9 @@
                 "$ref": "#/components/schemas/Ref"
               }
             ],
-            "description": "Place immediately before this issue in manual order (`null` places last). Mutually exclusive with `rank_after`."
+            "description": "Place immediately before this issue in manual order (`null` places last). Mutually exclusive with `rankAfter`."
           },
-          "remove_labels": {
+          "removeLabels": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Ref"
@@ -11288,13 +11371,25 @@
         "additionalProperties": false,
         "example": {
           "status": "In Progress",
-          "add_labels": [
+          "addLabels": [
             "bug"
           ],
           "expect": {
             "status": "Backlog"
           }
         }
+      },
+      "IssueRelationKind": {
+        "type": "string",
+        "enum": [
+          "parent",
+          "blocked_by",
+          "blocks",
+          "duplicate_of",
+          "duplicated_by",
+          "related",
+          "sub_issue"
+        ]
       },
       "Issues": {
         "type": "object",
@@ -11322,7 +11417,7 @@
             "items": {
               "$ref": "#/components/schemas/Ref"
             },
-            "description": "Atomic batch (1 to 50 issues). Order is preserved when `rank_after` or `rank_before` is set.",
+            "description": "Atomic batch (1 to 50 issues). Order is preserved when `rankAfter` or `rankBefore` is set.",
             "maxItems": 50,
             "minItems": 1
           },
@@ -11340,25 +11435,6 @@
             "status": "Done",
             "priority": "low"
           }
-        }
-      },
-      "Join": {
-        "type": "object",
-        "required": [
-          "name"
-        ],
-        "properties": {
-          "name": {
-            "$ref": "#/components/schemas/Name"
-          },
-          "username": {
-            "$ref": "#/components/schemas/Username",
-            "description": "1 to 32 lowercase letters, digits, `.`, `_`, or `-`, starting with a letter or digit.\nDerived from the email if omitted; returning members keep their prior username."
-          }
-        },
-        "additionalProperties": false,
-        "example": {
-          "name": "Ann Okafor"
         }
       },
       "Label": {
@@ -11387,11 +11463,11 @@
       },
       "LabelPage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -11405,7 +11481,7 @@
               "$ref": "#/components/schemas/Label"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -11443,20 +11519,20 @@
         "type": "object",
         "description": "External URL attached to an issue; unique per `(issue, url)`.",
         "required": [
-          "created_at",
-          "created_by",
+          "createdAt",
+          "createdBy",
           "id",
           "issue",
-          "pull_request",
+          "pullRequest",
           "title",
           "url"
         ],
         "properties": {
-          "created_at": {
+          "createdAt": {
             "type": "string",
             "format": "date-time"
           },
-          "created_by": {
+          "createdBy": {
             "$ref": "#/components/schemas/Actor"
           },
           "id": {
@@ -11466,7 +11542,7 @@
             "type": "string",
             "description": "Issue key."
           },
-          "pull_request": {
+          "pullRequest": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PullRequestState",
@@ -11496,11 +11572,11 @@
       },
       "LinkPage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -11514,7 +11590,7 @@
               "$ref": "#/components/schemas/Link"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -11543,7 +11619,7 @@
           "version": {
             "type": "integer",
             "format": "int32",
-            "description": "`description_version` that you read."
+            "description": "`descriptionVersion` that you read."
           }
         },
         "additionalProperties": false,
@@ -11559,13 +11635,13 @@
       },
       "MatchedIn": {
         "type": "string",
-        "description": "Highest-precedence match source: `key` (exact issue key), `title` (all words in title),\n`description` (all words across title and description), `comment` (all words across title and\none comment), or `meaning` (vector similarity of a passage of the description or a comment).",
+        "description": "Highest-precedence match source: `key` (exact issue key), `title` (all words in title),\n`description` (all words across title and description), `comment` (all words across title and\none comment), or `semantic` (vector similarity of a passage of the description or a comment).",
         "enum": [
           "key",
           "title",
           "description",
           "comment",
-          "meaning"
+          "semantic"
         ]
       },
       "Me": {
@@ -11583,7 +11659,7 @@
           "token": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/MyToken",
+                "$ref": "#/components/schemas/CurrentToken",
                 "description": "`null` for browser sessions."
               },
               {
@@ -11643,7 +11719,7 @@
           "name",
           "position",
           "project",
-          "target_date"
+          "targetDate"
         ],
         "properties": {
           "id": {
@@ -11661,7 +11737,7 @@
             "type": "string",
             "description": "Project name."
           },
-          "target_date": {
+          "targetDate": {
             "type": [
               "string",
               "null"
@@ -11677,11 +11753,11 @@
       },
       "MilestonePage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -11695,7 +11771,7 @@
               "$ref": "#/components/schemas/Milestone"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -11716,7 +11792,7 @@
           "position": {
             "$ref": "#/components/schemas/Position"
           },
-          "target_date": {
+          "targetDate": {
             "type": [
               "string",
               "null"
@@ -11730,80 +11806,11 @@
           "position": 0
         }
       },
-      "MyToken": {
-        "type": "object",
-        "required": [
-          "expires_at",
-          "kind",
-          "name"
-        ],
-        "properties": {
-          "expires_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/TokenKind"
-          },
-          "name": {
-            "type": "string"
-          }
-        }
-      },
       "Name": {
         "type": "string",
         "description": "Resource or display name (1 to 100 characters). Rejects `me`, `none`, and UUIDs.",
         "maxLength": 100,
         "minLength": 1
-      },
-      "NearIssue": {
-        "type": "object",
-        "required": [
-          "category",
-          "key",
-          "status",
-          "title",
-          "trashed",
-          "type"
-        ],
-        "properties": {
-          "category": {
-            "$ref": "#/components/schemas/Category"
-          },
-          "key": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "trashed": {
-            "type": "boolean",
-            "description": "True if in the trash (inactive for blocking and parent hierarchy)."
-          },
-          "type": {
-            "$ref": "#/components/schemas/Nearness",
-            "description": "Relation from the requested issue to this one (for example, `blocked_by` or `parent`)."
-          }
-        }
-      },
-      "Nearness": {
-        "type": "string",
-        "enum": [
-          "parent",
-          "blocked_by",
-          "blocks",
-          "duplicate_of",
-          "duplicated_by",
-          "related",
-          "sub_issue",
-          "unknown"
-        ]
       },
       "NewComment": {
         "type": "object",
@@ -11869,7 +11876,7 @@
             ],
             "description": "Person the issue waits on (triggers notification). Leave unset for agent-owned work; use `status` instead."
           },
-          "blocked_by": {
+          "blockedBy": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Ref"
@@ -11906,7 +11913,7 @@
               }
             ]
           },
-          "due_date": {
+          "dueDate": {
             "type": [
               "string",
               "null"
@@ -11985,7 +11992,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/Ref",
-            "description": "Defaults to the team's `default_status`."
+            "description": "Defaults to the team's `defaultStatus`."
           },
           "team": {
             "$ref": "#/components/schemas/Ref"
@@ -12000,11 +12007,11 @@
           "title": "Login fails after a password reset",
           "priority": "high",
           "parent": "ENG-1",
-          "due_date": "2027-01-15",
+          "dueDate": "2027-01-15",
           "labels": [
             "bug"
           ],
-          "blocked_by": [
+          "blockedBy": [
             "ENG-2"
           ],
           "project": "Login rewrite",
@@ -12067,6 +12074,33 @@
           "color": "#d97706"
         }
       },
+      "NewLink": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "title": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Title"
+              }
+            ],
+            "description": "Preserves an existing link's title when omitted."
+          },
+          "url": {
+            "$ref": "#/components/schemas/LinkUrl"
+          }
+        },
+        "additionalProperties": false,
+        "example": {
+          "url": "https://github.com/acme/api/pull/7",
+          "title": "Keep the reset token for one hour"
+        }
+      },
       "NewMilestone": {
         "type": "object",
         "required": [
@@ -12083,7 +12117,7 @@
             "$ref": "#/components/schemas/Position",
             "description": "Appends at the end when omitted."
           },
-          "target_date": {
+          "targetDate": {
             "type": [
               "string",
               "null"
@@ -12094,7 +12128,7 @@
         "additionalProperties": false,
         "example": {
           "name": "Launch",
-          "target_date": "2027-02-01"
+          "targetDate": "2027-02-01"
         }
       },
       "NewProject": {
@@ -12130,7 +12164,7 @@
           "name": {
             "$ref": "#/components/schemas/Name"
           },
-          "start_date": {
+          "startDate": {
             "type": [
               "string",
               "null"
@@ -12141,7 +12175,7 @@
             "$ref": "#/components/schemas/ProjectStatus",
             "description": "Default: `backlog`."
           },
-          "target_date": {
+          "targetDate": {
             "type": [
               "string",
               "null"
@@ -12164,7 +12198,7 @@
           ],
           "status": "planned",
           "lead": "me",
-          "target_date": "2027-03-01",
+          "targetDate": "2027-03-01",
           "description": "Results in 100 ms."
         }
       },
@@ -12233,7 +12267,7 @@
           "kind"
         ],
         "properties": {
-          "expires_at": {
+          "expiresAt": {
             "type": "string",
             "description": "Never expires when omitted."
           },
@@ -12261,7 +12295,7 @@
             "type": "string",
             "description": "Filter syntax of `GET /issues`; matches all non-trashed issues when omitted."
           },
-          "group_by": {
+          "groupBy": {
             "$ref": "#/components/schemas/GroupBy",
             "description": "Default: `status`."
           },
@@ -12293,10 +12327,10 @@
         "required": [
           "actor",
           "comment",
-          "created_at",
+          "createdAt",
           "id",
           "issue",
-          "read_at",
+          "readAt",
           "reason",
           "text",
           "title",
@@ -12317,7 +12351,7 @@
               }
             ]
           },
-          "created_at": {
+          "createdAt": {
             "type": "string",
             "format": "date-time"
           },
@@ -12328,7 +12362,7 @@
             "type": "string",
             "description": "Issue key."
           },
-          "read_at": {
+          "readAt": {
             "type": [
               "string",
               "null"
@@ -12365,11 +12399,11 @@
       },
       "NotificationPage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -12383,7 +12417,7 @@
               "$ref": "#/components/schemas/Notification"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -12403,8 +12437,7 @@
           "commented",
           "closed",
           "trashed",
-          "file_trashed",
-          "unknown"
+          "file_trashed"
         ]
       },
       "NotificationsPatch": {
@@ -12426,7 +12459,7 @@
           },
           "until": {
             "type": "string",
-            "description": "Cutoff `created_at` timestamp so newer notifications remain unread."
+            "description": "Cutoff `createdAt` timestamp so newer notifications remain unread."
           }
         },
         "additionalProperties": false,
@@ -12452,8 +12485,7 @@
           "issue",
           "comment",
           "link",
-          "file",
-          "unknown"
+          "file"
         ]
       },
       "Op": {
@@ -12464,9 +12496,37 @@
           "trash",
           "restore",
           "delete",
-          "reset",
-          "unknown"
+          "reset"
         ]
+      },
+      "PendingInvitation": {
+        "type": "object",
+        "required": [
+          "expiresAt",
+          "invitedBy",
+          "name",
+          "role",
+          "slug"
+        ],
+        "properties": {
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "invitedBy": {
+            "type": "string",
+            "description": "Name of the inviting admin."
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "slug": {
+            "type": "string"
+          }
+        }
       },
       "Position": {
         "type": "integer",
@@ -12488,14 +12548,13 @@
       },
       "Problem": {
         "type": "object",
-        "description": "RFC 9457 problem document returned for every 4xx and 5xx response. Branch on `code`; `detail` states the fix.",
+        "description": "RFC 9457 problem document, the body of every 4xx and 5xx response. Branch on `type`; `detail`\nsays what to do.",
         "required": [
           "type",
           "title",
           "status",
-          "code",
           "detail",
-          "request_id"
+          "requestId"
         ],
         "properties": {
           "candidates": {
@@ -12503,32 +12562,52 @@
             "items": {
               "type": "string"
             },
-            "description": "Nearest valid handles when a path parameter fails to resolve."
+            "description": "The nearest handles, when a handle in the path finds nothing."
           },
-          "code": {
-            "$ref": "#/components/schemas/Code"
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many objects are in the way, or how often `old` of a text edit occurs.",
+            "minimum": 0
+          },
+          "current": {
+            "type": "object",
+            "description": "The present values of the fields that are not as the request expects."
           },
           "detail": {
             "type": "string"
           },
-          "errors": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/FieldError"
-            }
+          "entry": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Place of the entry in `descriptionEdits`, from 0.",
+            "minimum": 0
           },
           "existing": {
             "type": "string",
-            "description": "Handle (or `id` if handleless) of the conflicting object."
+            "description": "Handle of the object that is in the way, or its `id` when it has no handle."
           },
-          "reason": {
-            "$ref": "#/components/schemas/Reason",
-            "description": "Present when `code` is `conflict`."
+          "issue": {
+            "type": "string",
+            "description": "Key of the issue that stops a batch."
           },
-          "request_id": {
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keys of the issues in a loop. The first is also the last."
+          },
+          "requestId": {
             "type": "string",
             "format": "uuid",
-            "description": "Matches `X-Request-Id` and the server request log."
+            "description": "Matches `X-Request-Id` and the request log of the server."
+          },
+          "retryAfter": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds to wait, as in `Retry-After`.",
+            "minimum": 0
           },
           "status": {
             "type": "integer",
@@ -12538,13 +12617,57 @@
           "title": {
             "type": "string"
           },
+          "trashedCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many more are in the trash.",
+            "minimum": 0
+          },
           "type": {
-            "type": "string"
+            "$ref": "#/components/schemas/ProblemType"
+          },
+          "violations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldViolation"
+            },
+            "description": "Each field that is not valid."
           }
-        },
-        "additionalProperties": {
-          "description": "Reason-specific extra fields (such as `current`, `path`, `count`)."
         }
+      },
+      "ProblemType": {
+        "type": "string",
+        "enum": [
+          "/problems/malformed-request",
+          "/problems/unauthenticated",
+          "/problems/forbidden",
+          "/problems/not-found",
+          "/problems/method-not-allowed",
+          "/problems/not-acceptable",
+          "/problems/name-taken",
+          "/problems/id-taken",
+          "/problems/cycle",
+          "/problems/already-duplicate",
+          "/problems/already-claimed",
+          "/problems/in-trash",
+          "/problems/value-changed",
+          "/problems/description-changed",
+          "/problems/edit-mismatch",
+          "/problems/status-in-use",
+          "/problems/project-in-use",
+          "/problems/default-status",
+          "/problems/last-in-category",
+          "/problems/last-admin",
+          "/problems/too-large",
+          "/problems/unsupported-media-type",
+          "/problems/range-not-satisfiable",
+          "/problems/validation-failed",
+          "/problems/idempotency-key-reused",
+          "/problems/rate-limited",
+          "/problems/internal",
+          "/problems/unavailable"
+        ],
+        "description": "Says what went wrong, and so what to do next. Types may be added: treat one that you do\nnot know as its `status` says.\n\n- `/problems/malformed-request` (400): Broken JSON, or a header that is missing or malformed.\n- `/problems/unauthenticated` (401): No credential, or one that is unknown, expired, or of a person who left.\n- `/problems/forbidden` (403): The role or the kind of the token is not enough, only a browser may do it, or the workspace is another.\n- `/problems/not-found` (404): No such path, or no such object in this workspace. `candidates` has the nearest handles.\n- `/problems/method-not-allowed` (405): `Allow` has the methods that it takes.\n- `/problems/not-acceptable` (406): `Accept` takes none of the media types of the operation.\n- `/problems/name-taken` (409): Another object has this name, key, username, or issue number. `existing` names it.\n- `/problems/id-taken` (409): Another object has the `id` that the client chose.\n- `/problems/cycle` (409): A chain of `parent`, `blocks`, or `duplicateOf` would lead back to its start. `path` has its keys.\n- `/problems/already-duplicate` (409): An issue is a duplicate of at most one other. `existing` has the key of that one.\n- `/problems/already-claimed` (409): The issue is started, closed, or assigned to another person. `current` has its `status`, `category`, and `assignee`.\n- `/problems/in-trash` (409): Restore it first. `existing` names it.\n- `/problems/value-changed` (409): A field is not as `expect` says. `current` has the present value of each one.\n- `/problems/description-changed` (409): The description is newer than the version that was sent. `current` has the text and its `descriptionVersion`.\n- `/problems/edit-mismatch` (409): `old` of an entry of `descriptionEdits` occurs `count` times. `entry` is its place in the list, from 0.\n- `/problems/status-in-use` (409): Name the status that takes them in `moveTo`. `count` and `trashedCount` say how many.\n- `/problems/project-in-use` (409): Issues are in the project, or in the team that leaves it. `count` says how many.\n- `/problems/default-status` (409): Give the team another `defaultStatus` first.\n- `/problems/last-in-category` (409): A team keeps one status of each category.\n- `/problems/last-admin` (409): Make another member an admin first.\n- `/problems/too-large` (413): The body is over the limit in `detail`, or the files of the workspace are.\n- `/problems/unsupported-media-type` (415): Send `application/json`, or `application/octet-stream` to upload a file.\n- `/problems/range-not-satisfiable` (416): `Content-Range` has the size of the file.\n- `/problems/validation-failed` (422): `violations` has each field that is wrong. First come wrong shapes, and then handles that find nothing.\n- `/problems/idempotency-key-reused` (422): Send this request with a key of its own.\n- `/problems/rate-limited` (429): Wait `retryAfter` seconds and send it again.\n- `/problems/internal` (500): Send it again, a write with the same `Idempotency-Key`.\n- `/problems/unavailable` (503): A restart, or the database is slow. A write may be saved: send it again with the same `Idempotency-Key`."
       },
       "Progress": {
         "type": "object",
@@ -12582,25 +12705,25 @@
       "Project": {
         "type": "object",
         "required": [
-          "created_at",
-          "created_by",
-          "description_version",
+          "createdAt",
+          "createdBy",
+          "descriptionVersion",
           "id",
           "lead",
           "name",
           "progress",
-          "start_date",
+          "startDate",
           "status",
-          "target_date",
+          "targetDate",
           "teams",
-          "updated_at"
+          "updatedAt"
         ],
         "properties": {
-          "created_at": {
+          "createdAt": {
             "type": "string",
             "format": "date-time"
           },
-          "created_by": {
+          "createdBy": {
             "$ref": "#/components/schemas/Actor"
           },
           "description": {
@@ -12610,7 +12733,7 @@
             ],
             "description": "Markdown; omitted from list responses unless requested via `fields`."
           },
-          "description_version": {
+          "descriptionVersion": {
             "type": "integer",
             "format": "int32",
             "description": "Starts at 1 and increments on each description change."
@@ -12645,7 +12768,7 @@
               }
             ]
           },
-          "start_date": {
+          "startDate": {
             "type": [
               "string",
               "null"
@@ -12656,7 +12779,7 @@
             "$ref": "#/components/schemas/ProjectStatus",
             "description": "Manual status; never changed automatically."
           },
-          "target_date": {
+          "targetDate": {
             "type": [
               "string",
               "null"
@@ -12670,7 +12793,7 @@
             },
             "description": "Team keys participating in this project; assigning an issue from another team adds that team."
           },
-          "updated_at": {
+          "updatedAt": {
             "type": "string",
             "format": "date-time",
             "description": "Updated on project edits only (not on issue or milestone changes)."
@@ -12684,11 +12807,11 @@
       },
       "ProjectPage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -12702,7 +12825,7 @@
               "$ref": "#/components/schemas/Project"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -12723,9 +12846,9 @@
                 "$ref": "#/components/schemas/Markdown"
               }
             ],
-            "description": "Requires `description_version` when replacing non-empty text."
+            "description": "Requires `descriptionVersion` when replacing non-empty text."
           },
-          "description_edits": {
+          "descriptionEdits": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TextEdit"
@@ -12734,10 +12857,10 @@
             "maxItems": 50,
             "minItems": 1
           },
-          "description_version": {
+          "descriptionVersion": {
             "type": "integer",
             "format": "int32",
-            "description": "Required with `description` when replacing existing text; optimistic lock with `description_edits`."
+            "description": "Required with `description` when replacing existing text; optimistic lock with `descriptionEdits`."
           },
           "expect": {
             "$ref": "#/components/schemas/Expect"
@@ -12755,7 +12878,7 @@
           "name": {
             "$ref": "#/components/schemas/Name"
           },
-          "start_date": {
+          "startDate": {
             "type": [
               "string",
               "null"
@@ -12765,7 +12888,7 @@
           "status": {
             "$ref": "#/components/schemas/ProjectStatus"
           },
-          "target_date": {
+          "targetDate": {
             "type": [
               "string",
               "null"
@@ -12861,36 +12984,8 @@
           "draft",
           "open",
           "closed",
-          "merged",
-          "unknown"
+          "merged"
         ]
-      },
-      "PutLink": {
-        "type": "object",
-        "required": [
-          "url"
-        ],
-        "properties": {
-          "title": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Title"
-              }
-            ],
-            "description": "Preserves an existing link's title when omitted."
-          },
-          "url": {
-            "$ref": "#/components/schemas/LinkUrl"
-          }
-        },
-        "additionalProperties": false,
-        "example": {
-          "url": "https://github.com/acme/api/pull/7",
-          "title": "Keep the reset token for one hour"
-        }
       },
       "ReadBy": {
         "type": "object",
@@ -12915,7 +13010,7 @@
           "version": {
             "type": "integer",
             "format": "int32",
-            "description": "`description_version` that was read."
+            "description": "`descriptionVersion` that was read."
           }
         }
       },
@@ -12931,30 +13026,44 @@
           }
         }
       },
-      "Reason": {
-        "type": "string",
-        "enum": [
-          "name_taken",
-          "id_taken",
-          "cycle",
-          "already_duplicate",
-          "value_changed",
-          "description_changed",
-          "edit_mismatch",
-          "in_trash",
-          "status_in_use",
-          "project_in_use",
-          "default_status",
-          "last_in_category",
-          "last_admin",
-          "unknown"
-        ]
-      },
       "Ref": {
         "type": "string",
         "description": "Object reference by UUID or handle.",
         "maxLength": 320,
         "minLength": 1
+      },
+      "RelatedIssue": {
+        "type": "object",
+        "required": [
+          "category",
+          "key",
+          "status",
+          "title",
+          "trashed",
+          "type"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/Category"
+          },
+          "key": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "trashed": {
+            "type": "boolean",
+            "description": "True if in the trash (inactive for blocking and parent hierarchy)."
+          },
+          "type": {
+            "$ref": "#/components/schemas/IssueRelationKind",
+            "description": "Relation from the requested issue to this one (for example, `blocked_by` or `parent`)."
+          }
+        }
       },
       "Repository": {
         "type": "object",
@@ -12986,8 +13095,8 @@
         "required": [
           "head",
           "items",
-          "next_cursor",
-          "pending_vectors"
+          "nextCursor",
+          "pendingVectors"
         ],
         "properties": {
           "head": {
@@ -12998,21 +13107,81 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Found"
+              "$ref": "#/components/schemas/SearchResult"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
             ],
             "description": "Always `null`."
           },
-          "pending_vectors": {
+          "pendingVectors": {
             "type": "integer",
             "format": "int64",
             "description": "Descriptions and comments whose present text is not yet found by meaning, such as after a\nlarge batch. While it is not 0, a missing issue may exist.",
             "minimum": 0
+          }
+        }
+      },
+      "SearchResult": {
+        "type": "object",
+        "required": [
+          "category",
+          "comment",
+          "id",
+          "key",
+          "matchedIn",
+          "similarity",
+          "snippet",
+          "status",
+          "title"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/Category"
+          },
+          "comment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommentId",
+                "description": "Comment ID when matched in or via a comment: `matchedIn` is `comment`, or `semantic` and a\ncomment is nearest."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "$ref": "#/components/schemas/IssueId"
+          },
+          "key": {
+            "type": "string"
+          },
+          "matchedIn": {
+            "$ref": "#/components/schemas/MatchedIn"
+          },
+          "similarity": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "description": "Semantic similarity score (1 is identical; `null` for lexical matches). Not a percentage;\nresponses fill up to `limit` even with distant matches, so inspect titles."
+          },
+          "snippet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Single-line excerpt from the description or matching comment, from the passage that matched;\n`null` if no description."
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -13028,7 +13197,7 @@
           },
           "id": {
             "$ref": "#/components/schemas/CodeId",
-            "description": "Returned by `POST /auth/code`."
+            "description": "Returned by `POST /sign-in-codes`."
           }
         },
         "additionalProperties": false,
@@ -13042,17 +13211,21 @@
         "description": "Eight-digit code from the sign-in email.",
         "pattern": "^[0-9]{8}$"
       },
-      "SignOut": {
+      "SignInCodeChallenge": {
         "type": "object",
+        "description": "Returned identically for every address, including ones that receive no email.",
+        "required": [
+          "expiresAt",
+          "id"
+        ],
         "properties": {
-          "everywhere": {
-            "type": "boolean",
-            "description": "End sessions in all other browsers as well."
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "$ref": "#/components/schemas/CodeId"
           }
-        },
-        "additionalProperties": false,
-        "example": {
-          "everywhere": true
         }
       },
       "Sort": {
@@ -13117,11 +13290,11 @@
       },
       "StatusPage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -13135,7 +13308,7 @@
               "$ref": "#/components/schemas/Status"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -13193,7 +13366,7 @@
         "type": "object",
         "required": [
           "cycles",
-          "default_status",
+          "defaultStatus",
           "id",
           "key",
           "name"
@@ -13210,7 +13383,7 @@
               }
             ]
           },
-          "default_status": {
+          "defaultStatus": {
             "type": "string",
             "description": "Status name assigned to new issues when none is specified."
           },
@@ -13245,11 +13418,11 @@
       },
       "TeamPage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -13263,7 +13436,7 @@
               "$ref": "#/components/schemas/Team"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -13286,7 +13459,7 @@
             ],
             "description": "Sets or updates the cycle schedule (replaces upcoming cycles). `null` closes the active\ncycle and removes upcoming ones."
           },
-          "default_status": {
+          "defaultStatus": {
             "$ref": "#/components/schemas/Ref"
           },
           "expect": {
@@ -13303,7 +13476,7 @@
         "additionalProperties": false,
         "example": {
           "name": "Platform",
-          "default_status": "Todo"
+          "defaultStatus": "Todo"
         }
       },
       "TextEdit": {
@@ -13337,19 +13510,19 @@
         "type": "object",
         "description": "Workspace-scoped API token belonging to one user.",
         "required": [
-          "created_at",
-          "expires_at",
+          "createdAt",
+          "expiresAt",
           "id",
           "kind",
-          "last_used_at",
+          "lastUsedAt",
           "name"
         ],
         "properties": {
-          "created_at": {
+          "createdAt": {
             "type": "string",
             "format": "date-time"
           },
-          "expires_at": {
+          "expiresAt": {
             "type": [
               "string",
               "null"
@@ -13362,7 +13535,7 @@
           "kind": {
             "$ref": "#/components/schemas/TokenKind"
           },
-          "last_used_at": {
+          "lastUsedAt": {
             "type": [
               "string",
               "null"
@@ -13396,11 +13569,11 @@
       },
       "TokenPage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -13414,7 +13587,7 @@
               "$ref": "#/components/schemas/Token"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -13468,11 +13641,11 @@
       },
       "UserPage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -13486,7 +13659,7 @@
               "$ref": "#/components/schemas/User"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -13534,7 +13707,7 @@
         "description": "Workspace-wide saved issue filter and display configuration.",
         "required": [
           "filter",
-          "group_by",
+          "groupBy",
           "id",
           "layout",
           "name",
@@ -13545,7 +13718,7 @@
             "type": "string",
             "description": "Stored verbatim; `me` and `today` evaluate per reader. Stale handles return 422 with candidates."
           },
-          "group_by": {
+          "groupBy": {
             "$ref": "#/components/schemas/GroupBy"
           },
           "id": {
@@ -13569,11 +13742,11 @@
       },
       "ViewPage": {
         "type": "object",
-        "description": "List page. Only issues and comments paginate; all other lists return every item with `next_cursor: null`.",
+        "description": "List page. Only issues and comments paginate; all other lists return every item with `nextCursor: null`.",
         "required": [
           "head",
           "items",
-          "next_cursor"
+          "nextCursor"
         ],
         "properties": {
           "head": {
@@ -13587,7 +13760,7 @@
               "$ref": "#/components/schemas/View"
             }
           },
-          "next_cursor": {
+          "nextCursor": {
             "type": [
               "string",
               "null"
@@ -13605,7 +13778,7 @@
           "filter": {
             "type": "string"
           },
-          "group_by": {
+          "groupBy": {
             "$ref": "#/components/schemas/GroupBy"
           },
           "layout": {
@@ -13726,6 +13899,16 @@
         },
         "example": "bug"
       },
+      "Link": {
+        "name": "link",
+        "in": "path",
+        "required": true,
+        "description": "`id` of the link, which has no other handle.",
+        "schema": {
+          "$ref": "#/components/schemas/Ref"
+        },
+        "example": "0193a7c2-6a11-7e02-9c55-1d2e3f4a5b6c"
+      },
       "Milestone": {
         "name": "milestone",
         "in": "path",
@@ -13736,8 +13919,8 @@
         },
         "example": "Beta"
       },
-      "Other": {
-        "name": "other",
+      "RelatedIssue": {
+        "name": "relatedIssue",
         "in": "path",
         "required": true,
         "description": "Key or `id` of the other issue.",
@@ -13786,8 +13969,8 @@
         },
         "example": "claude-code"
       },
-      "Type": {
-        "name": "type",
+      "RelationType": {
+        "name": "relationType",
         "in": "path",
         "required": true,
         "description": "What the first issue is to the other one.",
@@ -13834,8 +14017,8 @@
         },
         "example": "In review"
       },
-      "Workspace": {
-        "name": "workspace",
+      "WorkspaceSlug": {
+        "name": "workspaceSlug",
         "in": "path",
         "required": true,
         "description": "Slug of the workspace.",
@@ -13854,7 +14037,7 @@
         "description": "The fields to answer with, separated by commas. In a list, the fields of each item."
       },
       "DryRun": {
-        "name": "dry_run",
+        "name": "dryRun",
         "in": "query",
         "required": false,
         "schema": {
@@ -13936,7 +14119,7 @@
     },
     "responses": {
       "BadRequest": {
-        "description": "The request cannot be read: broken JSON, or a header that is missing or malformed.",
+        "description": "- `/problems/malformed-request` (400): Broken JSON, or a header that is missing or malformed.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"
@@ -13951,7 +14134,7 @@
         }
       },
       "Unauthorized": {
-        "description": "No credential, or one that is unknown, expired, or of a person who left. `detail` says how to get one.",
+        "description": "- `/problems/unauthenticated` (401): No credential, or one that is unknown, expired, or of a person who left.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"
@@ -13969,7 +14152,7 @@
         }
       },
       "Forbidden": {
-        "description": "The credential is good, and this caller may not do this. `detail` says who may.",
+        "description": "- `/problems/forbidden` (403): The role or the kind of the token is not enough, only a browser may do it, or the workspace is another.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"
@@ -13984,7 +14167,7 @@
         }
       },
       "NotFound": {
-        "description": "No object has this handle in the workspace. `candidates` has the handles that are nearest.",
+        "description": "- `/problems/not-found` (404): No such path, or no such object in this workspace. `candidates` has the nearest handles.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"
@@ -13999,7 +14182,7 @@
         }
       },
       "NotAcceptable": {
-        "description": "`Accept` takes none of the media types that the operation answers with.",
+        "description": "- `/problems/not-acceptable` (406): `Accept` takes none of the media types of the operation.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"
@@ -14014,7 +14197,7 @@
         }
       },
       "Conflict": {
-        "description": "The present state does not allow it. Read the state again, and decide again.",
+        "description": "The present state does not allow it. Read it again, and decide again.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"
@@ -14029,7 +14212,7 @@
         }
       },
       "ContentTooLarge": {
-        "description": "The body is over the limit that `detail` gives, or the files of the workspace are.",
+        "description": "- `/problems/too-large` (413): The body is over the limit in `detail`, or the files of the workspace are.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"
@@ -14044,7 +14227,7 @@
         }
       },
       "UnsupportedMediaType": {
-        "description": "The body is of another media type than the operation takes.",
+        "description": "- `/problems/unsupported-media-type` (415): Send `application/json`, or `application/octet-stream` to upload a file.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"
@@ -14059,7 +14242,7 @@
         }
       },
       "RangeNotSatisfiable": {
-        "description": "The file has no such part. `Content-Range` has its size.",
+        "description": "- `/problems/range-not-satisfiable` (416): `Content-Range` has the size of the file.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"
@@ -14074,7 +14257,7 @@
         }
       },
       "UnprocessableContent": {
-        "description": "Fields are not valid, and the problem names each one; or the `Idempotency-Key` was used for another request.",
+        "description": "- `/problems/validation-failed` (422): `violations` has each field that is wrong. First come wrong shapes, and then handles that find nothing.\n- `/problems/idempotency-key-reused` (422): Send this request with a key of its own.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"
@@ -14089,7 +14272,7 @@
         }
       },
       "TooManyRequests": {
-        "description": "Too many requests. Wait as many seconds as `Retry-After` says.",
+        "description": "- `/problems/rate-limited` (429): Wait `retryAfter` seconds and send it again.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"
@@ -14113,7 +14296,7 @@
         }
       },
       "InternalServerError": {
-        "description": "A fault in Topos. Send a write again with the same `Idempotency-Key`.",
+        "description": "- `/problems/internal` (500): Send it again, a write with the same `Idempotency-Key`.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"
@@ -14128,7 +14311,7 @@
         }
       },
       "ServiceUnavailable": {
-        "description": "Topos or its database is not there now. A write may be saved: send it again with the same `Idempotency-Key`.",
+        "description": "- `/problems/unavailable` (503): A restart, or the database is slow. A write may be saved: send it again with the same `Idempotency-Key`.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"

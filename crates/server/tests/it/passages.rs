@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
-use topos_api::{Found, MatchedIn, Method, SearchPage, SearchQuery, SimilarQuery};
+use topos_api::{MatchedIn, Method, SearchPage, SearchQuery, SearchResult, SimilarQuery};
 use topos_server::Model;
 use topos_server::store::search::{self, Meaning};
 
@@ -25,10 +25,10 @@ async fn comment(agent: &Agent, issue: &str, body: &str) -> String {
 
 async fn page(agent: &Agent, q: &str) -> SearchPage {
     let query = SearchQuery {
-        q: q.to_owned(),
+        query: q.to_owned(),
         ..SearchQuery::default()
     };
-    agent.send(Found::search(&query)).await.unwrap()
+    agent.send(SearchResult::search(&query)).await.unwrap()
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
@@ -51,7 +51,7 @@ async fn a_fact_deep_in_a_comment_is_found_by_its_meaning(owner: PgPool) {
     let found = &search(&agent, question).await[0];
     assert_eq!(
         (found.key.as_str(), found.matched_in),
-        (export.as_str(), MatchedIn::Meaning)
+        (export.as_str(), MatchedIn::Semantic)
     );
     assert_eq!(found.comment.map(|id| id.to_string()), Some(long.clone()));
     let snippet = found.snippet.as_deref().unwrap();
@@ -61,13 +61,13 @@ async fn a_fact_deep_in_a_comment_is_found_by_its_meaning(owner: PgPool) {
     );
 
     // A duplicate is like the issue, and not like something that was said about it.
-    let similar = Found::similar(&dark.as_str().into(), &SimilarQuery::default());
+    let similar = SearchResult::similar(&dark.as_str().into(), &SimilarQuery::default());
     let similar = agent.send(similar).await.unwrap().items;
     assert!(similar.iter().all(|found| found.comment.is_none()));
 
     let path = format!("/comments/{long}");
     agent.delete(&path).await.unwrap();
-    let comments = |found: Vec<Found>| found.into_iter().filter_map(|found| found.comment);
+    let comments = |found: Vec<SearchResult>| found.into_iter().filter_map(|found| found.comment);
     let mut left = comments(search(&agent, question).await);
     assert!(left.all(|id| id.to_string() != long));
     agent.post(&format!("{path}/restore"), Value::Null).await;
@@ -148,7 +148,7 @@ async fn a_create_lists_similar_issues_and_is_found_at_once(owner: PgPool) {
 
     let again = new("Login is broken once a password was reset", "White page.");
     let (head, passages) = (agent.head().await, count(&server, "passages").await);
-    let dry = create("?similar=true&dry_run=true", again.clone()).await;
+    let dry = create("?similar=true&dryRun=true", again.clone()).await;
     assert_eq!(dry["key"], "ENG-3");
     assert_eq!(dry["similar"][0]["key"], "ENG-1");
     assert_eq!(dry["similar"].as_array().unwrap().len(), 2);
@@ -182,7 +182,7 @@ async fn a_create_lists_similar_issues_and_is_found_at_once(owner: PgPool) {
 
     let wrong = json!({ "team": "ENG", "title": "x" });
     let wrong = agent.request(Method::Post, "/issues?similar=maybe", wrong);
-    assert_eq!(wrong.await.unwrap_err().errors[0].field, "similar");
+    assert_eq!(wrong.await.unwrap_err().violations[0].field, "similar");
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]

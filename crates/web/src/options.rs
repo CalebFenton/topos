@@ -152,7 +152,7 @@ impl Preferences {
 const LAYOUTS: [(Layout, &str); 2] = [(Layout::List, "List"), (Layout::Board, "Board")];
 const GROUPINGS: [(GroupBy, &str); 3] = [
     (GroupBy::Status, "Status"),
-    (GroupBy::Steps, "Workflow order"),
+    (GroupBy::Workflow, "Workflow order"),
     (GroupBy::None, "No grouping"),
 ];
 const SORTS: [(Sort, &str); 14] = [

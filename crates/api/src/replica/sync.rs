@@ -1,7 +1,7 @@
 use std::pin::pin;
 use std::time::Duration;
 
-use crate::{Client, ClientError, Code, IssueId, Request, SyncEvent, SyncPage};
+use crate::{Client, ClientError, IssueId, ProblemType, Request, SyncEvent, SyncPage};
 use futures_timer::Delay;
 use futures_util::future::{Either, select};
 use futures_util::{Stream, StreamExt as _};
@@ -114,8 +114,8 @@ async fn page(client: &Client, after: Option<IssueId>) -> Result<SyncPage, Link>
 async fn open(client: &Client, call: &Request) -> Result<reqwest::Response, Link> {
     match within(ANSWER, client.open(call)).await {
         Some(Ok(answer)) => Ok(answer),
-        Some(Err(ClientError::Refused(problem))) => Err(match problem.code {
-            Code::Unauthenticated | Code::Forbidden => Link::Refused(problem.detail),
+        Some(Err(ClientError::Refused(problem))) => Err(match problem.r#type {
+            ProblemType::Unauthenticated | ProblemType::Forbidden => Link::Refused(problem.detail),
             _ => Link::Outdated,
         }),
         Some(Err(ClientError::NoAnswer { .. })) | None => Err(Link::Lost),

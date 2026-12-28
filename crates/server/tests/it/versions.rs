@@ -7,11 +7,11 @@ use crate::world::{Agent, Server};
 /// Saves each of `texts` as the description of what is at `path`.
 async fn save_texts(agent: &Agent, path: &str, texts: &[&str]) {
     for text in texts {
-        let version = agent.get(path).await["description_version"].clone();
-        let new = json!({ "description": text, "description_version": version });
+        let version = agent.get(path).await["descriptionVersion"].clone();
+        let new = json!({ "description": text, "descriptionVersion": version });
         let saved = agent.patch(path, new).await.unwrap();
         assert_eq!(
-            saved["description_version"],
+            saved["descriptionVersion"],
             version.as_i64().unwrap() + 1,
             "{path}: every save moves the version"
         );

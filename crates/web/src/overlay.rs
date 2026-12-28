@@ -228,10 +228,7 @@ impl Commands {
             Command::NewIssue => self.show(Above::NewIssue(None)),
             Command::CopyBranch => self.copy_branch(),
             Command::SignOut => {
-                let sign_out = SignOut {
-                    everywhere: Some(false).into(),
-                };
-                let call = Account::sign_out(&sign_out);
+                let call = Account::sign_out(&SignOut::default());
                 self.workspace
                     .change_then(None, call, |()| platform::open("/"));
             }

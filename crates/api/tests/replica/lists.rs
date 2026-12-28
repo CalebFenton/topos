@@ -14,7 +14,7 @@ fn a_list_is_grouped_and_sorted() {
         "In Progress ENG-2 Todo ENG-1 ENG-4 Backlog ENG-5 Done ENG-3"
     );
     let steps = Listing {
-        group_by: GroupBy::Steps,
+        group_by: GroupBy::Workflow,
         sort: Sort::CreatedDown,
         ..Listing::default()
     };
@@ -204,7 +204,7 @@ fn a_list_survives_the_address() {
         for sort in [Sort::Priority, Sort::CreatedDown, Sort::Updated] {
             for (group_by, layout) in [
                 (GroupBy::Status, Layout::List),
-                (GroupBy::Steps, Layout::Board),
+                (GroupBy::Workflow, Layout::Board),
                 (GroupBy::None, Layout::List),
             ] {
                 let listing = Listing {

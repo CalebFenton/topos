@@ -63,15 +63,15 @@ fn an_operation_that_this_build_does_not_know_is_a_tool() {
     let done = json!({ "204": { "description": "Done." } });
     let lamp = json!([{ "name": "lamp", "in": "path", "required": true }]);
     document["paths"]["/api/v1/lamps/{lamp}"] = json!({
-        "put": { "operationId": "light_lamp", "security": token, "responses": done,
+        "put": { "operationId": "lightLamp", "security": token, "responses": done,
                  "parameters": lamp },
-        "post": { "operationId": "send_bytes", "security": token, "responses": done,
+        "post": { "operationId": "sendBytes", "security": token, "responses": done,
                   "parameters": lamp, "requestBody": bytes },
-        "get": { "operationId": "read_bytes", "security": token,
+        "get": { "operationId": "readBytes", "security": token,
                  "responses": { "200": bytes } },
-        "patch": { "operationId": "read_lines", "security": token,
+        "patch": { "operationId": "readLines", "security": token,
                    "responses": { "200": lines } },
-        "delete": { "operationId": "in_a_browser", "security": [{ "session": [] }],
+        "delete": { "operationId": "inABrowser", "security": [{ "session": [] }],
                     "responses": done },
     });
     let all = all(&document, &["agent"]);
@@ -81,7 +81,7 @@ fn an_operation_that_this_build_does_not_know_is_a_tool() {
     };
     let lamp = Map::from_iter([("lamp".to_owned(), json!("a/b"))]);
     assert_eq!(light.call(lamp.clone()).unwrap().path, "/lamps/a%2Fb");
-    assert!(read.schema["properties"]["save_to"].is_object());
+    assert!(read.schema["properties"]["saveTo"].is_object());
     assert_eq!(send.schema["required"], json!(["lamp", "path"]));
     assert_eq!(send.call(lamp.clone()).unwrap_err(), "`path` is missing.");
     let mut with_file = lamp;
@@ -107,21 +107,21 @@ fn a_caller_is_offered_what_the_document_allows_it() {
         let offered = offered(caller);
         let has = |name: &str| offered.iter().any(|known| known == name);
         let found = [
-            "get_issue",
-            "create_issue",
-            "follow_issue",
-            "create_invitations",
+            "getIssue",
+            "createIssue",
+            "followIssue",
+            "createInvitations",
         ]
         .map(has);
         assert_eq!(found, expected, "{caller:?}");
-        assert!(!has("create_token"), "{caller:?}: only a browser can");
+        assert!(!has("createToken"), "{caller:?}: only a browser can");
     }
 }
 
 #[test]
 fn a_missing_part_of_the_path_is_named() {
     let all = operations();
-    let read = all.iter().find(|o| o.name == "get_issue").unwrap();
+    let read = all.iter().find(|o| o.name == "getIssue").unwrap();
     assert_eq!(read.call(Map::new()).unwrap_err(), "`issue` is missing.");
 }
 
@@ -140,21 +140,21 @@ fn a_command_line_says_what_json_says() {
         ("title", "404"),
         ("assignee", "null"),
         ("estimate", "3"),
-        ("add_labels", "bug"),
-        ("add_labels", "true"),
-        ("remove_labels", r#"["a b", "c"]"#),
+        ("addLabels", "bug"),
+        ("addLabels", "true"),
+        ("removeLabels", r#"["a b", "c"]"#),
         ("expect", r#"{"assignee": "ann"}"#),
         ("no_such_field", "x"),
     ];
     assert_eq!(
-        arguments("update_issue", &edit),
+        arguments("updateIssue", &edit),
         json!({ "issue": "ENG-1", "title": "404", "assignee": null, "estimate": 3,
-                "add_labels": ["bug", "true"], "remove_labels": ["a b", "c"],
+                "addLabels": ["bug", "true"], "removeLabels": ["a b", "c"],
                 "expect": { "assignee": "ann" }, "no_such_field": "x" })
     );
     let status = [("team", "ENG"), ("name", "null"), ("review", "true")];
     assert_eq!(
-        arguments("create_status", &status),
+        arguments("createStatus", &status),
         json!({ "team": "ENG", "name": "null", "review": true })
     );
 }

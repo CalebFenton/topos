@@ -20,7 +20,6 @@ mod filter_box;
 mod find;
 mod github;
 mod header;
-mod history;
 mod icons;
 mod inbox;
 mod issue_link;

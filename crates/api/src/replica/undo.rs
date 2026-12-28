@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 
 use super::{Edit, Replica, What};
 
-const PLACE: &str = "rank_after";
+const PLACE: &str = "rankAfter";
 
 const KEPT: usize = 100;
 
@@ -71,7 +71,7 @@ impl Replica {
     }
 
     /// Predecessor issue ID (or `null` if first) for each row before a rank move,
-    /// used as `rank_after` on undo.
+    /// used as `rankAfter` on undo.
     pub(crate) fn places(&self, patch: &IssuePatch, rows: &[IssueRow]) -> Vec<Option<Value>> {
         if !matches!(patch.place(), Ok(Some(_))) {
             return vec![None; rows.len()];
@@ -94,7 +94,7 @@ impl Replica {
         };
         // A description has its own history.
         fields.remove("description");
-        fields.remove("description_version");
+        fields.remove("descriptionVersion");
         Some(fields)
     }
 
@@ -165,7 +165,7 @@ impl Replica {
 /// Maps a patch field to every issue field it can modify (including cascaded resets).
 fn fields_of(name: &str) -> impl Iterator<Item = &str> + Clone {
     let (name, with_it): (_, &[&str]) = match name {
-        "add_labels" | "remove_labels" => ("labels", &[]),
+        "addLabels" | "removeLabels" => ("labels", &[]),
         "project" => (name, &["milestone"]),
         "team" => (name, &["status", "cycle"]),
         _ => (name, &[]),

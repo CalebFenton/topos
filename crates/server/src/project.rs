@@ -16,7 +16,7 @@ pub fn routes() -> OpenApiRouter<App> {
 }
 
 /// List projects by name.
-#[utoipa::path(get, path = "/projects", operation_id = "list_projects", tag = "projects",
+#[utoipa::path(get, path = "/projects", operation_id = "listProjects", tag = "projects",
     responses((status = 200, body = Page<Project>)))]
 async fn list(read: Read<Nothing>) -> HandlerResult {
     read.leaving_out(Project::ONLY_ALONE)
@@ -25,9 +25,9 @@ async fn list(read: Read<Nothing>) -> HandlerResult {
 }
 
 /// Create a project.
-#[utoipa::path(post, path = "/projects", operation_id = "create_project", tag = "projects",
+#[utoipa::path(post, path = "/projects", operation_id = "createProject", tag = "projects",
     request_body = NewProject,
-    extensions(("x-topos-conflicts" = json!(["name_taken", "id_taken"]))),
+    extensions(("x-problem-types" = json!(["name-taken", "id-taken"]))),
     responses((status = 201, body = Project)))]
 async fn create(write: Write<NewProject>) -> HandlerResult {
     write
@@ -36,7 +36,7 @@ async fn create(write: Write<NewProject>) -> HandlerResult {
 }
 
 /// Get a project with its description and milestones.
-#[utoipa::path(get, path = "/projects/{project}", operation_id = "get_project", tag = "projects",
+#[utoipa::path(get, path = "/projects/{project}", operation_id = "getProject", tag = "projects",
     responses((status = 200, body = Project)))]
 async fn get(Path(project): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| project::get(tx, &project).await)
@@ -44,9 +44,9 @@ async fn get(Path(project): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
 }
 
 /// Update the specified fields on a project.
-#[utoipa::path(patch, path = "/projects/{project}", operation_id = "update_project",
+#[utoipa::path(patch, path = "/projects/{project}", operation_id = "updateProject",
     tag = "projects", request_body = ProjectPatch,
-    extensions(("x-topos-conflicts" = json!(["name_taken", "value_changed", "description_changed", "edit_mismatch", "project_in_use"]))),
+    extensions(("x-problem-types" = json!(["name-taken", "value-changed", "description-changed", "edit-mismatch", "project-in-use"]))),
     responses((status = 200, body = Project)))]
 async fn update(Path(project): Path<Ref>, write: Write<ProjectPatch>) -> HandlerResult {
     write
@@ -58,9 +58,9 @@ async fn update(Path(project): Path<Ref>, write: Write<ProjectPatch>) -> Handler
 ///
 /// Trashed issues do not block deletion and are detached from the project. To hide
 /// a finished project with issues, set its status to `completed` or `canceled`.
-#[utoipa::path(delete, path = "/projects/{project}", operation_id = "delete_project",
+#[utoipa::path(delete, path = "/projects/{project}", operation_id = "deleteProject",
     tag = "projects",
-    extensions(("x-topos-conflicts" = json!(["project_in_use"]))),
+    extensions(("x-problem-types" = json!(["project-in-use"]))),
     responses((status = 204)))]
 async fn delete(Path(project): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
     write
@@ -70,7 +70,7 @@ async fn delete(Path(project): Path<Ref>, write: Write<Nothing>) -> HandlerResul
 
 /// List previous description versions of a project, newest first (retained until deletion).
 #[utoipa::path(get, path = "/projects/{project}/description-versions",
-    operation_id = "list_project_description_versions", tag = "projects",
+    operation_id = "listProjectDescriptionVersions", tag = "projects",
     responses((status = 200, body = Page<DescriptionVersion>)))]
 async fn versions(Path(project): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
     read.leaving_out(DescriptionVersion::ONLY_ALONE)
@@ -80,7 +80,7 @@ async fn versions(Path(project): Path<Ref>, read: Read<Nothing>) -> HandlerResul
 
 /// Get one description version of a project; the present one says who wrote it.
 #[utoipa::path(get, path = "/projects/{project}/description-versions/{version}",
-    operation_id = "get_project_description_version", tag = "projects",
+    operation_id = "getProjectDescriptionVersion", tag = "projects",
     responses((status = 200, body = DescriptionVersion)))]
 async fn version(Path((project, version)): Path<(Ref, Ref)>, read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| project::version(tx, &project, &version).await)

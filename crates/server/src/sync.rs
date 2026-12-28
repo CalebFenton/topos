@@ -22,7 +22,7 @@ pub fn routes() -> OpenApiRouter<App> {
 }
 
 /// Return one page of workspace rows for initial sync.
-#[utoipa::path(get, path = "/sync/rows", operation_id = "sync_rows", tag = "sync",
+#[utoipa::path(get, path = "/sync/rows", operation_id = "syncRows", tag = "sync",
     params(SyncPageQuery), responses((status = 200, description = "A `SyncPage`")))]
 async fn rows(read: Read<SyncPageQuery>) -> HandlerResult {
     read.run(async |tx, query| sync::page(tx, query.after).await)
@@ -36,7 +36,7 @@ const PAUSE: Duration = Duration::from_millis(200);
 ///
 /// Emits a keepalive line at least every 15 seconds (`ChangeSubscription::wait`) so both sides
 /// detect dead connections.
-#[utoipa::path(get, path = "/sync/stream", operation_id = "sync_stream", tag = "sync",
+#[utoipa::path(get, path = "/sync/stream", operation_id = "syncStream", tag = "sync",
     params(SyncStreamQuery), responses((status = 200, description = "A `SyncEvent` per line")))]
 async fn follow(mut read: Read<SyncStreamQuery>) -> Result<Response, ApiError> {
     let subscription = read.subscribe();

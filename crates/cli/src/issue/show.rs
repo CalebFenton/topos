@@ -1,7 +1,8 @@
 //! An issue as text.
 
 use topos_api::{
-    Change, DescriptionVersion, Found, Issue, IssueContext, Issues, NearIssue, Op, SubIssues,
+    Change, DescriptionVersion, Issue, IssueContext, Issues, Op, RelatedIssue, SearchResult,
+    SubIssues,
 };
 
 use crate::change::trail;
@@ -17,7 +18,7 @@ impl Text for Issue {
         };
         let trash = self.trashed_at.map_or("", |_| "  (in the trash)");
         let similar = self.similar.iter().map(|found| {
-            let Found {
+            let SearchResult {
                 key, status, title, ..
             } = found;
             format!("\n  {key}  {status}  {title}")
@@ -85,7 +86,7 @@ pub fn whole(context: &IssueContext, history: &[Change]) -> String {
     if let Some(text) = &issue.description {
         let version = issue.description_version;
         let edit = history.iter().rev().find(|change| {
-            let to = change.changed.get("description_version");
+            let to = change.changed.get("descriptionVersion");
             let is_this = to.is_some_and(|to| to["to"] == version);
             change.id == issue.id.0 && change.op == Op::Update && is_this
         });
@@ -105,7 +106,7 @@ pub fn whole(context: &IssueContext, history: &[Change]) -> String {
     lines.join("\n")
 }
 
-impl Text for NearIssue {
+impl Text for RelatedIssue {
     fn text(&self) -> String {
         let how = serde_json::json!(self.r#type);
         let how = how.as_str().unwrap_or_default().replace('_', " ");

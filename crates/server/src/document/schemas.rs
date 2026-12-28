@@ -3,10 +3,10 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
-use topos_api::{CommentVersion, DescriptionVersion, Issue, Problem, Project, Team};
+use topos_api::{CommentVersion, DescriptionVersion, Issue, Problem, ProblemType, Project, Team};
 use utoipa::{PartialSchema as _, ToSchema as _};
 
-use super::components::reference;
+use super::components::{catalog, reference};
 use super::operations;
 
 /// The fields that a list leaves out unless `fields` names them.
@@ -23,6 +23,27 @@ pub fn add_problem(components: &mut Value) {
     Problem::schemas(&mut schemas);
     for (name, schema) in schemas {
         components[name] = json!(schema);
+    }
+    let about = components["ProblemType"]["description"].as_str();
+    let about = about.unwrap_or_default();
+    // `utoipa` does not read the names that the macro of the catalog gives the variants.
+    components["ProblemType"] = json!({
+        "type": "string",
+        "enum": ProblemType::ALL,
+        "description": format!("{about}\n\n{}", catalog(|_| true)),
+    });
+}
+
+/// An open enum reads a word that it does not know as `Unknown`. A server never sends that.
+pub fn hide_unknown(components: &mut Value) {
+    for schema in components
+        .as_object_mut()
+        .into_iter()
+        .flat_map(Map::values_mut)
+    {
+        if let Some(words) = schema.get_mut("enum").and_then(Value::as_array_mut) {
+            words.retain(|word| word != "unknown");
+        }
     }
 }
 

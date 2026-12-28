@@ -1,10 +1,11 @@
 use dioxus::prelude::*;
 use jiff::{Timestamp, ToSpan as _};
-use topos_api::{Actor, Change, Comment, CommentId, File, FileId, IssueId, ObjectKind, Op, Ref};
+use topos_api::{
+    Actor, Change, Comment, CommentId, File, FileId, IssueId, ObjectKind, Op, Phrase, Ref, phrases,
+};
 
 use crate::comment::{CommentBox, CommentItem, element};
 use crate::details::Details;
-use crate::history::{Phrase, phrases};
 use crate::markdown::Markdown;
 use crate::options::{Preferences, Switch};
 use crate::platform;
@@ -271,10 +272,10 @@ mod tests {
     fn comment(at: &str) -> Comment {
         let comment = json!({
             "id": "0193a7c2-5b1e-7d3a-9f44-2b6c1e8a7f10", "issue": "ENG-1", "body": "x",
-            "version": 1, "created_by": { "user": "ann", "agent": false, "client": "web" },
-            "created_at": format!("2026-12-22T{at}:00Z"),
-            "updated_at": format!("2026-12-22T{at}:00Z"),
-            "mentions": [], "edited_by": null, "trashed_at": null,
+            "version": 1, "createdBy": { "user": "ann", "agent": false, "client": "web" },
+            "createdAt": format!("2026-12-22T{at}:00Z"),
+            "updatedAt": format!("2026-12-22T{at}:00Z"),
+            "mentions": [], "editedBy": null, "trashedAt": null,
         });
         serde_json::from_value(comment).unwrap()
     }
@@ -308,13 +309,13 @@ mod tests {
             change
         };
         let history = [
-            change("10:00", "ann", "description_version"),
-            change("10:01", "ann", "description_version"),
+            change("10:00", "ann", "descriptionVersion"),
+            change("10:01", "ann", "descriptionVersion"),
             renamed("10:02", "a", "b"),
             renamed("10:03", "b", "c"),
             renamed("10:04", "c", "a"),
-            change("10:05", "ann", "description_version"),
-            change("10:30", "ann", "description_version"),
+            change("10:05", "ann", "descriptionVersion"),
+            change("10:30", "ann", "descriptionVersion"),
         ];
         let entries = entries(IssueId(history[0].id), &[], &history);
         let lines: Vec<_> = entries
@@ -340,7 +341,7 @@ mod tests {
                 "actor": { "user": "ann", "agent": true, "client": "claude" },
                 "id": format!("0193a7c2-5b1e-7d3a-9f44-2b6c1e8a7f{id:02}"),
                 "handle": "a.png", "issue": "ENG-1",
-                "changed": { "trashed_at": { "from": 1, "to": 2 } },
+                "changed": { "trashedAt": { "from": 1, "to": 2 } },
             });
             serde_json::from_value::<Change>(change).unwrap()
         };

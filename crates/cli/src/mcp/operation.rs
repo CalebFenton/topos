@@ -4,13 +4,13 @@
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
-use topos_api::{Answer, Call, Client, ClientError, Code, Method, Problem};
+use topos_api::{Answer, Call, Client, ClientError, Method, Problem, ProblemType};
 
 use crate::topos::same_command;
 
 /// Operations that receive an automatic deterministic idempotency key so
 /// identical retries within a day do not create duplicates.
-const ONCE: [&str; 2] = ["create_issue", "create_issues"];
+const ONCE: [&str; 2] = ["createIssue", "createIssues"];
 
 const BYTES: &str = "application/octet-stream";
 
@@ -147,7 +147,7 @@ impl Operation {
         if gives_file {
             let about = "Where to save the file on this machine. Without it, a file that is \
                          text is the answer.";
-            properties.insert("save_to".to_owned(), a_path(about));
+            properties.insert("saveTo".to_owned(), a_path(about));
         }
         let schema = json!({ "type": "object", "properties": properties, "required": required });
         let Value::Object(schema) = schema else {
@@ -192,7 +192,7 @@ impl Operation {
         let fields = fields
             .into_iter()
             .flatten()
-            .filter(|(name, _)| *name != "dry_run");
+            .filter(|(name, _)| *name != "dryRun");
         for (name, schema) in fields {
             let needed = self.schema["required"].as_array();
             let needed = needed.is_some_and(|needed| needed.contains(&json!(name)));
@@ -268,8 +268,9 @@ impl Operation {
         mut arguments: Map<String, Value>,
         key: Option<String>,
     ) -> Result<Answered, ClientError> {
-        let refuse = |why| ClientError::Refused(Problem::new(Code::MalformedRequest, why));
-        let save_to = arguments.remove("save_to").filter(|_| self.gives_file);
+        let refuse =
+            |why| ClientError::Refused(Problem::new(ProblemType::MalformedRequest, why).into());
+        let save_to = arguments.remove("saveTo").filter(|_| self.gives_file);
         let mut call = self.call(arguments).map_err(refuse)?;
         let once = || ONCE.contains(&self.name.as_str());
         call.key = key.or_else(|| once().then(|| same_command(&call, [])));
@@ -282,8 +283,8 @@ impl Operation {
     }
 
     pub fn guessed(error: &ClientError) -> bool {
-        let codes = [Code::ValidationFailed, Code::MalformedRequest];
-        matches!(error, ClientError::Refused(problem) if codes.contains(&problem.code))
+        let codes = [ProblemType::ValidationFailed, ProblemType::MalformedRequest];
+        matches!(error, ClientError::Refused(problem) if codes.contains(&problem.r#type))
     }
 
     /// Builds a `Call` from flat arguments, forwarding unknown fields so the
@@ -328,7 +329,7 @@ impl Operation {
     }
 
     pub fn can_be_dry(&self) -> bool {
-        self.in_query.iter().any(|name| name == "dry_run")
+        self.in_query.iter().any(|name| name == "dryRun")
     }
 
     /// Whether it can answer with the issues that are like the one it writes.

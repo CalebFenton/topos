@@ -2,7 +2,7 @@
 //! person judges them by their titles; no score decides.
 
 use dioxus::prelude::*;
-use topos_api::{Found, IssueId, Ref, RelationType, SearchQuery, SimilarQuery};
+use topos_api::{IssueId, Ref, RelationType, SearchQuery, SearchResult, SimilarQuery};
 
 use crate::issue_link::IssueItem;
 use crate::overlay::{Above, Commands};
@@ -17,7 +17,7 @@ pub fn draft_query(title: &str, markdown: &str) -> Option<SearchQuery> {
     let title = searchable(title)?;
     let start: String = markdown.chars().take(START).collect();
     Some(SearchQuery {
-        q: searchable(&format!("{title}\n{start}"))?,
+        query: searchable(&format!("{title}\n{start}"))?,
         limit: Some(5),
         ..SearchQuery::default()
     })
@@ -68,7 +68,7 @@ pub fn SimilarIssues(issue: IssueId) -> Element {
             limit: Some(ASKED),
             ..SimilarQuery::default()
         };
-        let call = Found::similar(&Ref::from(issue.to_string()), &query);
+        let call = SearchResult::similar(&Ref::from(issue.to_string()), &query);
         let found = workspace.read(call).await;
         // An offer that nobody asked for: without an answer there is none.
         found.map_or_default(|page| page.items)
@@ -136,13 +136,13 @@ mod tests {
 
     #[test]
     fn a_draft_is_searched_for_once_its_title_says_something() {
-        let q = |title: &str, markdown: &str| Some(draft_query(title, markdown)?.q);
+        let q = |title: &str, markdown: &str| Some(draft_query(title, markdown)?.query);
         assert_eq!(q(" ab ", "A long description"), None);
         assert_eq!(q(" żół ", "").as_deref(), Some("żół"));
         assert_eq!(q("Login", "It fails").as_deref(), Some("Login\nIt fails"));
         let long = q("Login", &"ż".repeat(5_000)).unwrap();
         assert_eq!(long.chars().count(), "Login\n".len() + START);
         let title = q(&"ż".repeat(5_000), "x").unwrap();
-        assert_eq!(title.chars().count(), Found::LONGEST);
+        assert_eq!(title.chars().count(), SearchResult::LONGEST);
     }
 }

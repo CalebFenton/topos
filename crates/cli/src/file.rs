@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
-use topos_api::{Client, ClientError, Code, File, FileName, Problem, Ref, Request};
+use topos_api::{Client, ClientError, File, FileName, Problem, ProblemType, Ref, Request};
 use uuid::Uuid;
 
 use crate::failure::Failure;
@@ -192,11 +192,12 @@ pub async fn fetch(
     save_to: Option<&Path>,
 ) -> Result<String, ClientError> {
     let mut answer = client.open(call).await?;
-    let refuse = |why: String| ClientError::Refused(Problem::new(Code::MalformedRequest, why));
+    let refuse =
+        |why: String| ClientError::Refused(Problem::new(ProblemType::MalformedRequest, why).into());
     let Some(path) = save_to else {
         let kind = answer.headers().get("content-type");
         if !kind.is_some_and(|kind| kind.as_bytes().starts_with(b"text/plain")) {
-            let why = "This file is no text. Say where to save it: -o PATH, or `save_to`.";
+            let why = "This file is no text. Say where to save it: -o PATH, or `saveTo`.";
             return Err(refuse(why.to_owned()));
         }
         return answer.text().await.map_err(|error| broke_off(&error));

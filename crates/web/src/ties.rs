@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 use topos_api::{
-    Issue, IssueId, IssuePatch, Link as WebLink, LinkUrl, MergeIssue, PutLink, RelationType,
+    Issue, IssueId, IssuePatch, Link as WebLink, LinkUrl, MergeIssue, NewLink, RelationType,
 };
 
 use crate::chooser::{At, Choice, Chooser, matching};
@@ -192,8 +192,8 @@ pub fn Links(issue: IssueId, details: Details, adding: Signal<bool>) -> Element 
                     onclose: move |()| adding.set(false),
                     onadd: move |url| {
                         adding.set(false);
-                        let link = PutLink { url, title: None.into() };
-                        let call = WebLink::put(&issue.to_string().into(), &link);
+                        let link = NewLink { url, title: None.into() };
+                        let call = WebLink::create(&issue.to_string().into(), &link);
                         workspace.change(Some(issue), call);
                     },
                 }
@@ -205,14 +205,12 @@ pub fn Links(issue: IssueId, details: Details, adding: Signal<bool>) -> Element 
 #[component]
 fn WebItem(issue: IssueId, link: WebLink) -> Element {
     let workspace: Workspace = use_context();
-    let remove = move |url: &str| {
-        if let Ok(url) = url.parse::<LinkUrl>() {
-            let call = WebLink::delete(&issue.to_string().into(), url);
-            workspace.change(Some(issue), call);
-        }
+    let id = link.id;
+    let remove = move |_| {
+        let call = WebLink::delete(&id.to_string().into());
+        workspace.change(Some(issue), call);
     };
     let shown = link.title.clone().unwrap_or_else(|| link.url.clone());
-    let url = link.url.clone();
     rsx! {
         li { class: "web",
             a {
@@ -229,7 +227,7 @@ fn WebItem(issue: IssueId, link: WebLink) -> Element {
                 Who { actor: link.created_by }
                 When { at: link.created_at }
             }
-            button { class: "quiet", onclick: move |_| remove(&url), "Remove" }
+            button { class: "quiet", onclick: remove, "Remove" }
         }
     }
 }

@@ -3,6 +3,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+mod phrase;
+
+pub use phrase::{Phrase, phrases};
+
 use crate::problem::open_enum;
 use crate::{Actor, Call, Ref};
 
@@ -56,6 +60,7 @@ open_enum!(ObjectKind {
 });
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Changes {
     pub items: Vec<Change>,

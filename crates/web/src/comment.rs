@@ -2,8 +2,8 @@ use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
 use topos_api::{
-    ClientError, Code, Comment, CommentBody, CommentId, CommentPatch, Expect, IssueId, NewComment,
-    Reason, Ref, Role,
+    ClientError, Comment, CommentBody, CommentId, CommentPatch, Expect, IssueId, NewComment,
+    ProblemType, Ref, Role,
 };
 
 use crate::call::{Calls, Failure, use_calls};
@@ -196,7 +196,7 @@ async fn save(
             details.take_comment(saved);
             Ok(())
         }
-        Err(ClientError::Refused(problem)) if problem.reason == Some(Reason::ValueChanged) => {
+        Err(ClientError::Refused(problem)) if problem.r#type == ProblemType::ValueChanged => {
             if let Ok(newer) = workspace.read(Comment::get(&named)).await {
                 details.take_comment(newer);
             }
@@ -251,7 +251,9 @@ pub fn CommentBox(issue: IssueId, details: Details) -> Element {
                 sent += 1;
                 platform::focus(PAGE);
             }
-            Err(ClientError::Refused(problem)) if problem.code == Code::IdempotencyKeyReused => {
+            Err(ClientError::Refused(problem))
+                if problem.r#type == ProblemType::IdempotencyKeyReused =>
+            {
                 let why = "Comment was already posted without your latest edits. Edit the \
                            posted comment and discard this draft.";
                 calls.fail(why.to_owned());

@@ -1,7 +1,10 @@
+//! What a change did, in words: for the trail of an issue in the browser and in `toposctl`.
+
 use std::fmt;
 
+use super::{Change, ObjectKind, Op};
+use crate::IssueId;
 use serde_json::Value;
-use topos_api::{Change, IssueId, ObjectKind, Op};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phrase {
@@ -97,7 +100,7 @@ fn sentences(change: &Change) -> Vec<String> {
             vec![format!("removed link {}", side(change, "from", "url"))]
         }
         (ObjectKind::Link, Op::Update) => {
-            let state = change.changed.get("pull_request");
+            let state = change.changed.get("pullRequest");
             state
                 .map(|state| pulled(&state["from"], &state["to"]))
                 .into_iter()
@@ -155,9 +158,9 @@ fn said(field: &str, from: &Value, to: &Value) -> Vec<String> {
     let (came, went) = match field {
         "labels" => ("added label", "removed label"),
         "blocks" => ("marked as blocking", "removed blocking"),
-        "blocked_by" => ("marked as blocked by", "removed blocker"),
+        "blockedBy" => ("marked as blocked by", "removed blocker"),
         "related" => ("linked related issue", "unlinked related issue"),
-        "duplicated_by" => ("marked duplicate", "removed duplicate"),
+        "duplicatedBy" => ("marked duplicate", "removed duplicate"),
         _ => return phrase(field, from, to).into_iter().collect(),
     };
     let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
@@ -180,8 +183,8 @@ fn phrase(field: &str, from: &Value, to: &Value) -> Option<String> {
     let (old, new) = (words(from), words(to));
     Some(match field {
         // Derived from status or team, or internal rank numbers with no user-facing meaning.
-        "category" | "started_at" | "completed_at" | "canceled_at" | "key" | "rank" => return None,
-        "description_version" => "updated description".to_owned(),
+        "category" | "startedAt" | "completedAt" | "canceledAt" | "key" | "rank" => return None,
+        "descriptionVersion" => "updated description".to_owned(),
         "read" if to.is_null() => "cleared read mark".to_owned(),
         // Suppressed because the edit that invalidated the read mark is logged alongside it.
         "read" if to["current"] == false => return None,
@@ -191,12 +194,12 @@ fn phrase(field: &str, from: &Value, to: &Value) -> Option<String> {
         "assignee" if to.is_null() => format!("unassigned {old}"),
         "assignee" => format!("assigned to {new}"),
         "priority" => format!("changed priority from {old} to {new}"),
-        "duplicate_of" if to.is_null() => format!("removed duplicate of {old}"),
-        "duplicate_of" => format!("marked as duplicate of {new}"),
+        "duplicateOf" if to.is_null() => format!("removed duplicate of {old}"),
+        "duplicateOf" => format!("marked as duplicate of {new}"),
         "parent" if to.is_null() => format!("removed parent {old}"),
         "parent" => format!("set parent to {new}"),
         field => {
-            let field = field.replace('_', " ");
+            let field = spaced(field);
             match (from.is_null(), to.is_null()) {
                 (_, true) => format!("cleared {field} ({old})"),
                 (true, false) => format!("set {field} to {new}"),
@@ -204,6 +207,18 @@ fn phrase(field: &str, from: &Value, to: &Value) -> Option<String> {
             }
         }
     })
+}
+
+/// `dueDate` as `due date`.
+fn spaced(field: &str) -> String {
+    let mut spaced = String::with_capacity(field.len() + 2);
+    for letter in field.chars() {
+        if letter.is_ascii_uppercase() {
+            spaced.push(' ');
+        }
+        spaced.push(letter.to_ascii_lowercase());
+    }
+    spaced
 }
 
 fn words(value: &Value) -> String {
@@ -270,7 +285,7 @@ mod tests {
         };
         let version = json!({ "version": { "from": 1, "to": 2 } });
         let moved = json!({ "issue": { "from": "ENG-2", "to": "ENG-1" } });
-        let trashed = json!({ "trashed_at": { "from": null, "to": "2026-12-22T12:00:00Z" } });
+        let trashed = json!({ "trashedAt": { "from": null, "to": "2026-12-22T12:00:00Z" } });
         let none = || json!(null);
         assert_eq!(read("comment", "update", none(), version), "edited comment");
         assert_eq!(read("comment", "update", none(), moved), "");
@@ -308,7 +323,7 @@ mod tests {
         let done = json!({
             "status": { "from": "Todo", "to": "Done" },
             "category": { "from": "unstarted", "to": "completed" },
-            "completed_at": { "from": null, "to": "2026-12-22T12:00:00Z" },
+            "completedAt": { "from": null, "to": "2026-12-22T12:00:00Z" },
             "assignee": { "from": null, "to": "ben" },
         });
         assert_eq!(
@@ -326,7 +341,7 @@ mod tests {
             read("update", &labels),
             "added label web, ui, removed label old"
         );
-        let first = json!({ "blocked_by": { "from": null, "to": ["OPS-7"] } });
+        let first = json!({ "blockedBy": { "from": null, "to": ["OPS-7"] } });
         assert_eq!(read("update", &first), "marked as blocked by OPS-7");
     }
 

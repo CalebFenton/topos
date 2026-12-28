@@ -3,7 +3,7 @@ use jiff::Timestamp;
 use topos_api::replica::ask;
 use topos_api::{
     Actor, Answer, Client, ClientError, Issue, IssueId, IssuePatch, Markdown as Written, Problem,
-    Project, ProjectId, ProjectPatch, Reason, Ref,
+    ProblemType, Project, ProjectId, ProjectPatch, Ref,
 };
 
 use crate::attach::{AttachButton, Attaching, use_attaching};
@@ -336,7 +336,7 @@ async fn save(client: Client, of: Of, text: Text) -> Result<Text, Unsaved> {
         .await
         .map_err(|error| match error {
             ClientError::Refused(problem) => {
-                let is_overtaken = problem.reason == Some(Reason::DescriptionChanged);
+                let is_overtaken = problem.r#type == ProblemType::DescriptionChanged;
                 match newer_text(&problem).filter(|_| is_overtaken) {
                     Some(newer) => Unsaved::Overtaken(newer),
                     None => Unsaved::Refused(problem.to_string()),
@@ -347,8 +347,8 @@ async fn save(client: Client, of: Of, text: Text) -> Result<Text, Unsaved> {
 }
 
 fn newer_text(problem: &Problem) -> Option<Text> {
-    let current = problem.more.get("current")?;
-    let version = current.get("description_version")?.as_i64()?;
+    let current = problem.current.as_ref()?;
+    let version = current.get("descriptionVersion")?.as_i64()?;
     let text = current.get("description")?;
     Some(Text {
         markdown: text.as_str().unwrap_or_default().to_owned(),

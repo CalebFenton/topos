@@ -30,7 +30,7 @@ TOPOS_DATABASE_URL=postgres://topos_app:topos@$at/topos_size TOPOS_LISTEN=127.0.
   "$bin/topos-server" serve >/dev/null &
 server=$!
 trap 'kill $server; rm -rf target/size-files' EXIT
-until curl -fsS --output /dev/null "http://127.0.0.1:$port/readyz"; do
+until curl -fsS --output /dev/null "http://127.0.0.1:$port/ready"; do
   kill -0 $server
   sleep 0.1
 done
@@ -55,7 +55,7 @@ all_read() {
   done
 }
 all_read
-api PUT /github
+api PUT /integrations/github
 secret=$(sized 'select secret from github_connections')
 psql -d topos_size <e2e/many.sql >/dev/null
 psql -d topos_size >/dev/null <<'END'
@@ -117,15 +117,21 @@ END
 # Reference scale: ~300 blocks for workspace metadata, ~2,600 for 100,000
 # issues, so 500 distinguishes an indexed lookup from a full-table scan.
 requests() { # ROUND, 1 or 2
-  local key other head file comment
+  local key other open head file comment link
   # Pick an issue divisible by 60 (has label, link, relation, and file), plus a neighbor.
   key=$(sized "select t.key || '-' || i.number from issues i join teams t on t.id = i.team_id
     where i.number % 60 = 0 order by i.number offset $1 limit 1")
   other=$(sized "select t.key || '-' || i.number from issues i join teams t on t.id = i.team_id
     where i.number % 60 = 7 order by i.number offset $1 limit 1")
+  # One that a claim takes: nobody works on it, and no request before it changes it.
+  open=$(sized "select t.key || '-' || i.number from issues i join teams t on t.id = i.team_id
+    join statuses s on s.id = i.status_id
+    where i.number % 60 not in (0, 7) and i.assignee_id is null and s.category in ('backlog', 'unstarted')
+    order by i.number offset $1 limit 1")
   head=$(sized 'select seq from workspaces')
   file=$(sized "select id from files order by id offset $1 limit 1")
   comment=$(sized "select id from comments order by id offset $1 limit 1")
+  link=$(sized "select id from links order by id offset $1 limit 1")
   grep -v '^#' <<END
 500 GET /me
 500 GET /teams
@@ -148,25 +154,28 @@ requests() { # ROUND, 1 or 2
 8000 GET /issues?filter=blocking:yes
 # A search compares the bits of every passage, by design, and then the vectors
 # of the nearest 800. The first word is in every eighth issue.
-30000 GET /search?q=retry
-20000 GET /search?q=retry&filter=category:unstarted
-20000 GET /search?q=the+login+fails+on+a+slow+network+after+a+deploy
+30000 GET /search?query=retry
+20000 GET /search?query=retry&filter=category:unstarted
+20000 GET /search?query=the+login+fails+on+a+slow+network+after+a+deploy
 20000 GET /issues/$key/similar
 20000 GET /issues/$key/similar?filter=category:unstarted
 500 GET /issues/$key
 500 GET /issues/$key/context
 500 GET /issues/$key/comments
 500 GET /issues/$key/links
+500 GET /links/$link
 500 GET /issues/$key/description-versions
 500 GET /notifications
-500 PUT /issues/$key/follow
+500 GET /notifications?unread=true
+500 PUT /issues/$key/subscription
 500 PATCH /notifications {"read": true, "issues": ["$key"]}
 500 GET /changes?after=$((head - 50))
 500 GET /changes?after=$((head - 50))&issue=$key
 500 GET /changes?after=$((head - 50))&team=ENG
 500 POST /issues {"team": "ENG", "title": "Written at size $1", "description": "One text."}
 20000 POST /issues?similar=true {"team": "ENG", "title": "Checked at size $1", "description": "One text."}
-500 PATCH /issues/$key {"status": "Done", "priority": "high", "add_labels": ["label 1$1"]}
+500 POST /issues/$open/claim
+500 PATCH /issues/$key {"status": "Done", "priority": "high", "addLabels": ["label 1$1"]}
 500 PATCH /issues/$key {"description": "A first text."}
 500 POST /issues/$key/comments {"body": "Seen at size, @size."}
 500 POST /files?name=size.log One line.
@@ -178,8 +187,8 @@ requests() { # ROUND, 1 or 2
 500 GET /comments/$comment/versions
 500 DELETE /comments/$comment
 500 POST /comments/$comment/restore
-500 PUT /issues/$key/links {"url": "https://example.com/size"}
-500 POST /github/size {"pull_request": {"id": $1, "html_url": "https://github.com/acme/api/pull/$1", "number": $1, "title": "$key: At size", "state": "open", "updated_at": "2026-12-22T12:00:00Z", "head": {"ref": "size"}, "base": {"ref": "main"}}}
+500 POST /issues/$key/links {"url": "https://example.com/size"}
+500 POST /webhooks/github/size {"pull_request": {"id": $1, "html_url": "https://github.com/acme/api/pull/$1", "number": $1, "title": "$key: At size", "state": "open", "updated_at": "2026-12-22T12:00:00Z", "head": {"ref": "size"}, "base": {"ref": "main"}}}
 500 PUT /issues/$key/relations/related/$other
 500 PATCH /issues/batch {"issues": ["$key", "$other"], "set": {"priority": "low"}}
 500 DELETE /issues/$other

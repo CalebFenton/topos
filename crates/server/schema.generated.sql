@@ -108,7 +108,7 @@ CREATE TABLE public.workspaces (
     names_seq bigint DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT chk_workspaces_slug_format CHECK ((slug ~ '^[a-z0-9-]{3,48}$'::text)),
-    CONSTRAINT chk_workspaces_slug_reserved CHECK ((slug <> ALL (ARRAY['api'::text, 'assets'::text, 'healthz'::text, 'readyz'::text])))
+    CONSTRAINT chk_workspaces_slug_reserved CHECK ((slug <> ALL (ARRAY['api'::text, 'assets'::text, 'health'::text, 'ready'::text])))
 );
 
 
@@ -1364,7 +1364,7 @@ CREATE TABLE public.views (
     sort text NOT NULL,
     group_by text NOT NULL,
     layout text NOT NULL,
-    CONSTRAINT chk_views_group_by CHECK ((group_by = ANY (ARRAY['status'::text, 'steps'::text, 'none'::text]))),
+    CONSTRAINT chk_views_group_by CHECK ((group_by = ANY (ARRAY['status'::text, 'workflow'::text, 'none'::text]))),
     CONSTRAINT chk_views_layout CHECK ((layout = ANY (ARRAY['list'::text, 'board'::text]))),
     CONSTRAINT chk_views_name CHECK ((lower(name) <> ALL (ARRAY['me'::text, 'none'::text])))
 );

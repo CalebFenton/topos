@@ -54,15 +54,15 @@ fn prints_them_under_the_new_one(cli: &Cli) {
 fn gives_them_to_a_tool(cli: &Cli) {
     let mut session = Session::start(cli);
     let new = json!({ "team": "ENG", "title": "Sign-in fails with a new password" });
-    let made = session.json("create_issue", new);
+    let made = session.json("createIssue", new);
     assert_eq!(made["key"], "ENG-3");
     assert_eq!(made["similar"].as_array().unwrap().len(), 2, "{made}");
-    let similar = session.json("similar_issues", json!({ "issue": "ENG-3", "limit": 1 }));
+    let similar = session.json("listSimilarIssues", json!({ "issue": "ENG-3", "limit": 1 }));
     assert_eq!(similar["items"].as_array().unwrap().len(), 1);
-    assert_eq!(similar["pending_vectors"], 0);
+    assert_eq!(similar["pendingVectors"], 0);
     let tools = session.ask("tools/list", json!({}));
     let mut tools = tools["tools"].as_array().unwrap().iter();
-    let create = tools.find(|tool| tool["name"] == "create_issue").unwrap();
+    let create = tools.find(|tool| tool["name"] == "createIssue").unwrap();
     assert!(create["inputSchema"]["properties"].get("similar").is_none());
     session.end();
 }
@@ -76,6 +76,6 @@ fn says_what_a_search_misses(cli: &Cli) {
         let json = cli.run(&[arguments, &["-j"]].concat());
         assert_eq!(json.stderr, b"");
         let json: Value = serde_json::from_slice(&json.stdout).unwrap();
-        assert_eq!(json["pending_vectors"], 1);
+        assert_eq!(json["pendingVectors"], 1);
     }
 }

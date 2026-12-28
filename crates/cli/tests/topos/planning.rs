@@ -16,7 +16,7 @@ async fn an_agent_plans_with_nothing_but_topos(owner: PgPool) {
 }
 
 fn files_into_a_project(cli: &Cli) {
-    cli.text(&["call", "create_team", "key=ENG", "name=Engineering"]);
+    cli.text(&["call", "createTeam", "key=ENG", "name=Engineering"]);
     let new = ["project", "create", "Login rewrite", "--team", "ENG"];
     let mut with_text = new.to_vec();
     with_text.extend(["--lead", "me", "--description", "The first plan."]);
@@ -42,7 +42,7 @@ fn files_into_a_project(cli: &Cli) {
     cli.text(&[&edit[..], &["--replace", "second", "third"]].concat());
     let whole = cli.text(&["project", "view", "Login rewrite"]);
     assert!(
-        whole.contains("description_version: 3\n\nThe third plan."),
+        whole.contains("descriptionVersion: 3\n\nThe third plan."),
         "{whole}"
     );
     assert!(
@@ -56,10 +56,10 @@ fn files_into_a_project(cli: &Cli) {
 
     let today = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::UTC);
     let cycles = format!(
-        r#"cycles={{"weeks": 1, "starts_on": "{}", "time_zone": "UTC"}}"#,
+        r#"cycles={{"weeks": 1, "startsOn": "{}", "timeZone": "UTC"}}"#,
         today.date()
     );
-    cli.text(&["call", "update_team", "team=ENG", &cycles]);
+    cli.text(&["call", "updateTeam", "team=ENG", &cycles]);
     cli.text(&["issue", "edit", "ENG-1", "--cycle", "active"]);
     assert!(cli.text(&["issue", "view", "ENG-1"]).contains("\ncycle: 1"));
 }

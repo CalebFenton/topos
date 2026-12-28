@@ -88,7 +88,7 @@ fn OpenProject(project: Project) -> Element {
         platform::set_title(&format!("{name} · Topos"));
     }));
     let version = project.description_version;
-    // Replica syncs `description_version` without the body; refetch only when a newer version arrives.
+    // Replica syncs `descriptionVersion` without the body; refetch only when a newer version arrives.
     use_resource(use_reactive!(|version| async move {
         let is_here = |text: &Text| text.version >= version;
         if text.peek().as_ref().is_some_and(is_here) {

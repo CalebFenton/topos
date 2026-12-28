@@ -2,7 +2,7 @@ use std::io::{IsTerminal as _, Read as _};
 
 use clap::Subcommand;
 use serde_json::json;
-use topos_api::{Call, Client, ClientError, Code, Me, Role, Token, TokenKind};
+use topos_api::{Call, Client, ClientError, Me, ProblemType, Role, Token, TokenKind};
 
 use crate::connection::{Connection, HOW, Login, named_server, origin};
 use crate::failure::Failure;
@@ -53,7 +53,7 @@ async fn login(url: Option<String>, options: &Options) -> Done {
     let file = file.map_err(|e| Failure::io("The token works and cannot be saved", &e))?;
     let is_person = me.token.as_ref().map(|token| token.kind) == Some(TokenKind::Person);
     if options.json() {
-        line(&json!({ "signed_in": true, "me": me, "file": file }).to_string());
+        line(&json!({ "signedIn": true, "me": me, "file": file }).to_string());
         return Ok(());
     }
     line(&format!("Signed in as {}.", who(&me)));
@@ -115,7 +115,7 @@ async fn status(options: &Options) -> Done {
 async fn logout(options: &Options) -> Done {
     let say = |text: &str, signed_out: bool| {
         line(&if options.json() {
-            json!({ "signed_out": signed_out }).to_string()
+            json!({ "signedOut": signed_out }).to_string()
         } else {
             text.to_owned()
         });
@@ -134,9 +134,9 @@ async fn logout(options: &Options) -> Done {
     }
     std::fs::remove_file(file).map_err(|e| Failure::io("The login is still there", &e))?;
     match revoked {
-        Err(ClientError::Refused(problem)) if problem.code != Code::Unauthenticated => {
+        Err(ClientError::Refused(problem)) if problem.r#type != ProblemType::Unauthenticated => {
             note("The login is deleted here, and the token still works: revoke it in Topos.");
-            Err(problem.into())
+            Err((*problem).into())
         }
         _ => {
             say("Signed out. The token is revoked.", true);

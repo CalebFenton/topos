@@ -1,10 +1,10 @@
 use std::fmt;
 
-use topos_api::{Code, Problem, Reason};
+use topos_api::{Problem, ProblemType};
 
 #[derive(Debug)]
 pub enum Error {
-    Refused(Problem),
+    Refused(Box<Problem>),
     Database(sqlx::Error),
     /// Stored rows that contradict each other: a fault in Topos.
     Inconsistent(String),
@@ -55,7 +55,7 @@ impl std::error::Error for Error {
 
 impl From<Problem> for Error {
     fn from(problem: Problem) -> Self {
-        Self::Refused(problem)
+        Self::Refused(Box::new(problem))
     }
 }
 
@@ -69,11 +69,11 @@ impl From<sqlx::Error> for Error {
         match unique {
             Some(name) if CLIENT_IDS.contains(&name) => {
                 let detail = "The `id` is in use. Send another, or none.";
-                Problem::conflict(Reason::IdTaken, detail).into()
+                Problem::new(ProblemType::IdTaken, detail).into()
             }
             Some(name) if NAMES.contains(&name) => {
                 let detail = "The name is in use. Use that object, or choose another name.";
-                Problem::conflict(Reason::NameTaken, detail).into()
+                Problem::new(ProblemType::NameTaken, detail).into()
             }
             _ => Self::Database(error),
         }
@@ -83,18 +83,18 @@ impl From<sqlx::Error> for Error {
 impl Error {
     pub fn into_problem(self) -> Problem {
         match self {
-            Self::Refused(problem) => return problem,
+            Self::Refused(problem) => return *problem,
             Self::Database(error) if is_outage(&error) => {
                 tracing::warn!(%error, "the database did not answer");
                 let detail = "Topos cannot reach its database now. Send the request again, \
                               a write with the same Idempotency-Key.";
-                return Problem::new(Code::Unavailable, detail);
+                return Problem::new(ProblemType::Unavailable, detail);
             }
             Self::Database(error) => tracing::error!(?error, "a statement failed"),
             Self::Inconsistent(what) => tracing::error!(what, "stored rows contradict each other"),
         }
         Problem::new(
-            Code::Internal,
+            ProblemType::Internal,
             "A fault in Topos. The request changed nothing.",
         )
     }

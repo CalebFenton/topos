@@ -1,5 +1,7 @@
+use std::fmt::Write as _;
+
 use clap::Args;
-use topos_api::{Change, ChangesQuery, ClientError, Issue, ObjectKind, Op, Ref};
+use topos_api::{Change, ChangesQuery, ClientError, Issue, ObjectKind, Op, Ref, phrases};
 
 use crate::input;
 use crate::output::{Text, at, by};
@@ -116,59 +118,28 @@ pub fn trail(issue: &Issue, history: &[Change]) -> Vec<String> {
     history.iter().filter_map(line).collect()
 }
 
+/// What a line of the trail says. The issue shows all else as it is now.
 fn did(issue: &Issue, change: &Change) -> Option<String> {
-    let (id, changed) = (change.id, &change.changed);
-    let version = |field: &str| {
-        let version = changed.get(field)?;
-        Some(format!("version {} -> {}", version["from"], version["to"]))
-    };
-    // Topos logs no fields of what it erases 30 days after somebody deleted it.
-    let gone = if changed.is_empty() {
-        "erased"
-    } else {
-        "deleted"
-    };
-    Some(match (change.object, change.op) {
-        (ObjectKind::Issue, op) => {
-            let is_merged = id != issue.id.0;
-            let key = change.handle.as_deref().unwrap_or("another issue");
-            let of = if is_merged {
-                format!(" of {key}")
-            } else {
-                String::new()
-            };
-            match op {
-                Op::Delete if is_merged => format!("merged {key} into this issue"),
-                Op::Trash => format!("moved the issue{of} to the trash"),
-                Op::Restore => format!("restored the issue{of}"),
-                Op::Update => {
-                    let title = changed.get("title");
-                    let title = title.map(|title| {
-                        format!("edited the title{of}: {} -> {}", title["from"], title["to"])
-                    });
-                    let text = version("description_version");
-                    let text = text.map(|text| format!("edited the description{of}, {text}"));
-                    let all: Vec<_> = title.into_iter().chain(text).collect();
-                    return (!all.is_empty()).then(|| all.join("; "));
-                }
-                _ => return None,
-            }
-        }
-        (ObjectKind::Comment, Op::Update) => {
-            format!("edited comment {id}, {}", version("version")?)
-        }
-        (ObjectKind::Comment, Op::Trash | Op::Delete) => format!("{gone} comment {id}"),
-        (ObjectKind::Comment, Op::Restore) => format!("restored comment {id}"),
-        (ObjectKind::File, op) => {
-            let name = change.handle.as_deref();
-            let name = name.or_else(|| changed.get("name")?["from"].as_str());
-            let did = match op {
-                Op::Trash | Op::Delete => gone,
-                Op::Restore => "restored",
-                _ => return None,
-            };
-            format!("{did} file {id} {}", name.unwrap_or_default())
-        }
-        _ => return None,
-    })
+    let mut change = change.clone();
+    let is_edit = change.object == ObjectKind::Issue && change.op == Op::Update;
+    if is_edit {
+        let is_text = |field: &str| matches!(field, "title" | "descriptionVersion");
+        change.changed.retain(|field, _| is_text(field));
+    }
+    if matches!(change.object, ObjectKind::Link) || change.op == Op::Create {
+        return None;
+    }
+    let phrases = phrases(issue.id, &change);
+    let mut did: Vec<_> = phrases.iter().map(ToString::to_string).collect();
+    let last = did.last_mut()?;
+    // The commands that read an earlier text or bring something back take these.
+    if matches!(change.object, ObjectKind::Comment | ObjectKind::File) {
+        _ = write!(last, " {}", change.id);
+    }
+    let version = ["descriptionVersion", "version"];
+    let version = version.iter().find_map(|field| change.changed.get(*field));
+    if let Some(version) = version.filter(|_| change.op == Op::Update) {
+        _ = write!(last, ", version {} -> {}", version["from"], version["to"]);
+    }
+    Some(did.join("; "))
 }

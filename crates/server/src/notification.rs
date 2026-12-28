@@ -6,7 +6,9 @@ use crate::store::{Caller, Error, Store, notification, subscription};
 use axum::extract::Path;
 use jiff::SignedDuration;
 use tokio_util::sync::CancellationToken;
-use topos_api::{Followers, InboxState, Notification, NotificationsPatch, Page, Ref};
+use topos_api::{
+    Followers, InboxState, Notification, NotificationQuery, NotificationsPatch, Page, Ref,
+};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -29,15 +31,15 @@ pub fn routes() -> OpenApiRouter<App> {
 /// made notifies that person, also when it is their own agent. To ask your user
 /// something, mention them in a comment. Cycle transitions and status deletions do
 /// not notify. Read notifications are deleted after 30 days.
-#[utoipa::path(get, path = "/notifications", operation_id = "list_notifications", tag = "inbox",
-    responses((status = 200, body = Page<Notification>)))]
-async fn list(read: Read<Nothing>) -> HandlerResult {
-    read.run(async |tx, Nothing {}| notification::list(tx).await)
+#[utoipa::path(get, path = "/notifications", operation_id = "listNotifications", tag = "inbox",
+    params(NotificationQuery), responses((status = 200, body = Page<Notification>)))]
+async fn list(read: Read<NotificationQuery>) -> HandlerResult {
+    read.run(async |tx, query| notification::list(tx, *query).await)
         .await
 }
 
 /// Mark notifications as read or unread.
-#[utoipa::path(patch, path = "/notifications", operation_id = "update_notifications",
+#[utoipa::path(patch, path = "/notifications", operation_id = "updateNotifications",
     tag = "inbox", security(("person" = [])), request_body = NotificationsPatch,
     responses((status = 200, body = InboxState)))]
 async fn update(write: Write<NotificationsPatch>) -> HandlerResult {
@@ -54,7 +56,7 @@ async fn update(write: Write<NotificationsPatch>) -> HandlerResult {
 /// You automatically follow issues you create, are assigned to, are mentioned in,
 /// or that your agent starts. Reassigning an issue removes auto-follow unless
 /// another rule still applies.
-#[utoipa::path(put, path = "/issues/{issue}/follow", operation_id = "follow_issue", tag = "inbox",
+#[utoipa::path(put, path = "/issues/{issue}/subscription", operation_id = "followIssue", tag = "inbox",
     security(("person" = [])),
     responses((status = 200, body = Followers)))]
 async fn follow(Path(issue): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
@@ -69,7 +71,7 @@ async fn follow(Path(issue): Path<Ref>, write: Write<Nothing>) -> HandlerResult 
 /// Stop following an issue, even if you created it or are assigned to it.
 ///
 /// Direct mentions still notify you without re-following the issue.
-#[utoipa::path(delete, path = "/issues/{issue}/follow", operation_id = "unfollow_issue",
+#[utoipa::path(delete, path = "/issues/{issue}/subscription", operation_id = "unfollowIssue",
     tag = "inbox", security(("person" = [])), responses((status = 200, body = Followers)))]
 async fn unfollow(Path(issue): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
     write

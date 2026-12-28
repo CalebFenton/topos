@@ -1,6 +1,7 @@
 use clap::Subcommand;
-use topos_api::{Link, LinkUrl, PullRequestState, PutLink, Ref, Title};
+use topos_api::{Link, LinkUrl, NewLink, PullRequestState, Ref, Title};
 
+use crate::failure::{Failure, Kind};
 use crate::input::{self, OrNone};
 use crate::output::Text;
 use crate::topos::{Done, Topos};
@@ -46,12 +47,20 @@ impl Command {
             Self::List { issue } => topos.show(Link::list(&issue)).await,
             Self::Create { issue, url, title } => {
                 let title = input::field(title);
-                topos.show(Link::put(&issue, &PutLink { url, title })).await
+                topos
+                    .show(Link::create(&issue, &NewLink { url, title }))
+                    .await
             }
             Self::Delete { issue, url } => {
-                let name = url.as_str().to_owned();
+                let links = topos.send(&Link::list(&issue)).await?.items;
+                let Some(link) = links.iter().find(|link| link.url == url.as_str()) else {
+                    let why = format!("{issue} has no link {}.", url.as_str());
+                    let all = links.into_iter().map(|link| link.url).collect();
+                    return Err(Failure::new(Kind::NotFound, why).with(all, None));
+                };
+                let id = link.id.to_string().into();
                 topos
-                    .done(Link::delete(&issue, url), "Deleted", "link", &name)
+                    .done(Link::delete(&id), "Deleted", "link", &link.url)
                     .await
             }
         }

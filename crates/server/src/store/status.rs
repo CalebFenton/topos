@@ -1,5 +1,5 @@
 use topos_api::{
-    Color, Names, NewStatus, ObjectKind, Page, Problem, Reason, Ref, Status, StatusDelete,
+    Color, Names, NewStatus, ObjectKind, Page, Problem, ProblemType, Ref, Status, StatusDelete,
     StatusId, StatusPatch, Team, UnresolvedRef, UnresolvedRefs,
 };
 use uuid::Uuid;
@@ -103,24 +103,24 @@ pub async fn delete(
     take(&mut after, status.id.0);
     if team.default_status == status.name {
         let detail = format!(
-            "New issues of the team get \"{}\". Give the team another `default_status` first.",
+            "New issues of the team get \"{}\". Give the team another `defaultStatus` first.",
             status.name
         );
-        return Err(Problem::conflict(Reason::DefaultStatus, detail).into());
+        return Err(Problem::new(ProblemType::DefaultStatus, detail).into());
     }
     if !after.iter().any(|other| other.category == status.category) {
         let detail = format!(
             "\"{}\" is the team's last status of its category. Create another one first.",
             status.name
         );
-        return Err(Problem::conflict(Reason::LastInCategory, detail).into());
+        return Err(Problem::new(ProblemType::LastInCategory, detail).into());
     }
     let move_to = match &query.move_to {
         None => None,
         Some(name) => {
             let mut unresolved = UnresolvedRefs::default();
             let found = names.status(team, name).map(|to| to.id);
-            let Some(to) = unresolved.check("move_to", found) else {
+            let Some(to) = unresolved.check("moveTo", found) else {
                 return Err(unresolved.into_problem().into());
             };
             after.iter().find(|status| status.id == to)

@@ -1,4 +1,5 @@
 mod chain;
+mod claim;
 mod context;
 mod create;
 pub(super) mod filter;
@@ -22,6 +23,7 @@ use topos_api::{
 };
 use uuid::Uuid;
 
+pub use claim::claim;
 pub use context::context;
 pub use create::{create, create_batch};
 pub use list::list;
@@ -41,8 +43,8 @@ use crate::store::{Error, description, names, project};
 
 impl Logged for Issue {
     const OBJECT: ObjectKind = ObjectKind::Issue;
-    /// Omitted from diffs: `description` is tracked by `description_version`; others are derived.
-    const LEFT_OUT: &'static [&'static str] = &["description", "url", "updated_at", "sub_issues"];
+    /// Omitted from diffs: `description` is tracked by `descriptionVersion`; others are derived.
+    const LEFT_OUT: &'static [&'static str] = &["description", "url", "updatedAt", "subIssues"];
 
     fn id(&self) -> Uuid {
         self.id.0
@@ -315,7 +317,7 @@ async fn rewrite(
     });
     description::write(tx, description::Of::Issues, &written.collect::<Vec<_>>()).await?;
     save(tx, &new).await?;
-    // Only notify on direct issue edits (which bump `updated_at`), not cascade updates.
+    // Only notify on direct issue edits (which bump `updatedAt`), not cascade updates.
     let written = before.iter().zip(&after);
     let written = written.filter(|((old, _), new)| old.updated_at != new.updated_at);
     let written: Vec<_> = written.map(|((old, _), new)| (Some(old), new)).collect();

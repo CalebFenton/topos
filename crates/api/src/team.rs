@@ -6,6 +6,7 @@ use crate::{
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Team {
     pub id: TeamId,
@@ -72,9 +73,9 @@ pub struct NewTeam {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "schema", schema(example = json!({ "name": "Platform", "default_status": "Todo" })))]
+#[cfg_attr(feature = "schema", schema(example = json!({ "name": "Platform", "defaultStatus": "Todo" })))]
 pub struct TeamPatch {
     /// Former keys keep resolving and are never reassigned.
     #[serde(default, skip_serializing_if = "Field::is_absent")]
@@ -137,6 +138,7 @@ pub struct StatusPatch {
 pub struct Position(pub u32);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::IntoParams))]
 #[cfg_attr(feature = "schema", into_params(parameter_in = Query))]
 pub struct StatusDelete {
@@ -151,6 +153,13 @@ impl Team {
     pub fn first(&self, category: Category) -> Option<&Status> {
         let mut statuses = self.statuses.iter();
         statuses.find(|status| status.category == category)
+    }
+
+    /// The status of an issue that somebody starts to work on.
+    pub fn working_status(&self) -> Option<&Status> {
+        let mut statuses = self.statuses.iter();
+        let work = statuses.find(|status| status.category == Category::Started && !status.review);
+        work.or_else(|| self.first(Category::Started))
     }
 
     pub fn review_status(&self) -> Option<&Status> {

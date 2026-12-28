@@ -1,8 +1,8 @@
 use hmac::Mac as _;
 use jiff_sqlx::ToSqlx as _;
 use topos_api::{
-    Category, Code, GitHub, GitHubEvent, Heard, IssueId, IssuePatch, LinkId, Problem, PullRequest,
-    PullRequestState, Ref, WorkspaceId,
+    Category, GitHub, GitHubDeliveryResult, GitHubEvent, IssueId, IssuePatch, LinkId, Problem,
+    ProblemType, PullRequest, PullRequestState, Ref, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -16,7 +16,7 @@ pub async fn get(tx: &mut Tx) -> Result<GitHub, Error> {
         .await?;
     let slug = &tx.caller.workspace_slug;
     Ok(GitHub {
-        url: format!("{}/api/v1/github/{slug}", tx.public_url),
+        url: format!("{}/api/v1/webhooks/github/{slug}", tx.public_url),
         connected_at: kept.as_ref().map(|kept| kept.created_at.to_jiff()),
         last_call_at: kept.and_then(|kept| kept.last_call_at.map(jiff_sqlx::Timestamp::to_jiff)),
         secret: None,
@@ -69,7 +69,7 @@ impl Store {
         let holder = holder.ok_or_else(|| {
             let detail = "The signature is not one of this address. Give the webhook the secret \
                           that Topos showed when an admin connected GitHub, or make a new one.";
-            Problem::new(Code::Unauthenticated, detail)
+            Problem::new(ProblemType::Unauthenticated, detail)
         })?;
         Ok(Caller::program(holder.id, holder.slug, "GitHub".to_owned()))
     }
@@ -92,7 +92,7 @@ fn from_hex(text: &str) -> Option<Vec<u8>> {
     bytes.map(|byte| u8::try_from(byte).ok()).collect()
 }
 
-pub async fn hear(tx: &mut WriteTx, event: GitHubEvent) -> Result<Heard, Error> {
+pub async fn hear(tx: &mut WriteTx, event: GitHubEvent) -> Result<GitHubDeliveryResult, Error> {
     sqlx::query!(
         "update github_connections set last_call_at = $1",
         tx.now.to_sqlx() as _
@@ -101,7 +101,7 @@ pub async fn hear(tx: &mut WriteTx, event: GitHubEvent) -> Result<Heard, Error> 
     .await?;
     let pull = event.pull_request.filter(|pull| !pull.is_from_a_fork());
     let Some(pull) = pull else {
-        return Ok(Heard { issues: Vec::new() });
+        return Ok(GitHubDeliveryResult { issues: Vec::new() });
     };
     // Attribute resulting change-log entries to this pull request.
     tx.caller.client = pull.client();
@@ -115,7 +115,7 @@ pub async fn hear(tx: &mut WriteTx, event: GitHubEvent) -> Result<Heard, Error> 
     let names = names::load(tx).await?;
     let issues = issue::load(tx, &names, &ids).await?;
     let issues = issues.into_iter().map(|(_, issue)| issue.key).collect();
-    Ok(Heard { issues })
+    Ok(GitHubDeliveryResult { issues })
 }
 
 /// Syncs `pull_requests` and auto-created links, returning non-trashed issues

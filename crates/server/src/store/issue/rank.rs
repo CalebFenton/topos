@@ -1,5 +1,5 @@
 use topos_api::{
-    FieldCode, FieldError, IssueId, IssueRow, Names, Place, Problem, Ref, UnresolvedRef,
+    FieldCode, FieldViolation, IssueId, IssueRow, Names, Place, Problem, Ref, UnresolvedRef,
     ranks_between,
 };
 
@@ -10,15 +10,15 @@ use uuid::Uuid;
 
 /// Resolves the issue that `place` names. `None` stays the start or the end,
 /// so an unknown issue must be an error and never `None`.
-pub(super) fn beside(place: Place<&Ref>, found: &Named) -> Result<Place<Found>, FieldError> {
+pub(super) fn beside(place: Place<&Ref>, found: &Named) -> Result<Place<Found>, FieldViolation> {
     let find = |field, issue: Option<&Ref>| {
         let known = |issue| found.0.get(issue).copied();
         let known = |issue| known(issue).ok_or_else(|| UnresolvedRef::issue(issue).in_field(field));
         issue.map(known).transpose()
     };
     Ok(match place {
-        Place::After(issue) => Place::After(find("rank_after", issue)?),
-        Place::Before(issue) => Place::Before(find("rank_before", issue)?),
+        Place::After(issue) => Place::After(find("rankAfter", issue)?),
+        Place::Before(issue) => Place::Before(find("rankBefore", issue)?),
     })
 }
 
@@ -30,12 +30,12 @@ pub(super) async fn ranks(
 ) -> Result<Vec<i64>, Error> {
     let ids: Vec<_> = rows.iter().map(|row| row.id.0).collect();
     let (field, beside) = match place {
-        Place::After(issue) => ("rank_after", issue),
-        Place::Before(issue) => ("rank_before", issue),
+        Place::After(issue) => ("rankAfter", issue),
+        Place::Before(issue) => ("rankBefore", issue),
     };
     if beside.is_some_and(|beside| ids.contains(&beside.id.0)) {
         let message = "It is itself an issue that moves.";
-        let error = FieldError::new(field, FieldCode::InvalidValue, message);
+        let error = FieldViolation::new(field, FieldCode::InvalidValue, message);
         return Err(Problem::invalid(vec![error]).into());
     }
     let beside = beside.map(|beside| beside.rank);

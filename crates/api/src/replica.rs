@@ -15,7 +15,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 use crate::filter::{Clock, Scope};
 use crate::{
-    Favorite, FieldError, Filter, IssueId, IssuePatch, IssueRow, Names, Ref, SyncRows, UserId,
+    Favorite, FieldViolation, Filter, IssueId, IssuePatch, IssueRow, Names, Ref, SyncRows, UserId,
 };
 use rustc_hash::FxHashMap;
 use uuid::Uuid;
@@ -148,7 +148,7 @@ impl Replica {
             let part = Edit::new(issues.to_vec(), What::Change(Box::new(patch.clone())));
             self.push(&part);
             edits.push(part);
-            // Chain `rank_after` onto the previous chunk's last issue so chunks stay in order.
+            // Chain `rankAfter` onto the previous chunk's last issue so chunks stay in order.
             if patch.rank_after.0.is_some() {
                 patch.rank_after = Some(issues.last().map(|last| last.to_string().into())).into();
             }
@@ -299,7 +299,7 @@ impl Replica {
         &self.confirmed.favorites
     }
 
-    pub fn filter(&self, text: &str, clock: Clock<'_>) -> Result<Filter, Vec<FieldError>> {
+    pub fn filter(&self, text: &str, clock: Clock<'_>) -> Result<Filter, Vec<FieldViolation>> {
         let scope = Scope {
             names: self.names(),
             issue: &|issue| self.confirmed.named(issue),

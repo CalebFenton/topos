@@ -70,7 +70,7 @@ toposctl milestone create "Login rewrite" Beta --target 2027-02-01
 - `none` clears a field: `--assignee none`.
 - `issue merge`, `user remove`, and `delete` of a project, milestone, label, status or view cannot be undone, and need `--yes`. Pass it only if you were asked to do that. Issues, comments and files go to the trash for 30 days: `restore` brings them back.
 - `--dry-run` has the server check a write and saves nothing.
-- With GitHub connected (`toposctl call get_github`), a pull request that has the key in its title or branch links itself, moves the issue to `In Review`, and to `Done` when it is merged. Do not repeat that by hand.
+- With GitHub connected (`toposctl call getGitHub`), a pull request that has the key in its title or branch links itself, moves the issue to `In Review`, and to `Done` when it is merged. Do not repeat that by hand.
 
 Older texts: `issue versions ENG-12`, and `issue versions ENG-12 2` prints one; `comment versions` does the same.
 

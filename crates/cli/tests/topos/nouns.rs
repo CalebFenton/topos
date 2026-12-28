@@ -188,7 +188,7 @@ fn tokens(agent: &Cli, admin: &Cli) {
     assert!(list.contains("laptop  person  last used: "), "{list}");
     for line in [
         &["token", "create", "--name", "x"][..],
-        &["call", "create_token", "name=x"],
+        &["call", "createToken", "name=x"],
     ] {
         let refused = agent.run(line);
         assert_eq!(refused.status.code(), Some(4), "{line:?}");

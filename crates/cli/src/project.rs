@@ -191,12 +191,11 @@ impl Text for Project {
         lines.push(format!("created: {} by {by} ({client})", self.created_at));
         lines.push(format!("updated: {}", self.updated_at));
         lines.push(format!("id: {}", self.id));
-        lines.extend(self.description.as_ref().map(|text| {
-            format!(
-                "description_version: {}\n\n{text}",
-                self.description_version
-            )
-        }));
+        lines.extend(
+            self.description
+                .as_ref()
+                .map(|text| format!("descriptionVersion: {}\n\n{text}", self.description_version)),
+        );
         lines.join("\n")
     }
 }

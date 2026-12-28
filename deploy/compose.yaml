@@ -42,7 +42,7 @@ services:
     # Must exceed the server's 10 s DRAIN timeout.
     stop_grace_period: 20s
     healthcheck:
-      test: [CMD, curl, -fsS, "http://127.0.0.1:7310/readyz"]
+      test: [CMD, curl, -fsS, "http://127.0.0.1:7310/ready"]
       interval: 15s
       timeout: 5s
       start_period: 1m
@@ -129,7 +129,7 @@ configs:
           lb_try_duration 30s
           lb_retry_match method GET
           lb_retry_match header Idempotency-Key *
-          lb_retry_match path /api/v1/github/*
+          lb_retry_match path /api/v1/webhooks/github/*
           request_buffers 4MiB
         }
       }

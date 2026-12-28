@@ -2,9 +2,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use jiff_sqlx::ToSqlx;
 use topos_api::{
-    Actor, Category, DescriptionVersion, Field, FieldCode, FieldError, IssueId, IssueRow, Name,
-    Names, NewProject, ObjectKind, Page, Problem, Progress, Project, ProjectId, ProjectPatch,
-    ProjectStatus, Reason, Ref, Rewrite, UnresolvedRef, UnresolvedRefs,
+    Actor, Category, DescriptionVersion, Field, FieldCode, FieldViolation, IssueId, IssueRow, Name,
+    Names, NewProject, ObjectKind, Page, Problem, ProblemType, Progress, Project, ProjectId,
+    ProjectPatch, ProjectStatus, Ref, Rewrite, UnresolvedRef, UnresolvedRefs,
 };
 use uuid::Uuid;
 
@@ -16,7 +16,7 @@ use crate::store::{Error, description, favorite, issue, names};
 impl Logged for Project {
     const OBJECT: ObjectKind = ObjectKind::Project;
     const LEFT_OUT: &'static [&'static str] =
-        &["description", "milestones", "progress", "updated_at"];
+        &["description", "milestones", "progress", "updatedAt"];
 
     fn id(&self) -> Uuid {
         self.id.0
@@ -263,7 +263,7 @@ fn edited(names: &Names, before: &Project, patch: ProjectPatch) -> Result<Projec
         after.teams = keys.into_iter().collect();
         if teams.is_empty() {
             let message = "A project has at least one team.";
-            let empty = FieldError::new("teams", FieldCode::InvalidValue, message);
+            let empty = FieldViolation::new("teams", FieldCode::InvalidValue, message);
             return Err(Problem::invalid(vec![empty]));
         }
     }
@@ -283,8 +283,8 @@ fn edited(names: &Names, before: &Project, patch: ProjectPatch) -> Result<Projec
     if let (Some(start), Some(target)) = (after.start_date, after.target_date)
         && target < start
     {
-        return Err(Problem::invalid(vec![FieldError::new(
-            "target_date",
+        return Err(Problem::invalid(vec![FieldViolation::new(
+            "targetDate",
             FieldCode::InvalidValue,
             format!("The project would start on {start} and end before it, on {target}."),
         )]));
@@ -330,8 +330,11 @@ async fn vacate(
          that is over, set its status to `completed` or `canceled`.",
         project.name
     );
-    let conflict = Problem::conflict(Reason::ProjectInUse, detail);
-    Err(conflict.with("count", count).into())
+    Err(Problem {
+        count: Some(count),
+        ..Problem::new(ProblemType::ProjectInUse, detail)
+    }
+    .into())
 }
 
 /// Leaves out the description, which a project of `Names` does not have.

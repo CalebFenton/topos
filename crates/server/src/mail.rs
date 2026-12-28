@@ -4,7 +4,7 @@ use lettre::message::header::ContentType;
 use lettre::message::{Mailbox, Message};
 use lettre::{AsyncSmtpTransport, AsyncTransport as _, Tokio1Executor};
 use tokio::time::timeout;
-use topos_api::{Code, Problem};
+use topos_api::{Problem, ProblemType};
 
 #[derive(Clone, Debug)]
 pub struct Mail {
@@ -46,7 +46,7 @@ impl Mail {
         };
         tracing::error!(reason, "the mail server does not answer");
         let detail = "Topos cannot send mail now. Try again in a minute.";
-        Err(Problem::new(Code::Unavailable, detail))
+        Err(Problem::new(ProblemType::Unavailable, detail))
     }
 
     /// Send plain-text mail; returns `false` on build, SMTP, or timeout error (logged).

@@ -6,6 +6,7 @@ use crate::{Actor, Call, CommentId, Field, IssueId, NotificationId, Page, Ref, T
 
 /// Inbox entry visible only to the notified member.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Notification {
     pub id: NotificationId,
@@ -100,9 +101,17 @@ pub struct NotificationsPatch {
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     #[cfg_attr(feature = "schema", schema(value_type = Vec<Ref>, max_items = 500))]
     pub issues: Field<Vec<Ref>>,
-    /// Cutoff `created_at` timestamp so newer notifications remain unread.
+    /// Cutoff `createdAt` timestamp so newer notifications remain unread.
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     pub until: Field<Timestamp>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::IntoParams))]
+#[cfg_attr(feature = "schema", into_params(parameter_in = Query))]
+pub struct NotificationQuery {
+    /// `true` for those that are not read, `false` for those that are, and both without it.
+    pub unread: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,8 +128,8 @@ pub struct Followers {
 }
 
 impl Notification {
-    pub fn list() -> Call<Page<Self>> {
-        Call::get(["notifications"])
+    pub fn list(query: &NotificationQuery) -> Call<Page<Self>> {
+        Call::get(["notifications"]).query(query)
     }
 
     pub fn update(patch: &NotificationsPatch) -> Call<InboxState> {
@@ -130,7 +139,7 @@ impl Notification {
 
 impl Followers {
     pub fn follow(issue: &Ref, follows: bool) -> Call<Self> {
-        let path = ["issues", issue.as_str(), "follow"];
+        let path = ["issues", issue.as_str(), "subscription"];
         if follows {
             Call::put(path)
         } else {

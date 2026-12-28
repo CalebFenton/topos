@@ -13,14 +13,14 @@ pub fn routes() -> OpenApiRouter<App> {
 }
 
 /// Return the calling user and credential metadata.
-#[utoipa::path(get, path = "/me", operation_id = "get_me", tag = "workspace",
+#[utoipa::path(get, path = "/me", operation_id = "getMe", tag = "workspace",
     responses((status = 200, body = Me)))]
 async fn me(read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| user::me(tx).await).await
 }
 
 /// Return the caller's workspace.
-#[utoipa::path(get, path = "/workspace", operation_id = "get_workspace", tag = "workspace",
+#[utoipa::path(get, path = "/workspace", operation_id = "getWorkspace", tag = "workspace",
     responses((status = 200, body = Workspace)))]
 async fn get(read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| workspace::get(tx).await)
@@ -28,10 +28,10 @@ async fn get(read: Read<Nothing>) -> HandlerResult {
 }
 
 /// Rename the workspace. Admin only.
-#[utoipa::path(patch, path = "/workspace", operation_id = "update_workspace", tag = "workspace",
+#[utoipa::path(patch, path = "/workspace", operation_id = "updateWorkspace", tag = "workspace",
     security(("admin" = [])),
     request_body = WorkspacePatch,
-    extensions(("x-topos-conflicts" = json!(["value_changed"]))),
+    extensions(("x-problem-types" = json!(["value-changed"]))),
     responses((status = 200, body = Workspace)))]
 async fn update(write: Write<WorkspacePatch>) -> HandlerResult {
     write

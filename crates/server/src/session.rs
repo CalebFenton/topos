@@ -5,7 +5,7 @@ use axum::extract::{FromRequest, Request};
 use axum::http::{HeaderMap, HeaderValue, Method, header};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use topos_api::{Code, Problem};
+use topos_api::{Problem, ProblemType};
 
 use crate::App;
 use crate::middleware::{ApiError, limited, request_id};
@@ -70,9 +70,9 @@ impl<B: DeserializeOwned> FromRequest<App> for SignedIn<B> {
             Some(secret) => secret,
             None if parts.headers.contains_key(header::AUTHORIZATION) => {
                 let detail = "This needs a person in a browser, and no token can do it.";
-                return Err(Problem::new(Code::Forbidden, detail).into());
+                return Err(Problem::new(ProblemType::Forbidden, detail).into());
             }
-            None => return Err(Problem::new(Code::Unauthenticated, "Sign in first.").into()),
+            None => return Err(Problem::new(ProblemType::Unauthenticated, "Sign in first.").into()),
         };
         let session = app.store.authenticate_session(secret).await?;
         limited(&parts, &app.limiter, &session.id())?;
@@ -107,7 +107,7 @@ pub fn secret<'a>(method: &Method, headers: &'a HeaderMap) -> Result<Option<&'a 
     };
     if !counts {
         let detail = "A session counts only for Topos's own page. A program needs a token.";
-        return Err(Problem::new(Code::Forbidden, detail));
+        return Err(Problem::new(ProblemType::Forbidden, detail));
     }
     Ok(Some(secret))
 }

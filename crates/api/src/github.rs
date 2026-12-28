@@ -5,6 +5,7 @@ use crate::{Call, LinkUrl, PullRequestState, Ref};
 
 /// GitHub webhook configuration for this workspace.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct GitHub {
     /// Webhook payload URL to register on GitHub.
@@ -21,20 +22,20 @@ pub struct GitHub {
 
 impl GitHub {
     pub fn get() -> Call<Self> {
-        Call::get(["github"])
+        Call::get(["integrations", "github"])
     }
 
     /// Generates a new signing secret, invalidating any prior secret.
     pub fn connect() -> Call<Self> {
-        Call::put(["github"])
+        Call::put(["integrations", "github"])
     }
 
     pub fn disconnect() -> Call<()> {
-        Call::delete(["github"])
+        Call::delete(["integrations", "github"])
     }
 }
 
-/// Subset of a GitHub webhook payload. Unknown fields are ignored because GitHub extends payloads.
+/// Subset of a GitHub webhook payload, with the names that GitHub gives its fields. Unknown fields are ignored because GitHub extends payloads.
 #[derive(Clone, Debug, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "schema", schema(example = json!({ "pull_request": {
@@ -92,7 +93,7 @@ pub struct Repository {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-pub struct Heard {
+pub struct GitHubDeliveryResult {
     /// Issue keys referenced by the pull request.
     pub issues: Vec<String>,
 }

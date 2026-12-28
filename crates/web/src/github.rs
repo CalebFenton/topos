@@ -14,7 +14,7 @@ pub fn GitHub() -> Element {
     let mut now = use_signal(|| None::<Connection>);
     let read = move || {
         calls.send(Connection::get(), move |read| {
-            // Preserve the one-time secret across refreshes while `connected_at` matches.
+            // Preserve the one-time secret across refreshes while `connectedAt` matches.
             let shown = now.peek().clone();
             let same = shown.filter(|shown| shown.connected_at == read.connected_at);
             let secret = same.and_then(|shown| shown.secret);

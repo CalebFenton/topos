@@ -10,7 +10,7 @@ use jiff_sqlx::ToSqlx as _;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 use topos_api::{
-    Category, Cycle, CycleId, CycleSchedule, CycleState, FieldCode, FieldError, IssueId, Names,
+    Category, Cycle, CycleId, CycleSchedule, CycleState, FieldCode, FieldViolation, IssueId, Names,
     ObjectKind, Page, Problem, Progress, Ref, Team, TeamId, UnresolvedRef,
 };
 use uuid::Uuid;
@@ -142,20 +142,20 @@ async fn count(tx: &mut Tx, cycles: &mut [Cycle]) -> Result<(), Error> {
 pub(super) fn check(schedule: &CycleSchedule, now: Timestamp) -> Result<(), Problem> {
     let wrong = |field: &str, message: String| {
         let field = format!("cycles.{field}");
-        Problem::invalid(vec![FieldError::new(
+        Problem::invalid(vec![FieldViolation::new(
             field,
             FieldCode::InvalidValue,
             message,
         )])
     };
-    let zone = zone(schedule).map_err(|message| wrong("time_zone", message))?;
+    let zone = zone(schedule).map_err(|message| wrong("timeZone", message))?;
     let today = now.to_zoned(zone).date();
     let year = 366.days();
     if schedule.starts_on < today.saturating_sub(year)
         || schedule.starts_on > today.saturating_add(year)
     {
         let message = "It must be within a year from today.".to_owned();
-        return Err(wrong("starts_on", message));
+        return Err(wrong("startsOn", message));
     }
     Ok(())
 }

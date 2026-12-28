@@ -8,7 +8,7 @@ use crate::{Call, CodeId, Email, Field, Name, Role, User, Username};
 pub struct Account {
     pub email: String,
     pub workspaces: Vec<Membership>,
-    pub invitations: Vec<AskedToJoin>,
+    pub invitations: Vec<PendingInvitation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,8 +21,9 @@ pub struct Membership {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-pub struct AskedToJoin {
+pub struct PendingInvitation {
     pub slug: String,
     pub name: String,
     pub role: Role,
@@ -41,8 +42,9 @@ pub struct CodeRequest {
 
 /// Returned identically for every address, including ones that receive no email.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-pub struct CodeSent {
+pub struct SignInCodeChallenge {
     pub id: CodeId,
     pub expires_at: Timestamp,
 }
@@ -53,7 +55,7 @@ pub struct CodeSent {
 #[cfg_attr(feature = "schema", schema(
     example = json!({ "id": "0193a7c2-5b1e-7d3a-9f44-2b6c1e8a7f10", "code": "01234567" })))]
 pub struct SignIn {
-    /// Returned by `POST /auth/code`.
+    /// Returned by `POST /sign-in-codes`.
     pub id: CodeId,
     pub code: SignInCode,
 }
@@ -70,21 +72,23 @@ impl SignInCode {
     pub const PATTERN: &str = "^[0-9]{8}$";
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "schema", schema(example = json!({ "everywhere": true })))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::IntoParams))]
+#[cfg_attr(feature = "schema", into_params(parameter_in = Query))]
 pub struct SignOut {
-    /// End sessions in all other browsers as well.
-    #[serde(default, skip_serializing_if = "Field::is_absent")]
-    pub everywhere: Field<bool>,
+    /// `true` also ends the sessions in all other browsers.
+    #[serde(default)]
+    pub everywhere: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "schema", schema(example = json!({ "name": "Ann Okafor" })))]
-pub struct Join {
+#[cfg_attr(feature = "schema", schema(
+    example = json!({ "workspaceSlug": "acme", "name": "Ann Okafor" })))]
+pub struct AcceptInvitation {
+    /// `slug` of the invitation in `GET /account`.
+    pub workspace_slug: String,
     pub name: Name,
     /// 1 to 32 lowercase letters, digits, `.`, `_`, or `-`, starting with a letter or digit.
     /// Derived from the email if omitted; returning members keep their prior username.
@@ -97,20 +101,20 @@ impl Account {
         Call::get(["account"])
     }
 
-    pub fn request_code(request: &CodeRequest) -> Call<CodeSent> {
-        Call::post(["auth", "code"], request)
+    pub fn request_code(request: &CodeRequest) -> Call<SignInCodeChallenge> {
+        Call::post(["sign-in-codes"], request)
     }
 
     pub fn sign_in(sign_in: &SignIn) -> Call<Self> {
-        Call::post(["auth", "sign-in"], sign_in)
+        Call::post(["sessions"], sign_in)
     }
 
-    pub fn sign_out(sign_out: &SignOut) -> Call<()> {
-        Call::post(["auth", "sign-out"], sign_out)
+    pub fn sign_out(query: &SignOut) -> Call<()> {
+        Call::delete(["sessions", "current"]).query(query)
     }
 
-    pub fn join(workspace: &str, join: &Join) -> Call<User> {
-        Call::post(["account", "invitations", workspace, "accept"], join)
+    pub fn join(accept: &AcceptInvitation) -> Call<User> {
+        Call::post(["account", "memberships"], accept)
     }
 
     pub fn decline(workspace: &str) -> Call<()> {

@@ -182,7 +182,7 @@ async fn deliver(
                 let seq = answer.seq.unwrap_or_default();
                 return Event::Saved { key, seq };
             }
-            Some(Err(ClientError::Refused(problem))) => return refused(problem),
+            Some(Err(ClientError::Refused(problem))) => return refused(*problem),
             Some(Err(ClientError::NoAnswer { problem, .. })) => {
                 if let Some(problem) = problem.filter(|problem| problem.status == 500) {
                     faults += 1;

@@ -90,16 +90,15 @@ fn a_path_holds_one_segment_for_each_name() {
 #[test]
 fn an_old_client_reads_new_words_and_new_fields() {
     let problem: Problem = serde_json::from_value(json!({
-        "type": "/problems/teapot", "title": "t", "status": 418, "code": "teapot",
-        "reason": "too_hot", "detail": "d", "handle": "left",
-        "request_id": "0193a7c2-5b1e-7d3a-9f44-2b6c1e8a7f10", "errors": [
+        "type": "/problems/teapot", "title": "t", "status": 418, "detail": "d", "handle": "left",
+        "requestId": "0193a7c2-5b1e-7d3a-9f44-2b6c1e8a7f10", "violations": [
             { "field": "x", "code": "too_steep", "message": "m", "angle": 90 }
         ]
     }))
     .unwrap();
-    assert_eq!(problem.code, topos_api::Code::Unknown);
-    assert_eq!(problem.reason, Some(topos_api::Reason::Unknown));
-    assert_eq!(problem.more["handle"], "left");
+    assert_eq!(problem.r#type, topos_api::ProblemType::Unknown);
+    assert_eq!(problem.status, 418);
+    assert_eq!(problem.violations[0].code, topos_api::FieldCode::Unknown);
 }
 
 #[test]
@@ -232,7 +231,7 @@ fn a_filter_goes_on_with_fields_and_then_with_their_values() {
         json!({ "id": StatusId::new(), "name": name, "category": "started", "position": 0,
                 "color": "#000000", "review": false })
     });
-    let team = json!({ "id": TeamId::new(), "key": "ENG", "name": "Eng", "default_status": "Todo",
+    let team = json!({ "id": TeamId::new(), "key": "ENG", "name": "Eng", "defaultStatus": "Todo",
                        "statuses": statuses });
     let names: Names = serde_json::from_value(json!({ "teams": [team] })).unwrap();
     let texts = |text: &str| {

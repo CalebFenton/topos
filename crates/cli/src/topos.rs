@@ -16,7 +16,7 @@ pub struct Options {
     #[arg(short, long, global = true, hide = true)]
     json: bool,
     /// Print only these fields, as JSON.
-    #[arg(long, global = true, hide = true, value_name = "NAMES", value_parser = lower_case)]
+    #[arg(long, global = true, hide = true, value_name = "NAMES")]
     fields: Option<String>,
     /// Have the server check a write, and save nothing.
     #[arg(long, global = true, hide = true)]
@@ -27,11 +27,6 @@ pub struct Options {
     /// Print help.
     #[arg(short, long, global = true, hide = true, action = clap::ArgAction::Help)]
     help: Option<bool>,
-}
-
-#[expect(clippy::unnecessary_wraps, reason = "clap asks for a result")]
-fn lower_case(names: &str) -> Result<String, std::convert::Infallible> {
-    Ok(names.to_lowercase())
 }
 
 impl Options {
@@ -117,7 +112,7 @@ impl Topos {
         let mut items = Vec::new();
         loop {
             let mut answer = self.answer(call.clone()).await?;
-            let cursor = answer.value["next_cursor"].as_str().map(str::to_owned);
+            let cursor = answer.value["nextCursor"].as_str().map(str::to_owned);
             let page = answer.value["items"].as_array_mut();
             let empty = page.as_ref().is_some_and(|page| page.is_empty());
             if all && self.json() {
@@ -159,7 +154,7 @@ impl Topos {
         let writes = call.method != Method::Get;
         let dry = writes && self.dry_run();
         if dry {
-            call = call.query(&json!({ "dry_run": true }));
+            call = call.query(&json!({ "dryRun": true }));
         } else if self.options.idempotency_key.is_some() {
             call.key = self.key();
         }
@@ -181,7 +176,7 @@ impl Topos {
             return;
         }
         match value.as_object_mut() {
-            Some(object) if self.json() => _ = object.insert("dry_run".to_owned(), true.into()),
+            Some(object) if self.json() => _ = object.insert("dryRun".to_owned(), true.into()),
             _ if self.json() => {}
             _ => note("Dry run: the server checked this and saved nothing."),
         }

@@ -17,7 +17,7 @@ pub fn routes() -> OpenApiRouter<App> {
 }
 
 /// List an issue's comments, oldest first.
-#[utoipa::path(get, path = "/issues/{issue}/comments", operation_id = "list_comments",
+#[utoipa::path(get, path = "/issues/{issue}/comments", operation_id = "listComments",
     tag = "comments", params(CommentQuery), responses((status = 200, body = Page<Comment>)))]
 async fn list(Path(issue): Path<Ref>, read: Read<CommentQuery>) -> HandlerResult {
     read.run(async |tx, query| comment::list(tx, &issue, query).await)
@@ -28,9 +28,9 @@ async fn list(Path(issue): Path<Ref>, read: Read<CommentQuery>) -> HandlerResult
 ///
 /// `@username` notifies a member by current or former username; mentions inside
 /// code, links, or email addresses such as `ann@example.com` are ignored.
-#[utoipa::path(post, path = "/issues/{issue}/comments", operation_id = "create_comment",
+#[utoipa::path(post, path = "/issues/{issue}/comments", operation_id = "createComment",
     tag = "comments", request_body = NewComment,
-    extensions(("x-topos-conflicts" = json!(["id_taken", "in_trash"]))),
+    extensions(("x-problem-types" = json!(["id-taken", "in-trash"]))),
     responses((status = 201, body = Comment)))]
 async fn create(Path(issue): Path<Ref>, write: Write<NewComment>) -> HandlerResult {
     write
@@ -39,7 +39,7 @@ async fn create(Path(issue): Path<Ref>, write: Write<NewComment>) -> HandlerResu
 }
 
 /// Get a comment, including a trashed one.
-#[utoipa::path(get, path = "/comments/{comment}", operation_id = "get_comment", tag = "comments",
+#[utoipa::path(get, path = "/comments/{comment}", operation_id = "getComment", tag = "comments",
     responses((status = 200, body = Comment)))]
 async fn get(Path(comment): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| comment::get(tx, &comment).await)
@@ -48,12 +48,12 @@ async fn get(Path(comment): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
 
 /// Replace the body of your own comment.
 ///
-/// A user and their agent tokens count as one author; `edited_by` says which of
+/// A user and their agent tokens count as one author; `editedBy` says which of
 /// them wrote the present text. The replaced text stays under
 /// `/comments/{comment}/versions`.
-#[utoipa::path(patch, path = "/comments/{comment}", operation_id = "update_comment",
+#[utoipa::path(patch, path = "/comments/{comment}", operation_id = "updateComment",
     tag = "comments", request_body = CommentPatch,
-    extensions(("x-topos-conflicts" = json!(["in_trash", "value_changed"]))),
+    extensions(("x-problem-types" = json!(["in-trash", "value-changed"]))),
     responses((status = 200, body = Comment)))]
 async fn update(Path(comment): Path<Ref>, write: Write<CommentPatch>) -> HandlerResult {
     write
@@ -68,9 +68,9 @@ async fn update(Path(comment): Path<Ref>, write: Write<CommentPatch>) -> Handler
 /// comment leaves its issue and the search, and `GET /comments/{comment}` still
 /// shows its text to every member. After 30 days Topos erases it with its earlier
 /// texts. The change log never stores comment text.
-#[utoipa::path(delete, path = "/comments/{comment}", operation_id = "delete_comment",
+#[utoipa::path(delete, path = "/comments/{comment}", operation_id = "trashComment",
     tag = "comments",
-    extensions(("x-topos-conflicts" = json!(["in_trash"]))),
+    extensions(("x-problem-types" = json!(["in-trash"]))),
     responses((status = 204)))]
 async fn trash(Path(comment): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
     write
@@ -79,9 +79,9 @@ async fn trash(Path(comment): Path<Ref>, write: Write<Nothing>) -> HandlerResult
 }
 
 /// Restore a trashed comment. Whoever may delete it may restore it.
-#[utoipa::path(post, path = "/comments/{comment}/restore", operation_id = "restore_comment",
+#[utoipa::path(post, path = "/comments/{comment}/restore", operation_id = "restoreComment",
     tag = "comments",
-    extensions(("x-topos-conflicts" = json!(["in_trash"]))),
+    extensions(("x-problem-types" = json!(["in-trash"]))),
     responses((status = 200, body = Comment)))]
 async fn restore(Path(comment): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
     write
@@ -90,7 +90,7 @@ async fn restore(Path(comment): Path<Ref>, write: Write<Nothing>) -> HandlerResu
 }
 
 /// List the replaced texts of a comment, newest first.
-#[utoipa::path(get, path = "/comments/{comment}/versions", operation_id = "list_comment_versions",
+#[utoipa::path(get, path = "/comments/{comment}/versions", operation_id = "listCommentVersions",
     tag = "comments", responses((status = 200, body = Page<CommentVersion>)))]
 async fn versions(Path(comment): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
     read.leaving_out(CommentVersion::ONLY_ALONE)
@@ -102,7 +102,7 @@ async fn versions(Path(comment): Path<Ref>, read: Read<Nothing>) -> HandlerResul
 ///
 /// Patch `body` with it to put it back.
 #[utoipa::path(get, path = "/comments/{comment}/versions/{version}",
-    operation_id = "get_comment_version", tag = "comments",
+    operation_id = "getCommentVersion", tag = "comments",
     responses((status = 200, body = CommentVersion)))]
 async fn version(Path((comment, version)): Path<(Ref, Ref)>, read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| comment::version(tx, &comment, &version).await)

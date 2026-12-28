@@ -3,8 +3,8 @@
 use std::process::ExitCode;
 
 use serde::Serialize;
-use serde_json::{Value, json};
-use topos_api::{ClientError, Code, FieldCode, FieldError, Problem};
+use serde_json::{Map, Value, json};
+use topos_api::{ClientError, FieldCode, FieldViolation, Problem, ProblemType};
 use uuid::Uuid;
 
 /// One for each thing that the caller can do next.
@@ -24,6 +24,7 @@ pub enum Kind {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Failure {
     code: Kind,
     exit_code: u8,
@@ -43,15 +44,16 @@ pub struct Failure {
 
 /// What only an answer of the server has.
 #[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Server {
     #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<Value>,
+    r#type: Option<ProblemType>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    current: Option<Value>,
+    current: Option<Map<String, Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     existing: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    retry_after: Option<Value>,
+    retry_after: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     request_id: Option<Uuid>,
 }
@@ -108,6 +110,14 @@ impl Failure {
         }
     }
 
+    /// With one more sentence, unless it is empty.
+    pub fn also(mut self, more: &str) -> Self {
+        if !more.is_empty() {
+            self.message = format!("{} {more}", self.message);
+        }
+        self
+    }
+
     pub fn is(&self, code: Kind) -> bool {
         self.code == code
     }
@@ -154,7 +164,7 @@ impl Failure {
             self.server
                 .current
                 .iter()
-                .map(|now| format!("Current: {now}")),
+                .map(|now| format!("Current: {}", Value::from(now.clone()))),
         );
         lines.extend(self.about.clone());
         if let Some(key) = &self.retry_key {
@@ -187,9 +197,9 @@ fn with_names(message: &str, names: &[String]) -> String {
     }
 }
 
-impl From<FieldError> for Wrong {
-    fn from(error: FieldError) -> Self {
-        let FieldError {
+impl From<FieldViolation> for Wrong {
+    fn from(error: FieldViolation) -> Self {
+        let FieldViolation {
             field,
             code,
             message,
@@ -209,25 +219,24 @@ impl From<FieldError> for Wrong {
 
 impl From<Problem> for Failure {
     fn from(problem: Problem) -> Self {
-        let unknown = |error: &FieldError| error.code == FieldCode::UnknownReference;
-        let code = match problem.code {
-            Code::Unauthenticated | Code::Forbidden => Kind::Auth,
-            Code::NotFound => Kind::NotFound,
-            Code::Conflict => Kind::Conflict,
-            Code::RateLimited | Code::Internal | Code::Unavailable | Code::Unknown => Kind::Error,
-            _ if !problem.errors.is_empty() && problem.errors.iter().all(unknown) => Kind::NotFound,
+        let unknown = |wrong: &FieldViolation| wrong.code == FieldCode::UnknownReference;
+        let wrong = &problem.violations;
+        let code = match problem.status {
+            401 | 403 => Kind::Auth,
+            404 => Kind::NotFound,
+            409 => Kind::Conflict,
+            429 | 500.. => Kind::Error,
+            _ if !wrong.is_empty() && wrong.iter().all(unknown) => Kind::NotFound,
             _ => Kind::Usage,
         };
-        let reason = problem.reason.map(|reason| json!(reason));
-        let mut more = problem.more;
         Self {
             candidates: problem.candidates,
-            fields: problem.errors.into_iter().map(Wrong::from).collect(),
+            fields: problem.violations.into_iter().map(Wrong::from).collect(),
             server: Box::new(Server {
-                reason: reason.or_else(|| Some(json!(problem.code))),
-                current: more.remove("current"),
+                r#type: Some(problem.r#type),
+                current: problem.current,
                 existing: problem.existing,
-                retry_after: more.remove("retry_after"),
+                retry_after: problem.retry_after,
                 request_id: Some(problem.request_id).filter(|id| !id.is_nil()),
             }),
             ..Self::new(code, problem.detail)
@@ -238,7 +247,7 @@ impl From<Problem> for Failure {
 impl From<ClientError> for Failure {
     fn from(error: ClientError) -> Self {
         match error {
-            ClientError::Refused(problem) => problem.into(),
+            ClientError::Refused(problem) => (*problem).into(),
             ClientError::NoAnswer {
                 reason,
                 key,
@@ -255,23 +264,35 @@ impl From<ClientError> for Failure {
     }
 }
 
-/// `add_labels[0]` is `--add-label`, when the command has that flag.
+/// `addLabels[0]` is `--add-label`, when the command has that flag.
 fn flag(field: &str, flags: &[String]) -> Option<String> {
     let field = field.strip_prefix("set.").unwrap_or(field);
     let name = field.split(['[', '.']).next().unwrap_or_default();
     let name = match name {
-        "add_labels" => "add-label",
-        "description_edits" => "replace",
-        "due_date" => "due",
+        "addLabels" => "add-label",
+        "descriptionEdits" => "replace",
+        "dueDate" => "due",
         "labels" => "label",
-        "remove_labels" => "remove-label",
-        "start_date" => "start",
-        "target_date" => "target",
+        "removeLabels" => "remove-label",
+        "startDate" => "start",
+        "targetDate" => "target",
         "teams" => "team",
-        name => &name.replace('_', "-"),
+        name => &kebab_case(name),
     };
     let known = flags.iter().any(|flag| flag == name);
     known.then(|| format!("--{name}"))
+}
+
+/// `descriptionVersion` as `description-version`.
+fn kebab_case(name: &str) -> String {
+    let mut kebab = String::with_capacity(name.len() + 2);
+    for letter in name.chars() {
+        if letter.is_ascii_uppercase() {
+            kebab.push('-');
+        }
+        kebab.push(letter.to_ascii_lowercase());
+    }
+    kebab
 }
 
 /// Replaces each name of a field in backticks.
@@ -290,34 +311,42 @@ fn with_flags(text: &str, flags: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use topos_api::Reason;
-
     use super::*;
 
     #[test]
     fn each_refusal_has_the_exit_code_that_says_what_to_do() {
-        let wrong = |code| FieldError::new("status", code, "It is wrong.");
+        let wrong = |code| FieldViolation::new("status", code, "It is wrong.");
         let invalid =
             |codes: &[FieldCode]| Problem::invalid(codes.iter().map(|code| wrong(*code)).collect());
         let (unknown, value) = (FieldCode::UnknownReference, FieldCode::InvalidValue);
         for (problem, code) in [
-            (Problem::new(Code::MalformedRequest, ""), Kind::Usage),
-            (Problem::new(Code::MethodNotAllowed, ""), Kind::Usage),
-            (Problem::new(Code::TooLarge, ""), Kind::Usage),
-            (Problem::new(Code::UnsupportedMediaType, ""), Kind::Usage),
-            (Problem::new(Code::IdempotencyKeyReused, ""), Kind::Usage),
+            (Problem::new(ProblemType::MalformedRequest, ""), Kind::Usage),
+            (Problem::new(ProblemType::MethodNotAllowed, ""), Kind::Usage),
+            (Problem::new(ProblemType::TooLarge, ""), Kind::Usage),
+            (
+                Problem::new(ProblemType::UnsupportedMediaType, ""),
+                Kind::Usage,
+            ),
+            (
+                Problem::new(ProblemType::IdempotencyKeyReused, ""),
+                Kind::Usage,
+            ),
             (invalid(&[value]), Kind::Usage),
             (invalid(&[unknown, value]), Kind::Usage),
             (invalid(&[unknown, unknown]), Kind::NotFound),
-            (Problem::new(Code::NotFound, ""), Kind::NotFound),
-            (Problem::new(Code::Unauthenticated, ""), Kind::Auth),
-            (Problem::new(Code::Forbidden, ""), Kind::Auth),
-            (Problem::conflict(Reason::ValueChanged, ""), Kind::Conflict),
-            (Problem::new(Code::RateLimited, ""), Kind::Error),
-            (Problem::new(Code::Internal, ""), Kind::Error),
-            (Problem::new(Code::Unavailable, ""), Kind::Error),
+            (Problem::new(ProblemType::NotFound, ""), Kind::NotFound),
+            (Problem::new(ProblemType::Unauthenticated, ""), Kind::Auth),
+            (Problem::new(ProblemType::Forbidden, ""), Kind::Auth),
+            (Problem::new(ProblemType::ValueChanged, ""), Kind::Conflict),
+            (
+                Problem::new(ProblemType::AlreadyClaimed, ""),
+                Kind::Conflict,
+            ),
+            (Problem::new(ProblemType::RateLimited, ""), Kind::Error),
+            (Problem::new(ProblemType::Internal, ""), Kind::Error),
+            (Problem::new(ProblemType::Unavailable, ""), Kind::Error),
         ] {
-            let of = problem.code;
+            let of = problem.r#type;
             assert_eq!(Failure::from(problem).code, code, "{of:?}");
         }
     }
@@ -326,11 +355,11 @@ mod tests {
     fn an_error_names_the_flag_and_not_the_field() {
         let flags = ["add-label", "description-version", "replace"].map(str::to_owned);
         let errors = vec![
-            FieldError::new("add_labels[0]", FieldCode::InvalidValue, "It is empty."),
-            FieldError::new(
-                "description_version",
+            FieldViolation::new("addLabels[0]", FieldCode::InvalidValue, "It is empty."),
+            FieldViolation::new(
+                "descriptionVersion",
                 FieldCode::Required,
-                "Send its `description_version`, or `description_edits`, `x`.",
+                "Send its `descriptionVersion`, or `descriptionEdits`, `x`.",
             ),
         ];
         let failure = Failure::from(Problem::invalid(errors)).in_flags(&flags);

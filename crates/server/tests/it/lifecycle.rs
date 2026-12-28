@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use topos_api::{Call, FieldCode, Issues, Method, Problem, Reason};
+use topos_api::{Call, FieldCode, Issues, Method, Problem, ProblemType};
 
-use crate::changes::some_key;
+use crate::random_writes::some_key;
 use crate::world::{Agent, Server};
 
 pub async fn write_one(
@@ -42,7 +42,7 @@ pub async fn write_one(
         }
         7 => {
             let [one, two, three] = [(); 3].map(|()| some_key(random));
-            let ranked = json!({ "issues": [one, two], "set": { "rank_after": three } });
+            let ranked = json!({ "issues": [one, two], "set": { "rankAfter": three } });
             agent.patch("/issues/batch", ranked).await
         }
         8 | 9 => {
@@ -52,9 +52,9 @@ pub async fn write_one(
         }
         _ => {
             let read = agent.request(Method::Get, issue, Value::Null).await;
-            let version = read.map_or(Value::Null, |issue| issue["description_version"].clone());
+            let version = read.map_or(Value::Null, |issue| issue["descriptionVersion"].clone());
             let text =
-                json!({ "description": random(1000).to_string(), "description_version": version });
+                json!({ "description": random(1000).to_string(), "descriptionVersion": version });
             agent.patch(issue, text).await
         }
     }
@@ -95,7 +95,7 @@ async fn a_batch_is_created_whole_and_once(owner: PgPool) {
         .map(|n| match n {
             0 => json!({ "team": "ENG", "title": "0", "parent": "ref:last" }),
             49 => json!({ "ref": "last", "team": "ENG", "title": "49", "estimate": 5,
-                          "labels": ["bug"], "blocked_by": ["ref:one", "OPS-1"] }),
+                          "labels": ["bug"], "blockedBy": ["ref:one", "OPS-1"] }),
             1 => json!({ "ref": "one", "team": "ENG", "title": "1", "blocks": ["ref:last"] }),
             n if n % 2 == 0 => json!({ "team": "OPS", "title": n.to_string() }),
             n => json!({ "team": "ENG", "title": n.to_string(), "parent": "ref:last" }),
@@ -119,9 +119,9 @@ async fn a_batch_is_created_whole_and_once(owner: PgPool) {
     assert_eq!(first.value["items"][0]["parent"], json!(made[49]));
     assert!(first.value["items"][0].get("description").is_none());
     let last = agent.get(&format!("/issues/{}", made[49])).await;
-    assert_eq!(last["sub_issues"]["total"], 24);
+    assert_eq!(last["subIssues"]["total"], 24);
     assert_eq!(last["labels"], json!(["bug"]));
-    assert_eq!(last["blocked_by"], json!(["OPS-1", "ENG-2"]));
+    assert_eq!(last["blockedBy"], json!(["OPS-1", "ENG-2"]));
     assert_eq!(keys(&agent, "sort=rank&limit=200").await[1..], made);
 }
 
@@ -132,7 +132,7 @@ async fn a_batch_with_a_fault_changes_nothing_and_names_it(owner: PgPool) {
     let before = agent.head().await;
     let refuse = async |issues: Value| {
         let problem = agent.send(batch(&issues)).await.unwrap_err();
-        let errors = problem.errors.iter();
+        let errors = problem.violations.iter();
         errors.map(|e| e.field.clone()).collect::<Vec<_>>()
     };
     let new = |more: Value| {
@@ -178,7 +178,7 @@ async fn a_batch_with_a_fault_changes_nothing_and_names_it(owner: PgPool) {
     let many: Vec<_> = (0..51).map(|_| new(json!({}))).collect();
     assert_eq!(refuse(json!(many)).await, ["issues"]);
     let alone = agent.request(Method::Post, "/issues", new(json!({ "ref": "a" })));
-    assert_eq!(alone.await.unwrap_err().errors[0].field, "ref");
+    assert_eq!(alone.await.unwrap_err().violations[0].field, "ref");
 
     let change = |issues: Value, set: Value| {
         agent.patch("/issues/batch", json!({ "issues": issues, "set": set }))
@@ -187,20 +187,20 @@ async fn a_batch_with_a_fault_changes_nothing_and_names_it(owner: PgPool) {
     let gone = change(json!([one, "ENG-9"]), done.clone())
         .await
         .unwrap_err();
-    assert_eq!(gone.errors[0].field, "issues[1]");
+    assert_eq!(gone.violations[0].field, "issues[1]");
     let twice = change(json!([one, two, "eng-1"]), done).await.unwrap_err();
-    assert_eq!(twice.errors[0].field, "issues[2]");
+    assert_eq!(twice.violations[0].field, "issues[2]");
     let wrong = change(json!([one]), json!({ "status": "Dnoe" }))
         .await
         .unwrap_err();
-    assert_eq!(wrong.errors[0].field, "set.status");
+    assert_eq!(wrong.violations[0].field, "set.status");
     let under = change(json!([one, two]), json!({ "parent": two }))
         .await
         .unwrap_err();
-    assert_eq!(under.reason, Some(Reason::Cycle));
+    assert_eq!(under.r#type, ProblemType::Cycle);
     let held = json!({ "assignee": "me", "expect": { "title": "one" } });
     let held = change(json!([one, two]), held).await.unwrap_err();
-    assert_eq!(held.more["issue"], json!(two));
+    assert_eq!(held.issue.as_ref(), Some(&two));
     assert_eq!(agent.head().await, before);
 
     let all = change(
@@ -224,10 +224,13 @@ async fn the_trash_takes_one_issue_and_gives_it_back(owner: PgPool) {
     agent.patch(&path(&low), under(&middle)).await.unwrap();
     let before = agent.get(&path(&middle)).await;
 
-    let trashed = agent.delete(&path(&middle)).await.unwrap();
-    assert!(trashed["trashed_at"].is_string());
+    let answer = agent.delete(&path(&middle)).await.unwrap();
+    assert_eq!(answer, Value::Null);
+    let trashed = agent.get(&path(&middle)).await;
+    assert!(trashed["trashedAt"].is_string());
     let head = agent.head().await;
-    assert_eq!(agent.delete(&path(&middle)).await.unwrap(), trashed);
+    agent.delete(&path(&middle)).await.unwrap();
+    assert_eq!(agent.get(&path(&middle)).await, trashed);
     assert_eq!(agent.head().await, head);
     assert_eq!(keys(&agent, "sort=created").await, [&*top, &*low]);
     assert_eq!(
@@ -235,18 +238,18 @@ async fn the_trash_takes_one_issue_and_gives_it_back(owner: PgPool) {
         [&*top, &*low]
     );
     assert_eq!(keys(&agent, "filter=trashed:yes").await, [&*middle]);
-    assert_eq!(agent.get(&path(&top)).await["sub_issues"]["total"], 0);
+    assert_eq!(agent.get(&path(&top)).await["subIssues"]["total"], 0);
 
     let in_trash = async |key: &str, body: Value| {
         let problem = agent.patch(&path(key), body).await.unwrap_err();
-        assert_eq!(problem.reason, Some(Reason::InTrash));
+        assert_eq!(problem.r#type, ProblemType::InTrash);
         assert_eq!(problem.existing.as_deref(), Some(&*middle));
     };
     in_trash(&middle, json!({ "title": "changed" })).await;
     in_trash(&top, under(&middle)).await;
-    in_trash(&top, json!({ "rank_after": middle })).await;
+    in_trash(&top, json!({ "rankAfter": middle })).await;
     let problem = agent.patch(&path(&top), under(&low)).await.unwrap_err();
-    assert_eq!(problem.reason, Some(Reason::Cycle));
+    assert_eq!(problem.r#type, ProblemType::Cycle);
     agent
         .post(
             "/teams/ENG/statuses",
@@ -260,20 +263,17 @@ async fn the_trash_takes_one_issue_and_gives_it_back(owner: PgPool) {
         .unwrap();
     agent.delete(&path(&odd)).await.unwrap();
     let problem = agent.delete("/teams/ENG/statuses/Odd").await.unwrap_err();
-    assert_eq!(
-        (&problem.more["count"], &problem.more["trashed_count"]),
-        (&json!(0), &json!(1))
-    );
+    assert_eq!((problem.count, problem.trashed_count), (Some(0), Some(1)));
     agent
-        .delete("/teams/ENG/statuses/Odd?move_to=Todo")
+        .delete("/teams/ENG/statuses/Odd?moveTo=Todo")
         .await
         .unwrap();
 
     let restore = format!("{}/restore", path(&middle));
     let mut restored = agent.post(&restore, Value::Null).await;
-    restored["updated_at"] = before["updated_at"].clone();
+    restored["updatedAt"] = before["updatedAt"].clone();
     assert_eq!(restored, before);
-    assert_eq!(agent.get(&path(&top)).await["sub_issues"]["total"], 1);
+    assert_eq!(agent.get(&path(&top)).await["subIssues"]["total"], 1);
     let log = agent
         .get(&format!("/changes?after=0&issue={middle}&limit=200"))
         .await;
@@ -286,7 +286,7 @@ async fn after_thirty_days_an_issue_is_erased(owner: PgPool) {
     let secret = json!({ "team": "ENG", "title": "hunter2", "description": "hunter2 again" });
     agent.post("/issues", secret).await;
     let [under, fresh] = agent.issues(["under", "fresh"]).await;
-    let text = json!({ "description": "third hunter2", "description_version": 1 });
+    let text = json!({ "description": "third hunter2", "descriptionVersion": 1 });
     agent.patch("/issues/ENG-1", text).await.unwrap();
     agent
         .patch(&format!("/issues/{under}"), json!({ "parent": "ENG-1" }))
@@ -302,7 +302,7 @@ async fn after_thirty_days_an_issue_is_erased(owner: PgPool) {
     for key in ["ENG-1", &fresh] {
         agent.delete(&format!("/issues/{key}")).await.unwrap();
     }
-    // Bypass triggers to backdate `trashed_at` directly.
+    // Bypass triggers to backdate `trashedAt` directly.
     sqlx::raw_sql(
         "begin; set local session_replication_role = replica;
          update issues set trashed_at = now() - interval '30 days 1 minute'
@@ -378,7 +378,7 @@ async fn a_move_keeps_every_key_and_no_finished_issue_reopens(owner: PgPool) {
         (&there["key"], &there["status"]),
         (&json!("OPS-1"), &json!("Done"))
     );
-    assert_eq!(there["completed_at"], done["completed_at"]);
+    assert_eq!(there["completedAt"], done["completedAt"]);
     assert_eq!(agent.head().await, head + 1);
     assert_eq!(agent.get(&path).await, there);
     agent
@@ -404,7 +404,7 @@ async fn a_move_keeps_every_key_and_no_finished_issue_reopens(owner: PgPool) {
     );
     let twice = json!({ "team": "OPS", "status": "Later" });
     let problem = agent.patch(&path, twice).await.unwrap_err();
-    assert_eq!(problem.errors[0].field, "status");
+    assert_eq!(problem.violations[0].field, "status");
     let both = json!({ "issues": [moved, "CORE-2"], "set": to("OPS") });
     let both = agent.patch("/issues/batch", both).await.unwrap();
     assert_eq!(field(&both, "key"), ["OPS-1", "OPS-2"]);
@@ -422,14 +422,14 @@ async fn a_replaced_text_is_kept_and_an_edit_names_its_place(owner: PgPool) {
         let edits = edits
             .iter()
             .map(|(old, new)| json!({ "old": old, "new": new }));
-        json!({ "description_edits": edits.collect::<Vec<_>>() })
+        json!({ "descriptionEdits": edits.collect::<Vec<_>>() })
     };
 
     let second = edit(edits(&[("one", "1"), ("1 two", "1, 2,")]))
         .await
         .unwrap();
     assert_eq!(second["description"], "1, 2, two");
-    assert_eq!(second["description_version"], 2);
+    assert_eq!(second["descriptionVersion"], 2);
     let other = Agent {
         client: agent.client.clone(),
         token: agent.token.clone(),
@@ -439,31 +439,28 @@ async fn a_replaced_text_is_kept_and_an_edit_names_its_place(owner: PgPool) {
         (edits(&[(",", ";")]), 0, 2),
     ] {
         let problem = other.patch("/issues/ENG-1", bad).await.unwrap_err();
-        assert_eq!(problem.reason, Some(Reason::EditMismatch));
-        assert_eq!(
-            (&problem.more["entry"], &problem.more["count"]),
-            (&json!(entry), &json!(count))
-        );
+        assert_eq!(problem.r#type, ProblemType::EditMismatch);
+        assert_eq!((problem.entry, problem.count), (Some(entry), Some(count)));
     }
     let mut stale = edits(&[("two", "2")]);
-    stale["description_version"] = json!(1);
+    stale["descriptionVersion"] = json!(1);
     assert_eq!(
-        edit(stale).await.unwrap_err().reason,
-        Some(Reason::DescriptionChanged)
+        edit(stale).await.unwrap_err().r#type,
+        ProblemType::DescriptionChanged
     );
     let mut both = edits(&[("two", "2")]);
     both["description"] = json!("whole");
     assert_eq!(
-        edit(both).await.unwrap_err().errors[0].field,
-        "description_edits"
+        edit(both).await.unwrap_err().violations[0].field,
+        "descriptionEdits"
     );
     let long = "x".repeat(99_999);
     let problem = edit(edits(&[("two", &long)])).await.unwrap_err();
-    assert_eq!(json!(problem.errors[0].code), "too_long");
+    assert_eq!(json!(problem.violations[0].code), "too_long");
     assert_eq!(edit(edits(&[("two", "two")])).await.unwrap(), second);
     let cleared = edit(edits(&[("1, 2, two", "")])).await.unwrap();
     assert_eq!(
-        (&cleared["description"], &cleared["description_version"]),
+        (&cleared["description"], &cleared["descriptionVersion"]),
         (&Value::Null, &json!(3))
     );
     edit(json!({ "description": "again" })).await.unwrap();
@@ -477,7 +474,7 @@ async fn a_replaced_text_is_kept_and_an_edit_names_its_place(owner: PgPool) {
         .collect();
     assert_eq!(numbers, [2, 1]);
     assert!(versions[0].get("description").is_none());
-    assert_eq!(versions[0]["at"], second["updated_at"]);
+    assert_eq!(versions[0]["at"], second["updatedAt"]);
     assert_eq!(versions[0]["actor"]["user"], "caleb");
     assert_eq!(
         agent.get(&format!("{path}/1")).await["description"],
@@ -516,9 +513,9 @@ async fn an_issue_is_where_it_was_put(owner: PgPool) {
         let at = if random(4) > 0 { 1 } else { at };
         if random(2) == 0 {
             let after = at.checked_sub(1).map(|at| order[at].clone());
-            place(moved.clone(), "rank_after", after).await.unwrap();
+            place(moved.clone(), "rankAfter", after).await.unwrap();
         } else {
-            place(moved.clone(), "rank_before", order.get(at).cloned())
+            place(moved.clone(), "rankBefore", order.get(at).cloned())
                 .await
                 .unwrap();
         }
@@ -527,26 +524,29 @@ async fn an_issue_is_where_it_was_put(owner: PgPool) {
     }
     let head = agent.head().await;
     let (first, second) = (order[0].clone(), order[1].clone());
-    place(vec![second.clone()], "rank_after", Some(first.clone()))
+    place(vec![second.clone()], "rankAfter", Some(first.clone()))
         .await
         .unwrap();
-    place(vec![first.clone(), second.clone()], "rank_after", None)
+    place(vec![first.clone(), second.clone()], "rankAfter", None)
         .await
         .unwrap();
     assert_eq!(agent.head().await, head);
-    let itself = place(vec![first, second.clone()], "rank_before", Some(second));
-    assert_eq!(itself.await.unwrap_err().errors[0].field, "set.rank_before");
-    for field in ["rank_after", "rank_before"] {
+    let itself = place(vec![first, second.clone()], "rankBefore", Some(second));
+    assert_eq!(
+        itself.await.unwrap_err().violations[0].field,
+        "set.rankBefore"
+    );
+    for field in ["rankAfter", "rankBefore"] {
         let nowhere = place(order[3..5].to_vec(), field, Some("NOPE-999".to_owned()));
         let nowhere = nowhere.await.unwrap_err();
-        assert_eq!(nowhere.errors[0].field, format!("set.{field}"));
-        assert_eq!(nowhere.errors[0].code, FieldCode::UnknownReference);
+        assert_eq!(nowhere.violations[0].field, format!("set.{field}"));
+        assert_eq!(nowhere.violations[0].code, FieldCode::UnknownReference);
     }
     assert_eq!(agent.head().await, head);
     assert_eq!(keys(&agent, "sort=rank").await, order);
-    let both = json!({ "rank_before": null, "rank_after": null });
+    let both = json!({ "rankBefore": null, "rankAfter": null });
     let both = agent.patch("/issues/ENG-1", both).await.unwrap_err();
-    assert_eq!(both.errors[0].field, "rank_before");
+    assert_eq!(both.violations[0].field, "rankBefore");
 }
 
 async fn keys_of(agent: &Agent, count: usize) -> Vec<String> {
@@ -559,7 +559,7 @@ async fn keys_of(agent: &Agent, count: usize) -> Vec<String> {
 
 /// Puts everything in the trash there a month earlier.
 pub async fn a_month_later(owner: &PgPool) {
-    // Bypass triggers to backdate `trashed_at` directly.
+    // Bypass triggers to backdate `trashedAt` directly.
     sqlx::raw_sql(
         "begin; set local session_replication_role = replica;
          update issues set trashed_at = trashed_at - interval '31 days';
@@ -594,12 +594,12 @@ async fn a_merge_keeps_every_text_of_the_issue_that_goes(owner: PgPool) {
     let file = agent.upload("early.log", b"hunter2").await.unwrap();
     let first = format!("hunter2 one {}", file.markdown);
     for (version, text) in [(1, &*first), (2, "hunter2 two"), (3, "hunter2 three")] {
-        let text = json!({ "description": text, "description_version": version });
+        let text = json!({ "description": text, "descriptionVersion": version });
         agent.patch(&format!("/issues/{goes}"), text).await.unwrap();
     }
-    let own = json!({ "description": "own", "description_version": 1 });
+    let own = json!({ "description": "own", "descriptionVersion": 1 });
     agent.patch(&format!("/issues/{stays}"), own).await.unwrap();
-    let own = json!({ "description": "own again", "description_version": 2 });
+    let own = json!({ "description": "own again", "descriptionVersion": 2 });
     agent.patch(&format!("/issues/{stays}"), own).await.unwrap();
     let before = agent
         .get(&format!("/issues/{goes}/description-versions"))
@@ -614,7 +614,7 @@ async fn a_merge_keeps_every_text_of_the_issue_that_goes(owner: PgPool) {
         let page = agent.get(&path).await;
         let versions = page["items"].as_array().unwrap().iter();
         let of = |version: &Value| {
-            let from = version["from_issue"].as_str().unwrap_or("-").to_owned();
+            let from = version["fromIssue"].as_str().unwrap_or("-").to_owned();
             (from, version["version"].as_i64().unwrap())
         };
         versions.map(of).collect::<Vec<_>>()
@@ -727,7 +727,7 @@ async fn each_key_of_a_merged_issue_reads_the_texts_of_that_issue(owner: PgPool)
     for (team, title) in [("ENG", "stays"), ("OPS", "goes")] {
         let new = json!({ "team": team, "title": title, "description": format!("{title} one") });
         agent.post("/issues", new).await;
-        let text = json!({ "description": format!("{title} two"), "description_version": 1 });
+        let text = json!({ "description": format!("{title} two"), "descriptionVersion": 1 });
         let path = format!("/issues/{team}-1");
         agent.patch(&path, text).await.unwrap();
     }
@@ -744,10 +744,7 @@ async fn each_key_of_a_merged_issue_reads_the_texts_of_that_issue(owner: PgPool)
     let read = async |key: &str| {
         let path = format!("/issues/{key}/description-versions/1");
         let version = agent.request(Method::Get, &path, Value::Null).await?;
-        Ok::<_, Problem>((
-            version["description"].clone(),
-            version["from_issue"].clone(),
-        ))
+        Ok::<_, Problem>((version["description"].clone(), version["fromIssue"].clone()))
     };
     for key in ["CORE-2", "core-2", "ENG-2", "OPS-1"] {
         let expected = (json!("goes one"), json!("CORE-2"));

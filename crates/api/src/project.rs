@@ -8,6 +8,7 @@ use crate::{
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Project {
     pub id: ProjectId,
@@ -83,6 +84,7 @@ impl Progress {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Milestone {
     pub id: MilestoneId,
@@ -95,11 +97,11 @@ pub struct Milestone {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "schema", schema(example = json!({
     "name": "Faster search", "teams": ["ENG"], "status": "planned", "lead": "me",
-    "target_date": "2027-03-01", "description": "Results in 100 ms."
+    "targetDate": "2027-03-01", "description": "Results in 100 ms."
 })))]
 pub struct NewProject {
     #[serde(default, skip_serializing_if = "Field::is_absent")]
@@ -123,7 +125,7 @@ pub struct NewProject {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "schema", schema(example = json!({
     "status": "started", "lead": "me", "expect": { "lead": null }
@@ -144,14 +146,14 @@ pub struct ProjectPatch {
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     #[cfg_attr(feature = "schema", schema(value_type = Option<Date>))]
     pub target_date: Field<Option<Date>>,
-    /// Requires `description_version` when replacing non-empty text.
+    /// Requires `descriptionVersion` when replacing non-empty text.
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     pub description: Field<Option<Markdown>>,
     /// Atomic ordered search-and-replace edits (1 to 50). Mutually exclusive with `description`.
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     #[cfg_attr(feature = "schema", schema(value_type = Vec<TextEdit>, min_items = 1, max_items = 50))]
     pub description_edits: Field<Vec<TextEdit>>,
-    /// Required with `description` when replacing existing text; optimistic lock with `description_edits`.
+    /// Required with `description` when replacing existing text; optimistic lock with `descriptionEdits`.
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     pub description_version: Field<i32>,
     #[serde(default, skip_serializing_if = "Expect::is_empty")]
@@ -159,9 +161,9 @@ pub struct ProjectPatch {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "schema", schema(example = json!({ "name": "Launch", "target_date": "2027-02-01" })))]
+#[cfg_attr(feature = "schema", schema(example = json!({ "name": "Launch", "targetDate": "2027-02-01" })))]
 pub struct NewMilestone {
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     pub id: Field<MilestoneId>,
@@ -175,7 +177,7 @@ pub struct NewMilestone {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "schema", schema(example = json!({ "name": "First users", "position": 0 })))]
 pub struct MilestonePatch {

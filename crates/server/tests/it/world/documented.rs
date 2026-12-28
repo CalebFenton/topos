@@ -40,12 +40,12 @@ pub async fn note(State(found): State<Undocumented>, request: Request, next: Nex
     let body = to_bytes(body, usize::MAX).await.unwrap();
     if status == 409 {
         let problem: Value = serde_json::from_slice(&body).unwrap();
-        let mut known = operation["x-topos-conflicts"]
+        let mut known = operation["x-problem-types"]
             .as_array()
             .into_iter()
             .flatten();
-        if !known.any(|known| *known == problem["reason"]) {
-            add(format!("the conflict {}", problem["reason"]));
+        if !known.any(|known| *known == problem["type"]) {
+            add(format!("the conflict {}", problem["type"]));
         }
     }
     Response::from_parts(parts, Body::from(body))

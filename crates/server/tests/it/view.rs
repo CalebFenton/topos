@@ -60,7 +60,7 @@ async fn a_view_that_nobody_can_read_is_refused_and_one_that_broke_can_be_mended
         agent.request(Method::Post, "/views", new)
     };
     let problem = create("Bad", "status:Dunno").await.unwrap_err();
-    assert_eq!(problem.errors[0].field, "filter");
+    assert_eq!(problem.violations[0].field, "filter");
     create("Queue", "status:\"In Review\"").await.unwrap();
     let taken = create("queue", "").await.unwrap_err();
     assert_eq!(taken.existing.as_deref(), Some("Queue"));
@@ -71,7 +71,7 @@ async fn a_view_that_nobody_can_read_is_refused_and_one_that_broke_can_be_mended
     let problem = agent
         .request(Method::Get, "/issues?view=Queue", json!(null))
         .await;
-    assert_eq!(problem.unwrap_err().errors[0].candidates[0], "Review");
+    assert_eq!(problem.unwrap_err().violations[0].candidates[0], "Review");
     let view = "/views/Queue";
     agent
         .patch(view, json!({ "name": "Reviews" }))

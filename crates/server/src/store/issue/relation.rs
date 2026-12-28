@@ -1,6 +1,6 @@
 //! Issue relations; both endpoints display the relation, so both are updated and logged.
 
-use topos_api::{Category, Issue, IssueId, Problem, Reason, Ref, RelationType};
+use topos_api::{Category, Issue, IssueId, Problem, ProblemType, Ref, RelationType};
 
 use super::chain::refuse_loop;
 use super::{load, rewrite, writable};
@@ -91,10 +91,11 @@ pub async fn relate(
         if let Some(original) = &shown.duplicate_of {
             let key = &shown.key;
             let detail = format!("{key} is a duplicate of {original}. Remove that first.");
-            return Err(Error::Refused(Problem {
+            return Err(Problem {
                 existing: Some(original.clone()),
-                ..Problem::conflict(Reason::AlreadyDuplicate, detail)
-            }));
+                ..Problem::new(ProblemType::AlreadyDuplicate, detail)
+            }
+            .into());
         }
         edge.add(tx).await?;
         let team = names.team_of(row.team_id);

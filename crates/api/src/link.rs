@@ -7,6 +7,7 @@ use crate::{Actor, Call, Field, LinkId, Page, Ref, Title};
 
 /// External URL attached to an issue; unique per `(issue, url)`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Link {
     pub id: LinkId,
@@ -105,22 +106,11 @@ impl std::str::FromStr for LinkUrl {
 #[cfg_attr(feature = "schema", schema(example = json!({
     "url": "https://github.com/acme/api/pull/7", "title": "Keep the reset token for one hour"
 })))]
-pub struct PutLink {
+pub struct NewLink {
     pub url: LinkUrl,
     /// Preserves an existing link's title when omitted.
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     pub title: Field<Option<Title>>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(utoipa::IntoParams))]
-#[cfg_attr(feature = "schema", into_params(parameter_in = Query))]
-pub struct DeleteLink {
-    #[cfg_attr(
-        feature = "schema",
-        param(example = "https://github.com/acme/api/pull/7")
-    )]
-    pub url: LinkUrl,
 }
 
 impl Link {
@@ -128,11 +118,16 @@ impl Link {
         Call::get(["issues", issue.as_str(), "links"])
     }
 
-    pub fn put(issue: &Ref, link: &PutLink) -> Call<Self> {
-        Call::put(["issues", issue.as_str(), "links"]).body(link)
+    pub fn get(link: &Ref) -> Call<Self> {
+        Call::get(["links", link.as_str()])
     }
 
-    pub fn delete(issue: &Ref, url: LinkUrl) -> Call<()> {
-        Call::delete(["issues", issue.as_str(), "links"]).query(&DeleteLink { url })
+    /// Adds a link, or changes the title of the one with the same URL.
+    pub fn create(issue: &Ref, new: &NewLink) -> Call<Self> {
+        Call::post(["issues", issue.as_str(), "links"], new)
+    }
+
+    pub fn delete(link: &Ref) -> Call<()> {
+        Call::delete(["links", link.as_str()])
     }
 }

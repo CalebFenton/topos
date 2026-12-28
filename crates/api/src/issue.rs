@@ -7,8 +7,8 @@ use strum::VariantArray;
 
 use crate::problem::name_of;
 use crate::{
-    Actor, Call, Category, CycleId, Expect, Field, Found, IssueId, Method, MilestoneId, Page,
-    ProjectId, Ref, StatusId, TeamId, Title, UserId,
+    Actor, Call, Category, CycleId, Expect, Field, IssueId, Method, MilestoneId, Page, ProjectId,
+    Ref, SearchResult, StatusId, TeamId, Title, UserId,
 };
 
 mod batch;
@@ -22,11 +22,12 @@ mod read;
 pub use batch::{Issues, IssuesPatch, NewIssues};
 pub use description::{DescriptionVersion, Rewrite, TextEdit};
 pub use edit::Times;
-pub use parts::{IssueContext, NearIssue, Nearness, Parts, RelationType};
+pub use parts::{IssueContext, IssueRelationKind, Parts, RelatedIssue, RelationType};
 pub use rank::{Place, ranks_between};
 pub use read::{MarkRead, ReadBy, ReadMark};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Issue {
     pub id: IssueId,
@@ -55,7 +56,7 @@ pub struct Issue {
     pub milestone: Option<String>,
     /// Cycle number within `team`.
     pub cycle: Option<String>,
-    /// Issues waiting on this one. Omitted from list responses; modify via `/issues/{issue}/relations/{type}/{other}`.
+    /// Issues waiting on this one. Omitted from list responses; modify via `/issues/{issue}/relations/{relationType}/{relatedIssue}`.
     #[serde(default)]
     pub blocks: Vec<String>,
     /// Issues this one waits on (including closed issues). Omitted from list responses.
@@ -73,7 +74,7 @@ pub struct Issue {
     pub due_date: Option<Date>,
     /// Team-defined size from 0 to 1000.
     pub estimate: Option<i32>,
-    /// Workspace-wide manual sort key, lowest first (`sort=rank`). Set via `rank_after` or `rank_before`.
+    /// Workspace-wide manual sort key, lowest first (`sort=rank`). Set via `rankAfter` or `rankBefore`.
     /// New issues append at the end; rebalancing renumbers neighbors and logs a change per moved issue.
     pub rank: i64,
     /// Last person who marked the title and description as read, or `null` if none. Browser-only.
@@ -86,9 +87,9 @@ pub struct Issue {
     pub updated_at: Timestamp,
     /// Set on entering `started` if empty; cleared by `backlog` or `unstarted`. Change `status` to update.
     pub started_at: Option<Timestamp>,
-    /// Set on entering `completed`; keeps `started_at`, clears `canceled_at`, and persists across `completed` statuses.
+    /// Set on entering `completed`; keeps `startedAt`, clears `canceledAt`, and persists across `completed` statuses.
     pub completed_at: Option<Timestamp>,
-    /// Set on entering `canceled`; keeps `started_at` and clears `completed_at`. Change `status` to update.
+    /// Set on entering `canceled`; keeps `startedAt` and clears `completedAt`. Change `status` to update.
     pub canceled_at: Option<Timestamp>,
     /// Set while in the trash; modify via `DELETE /issues/{issue}` or `POST /issues/{issue}/restore`.
     pub trashed_at: Option<Timestamp>,
@@ -96,7 +97,7 @@ pub struct Issue {
     /// Up to 5 issues nearest in meaning, of any status; only in the answer to a create with
     /// `similar=true`. The nearest may have nothing to do with it: read the titles.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub similar: Vec<Found>,
+    pub similar: Vec<SearchResult>,
 }
 
 /// Direct non-trashed child issues.
@@ -191,12 +192,12 @@ impl Markdown {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "schema", schema(example = json!({
     "team": "ENG", "title": "Login fails after a password reset", "priority": "high",
-    "parent": "ENG-1", "due_date": "2027-01-15", "labels": ["bug"],
-    "blocked_by": ["ENG-2"], "project": "Login rewrite", "milestone": "Beta", "cycle": "next"
+    "parent": "ENG-1", "dueDate": "2027-01-15", "labels": ["bug"],
+    "blockedBy": ["ENG-2"], "project": "Login rewrite", "milestone": "Beta", "cycle": "next"
 })))]
 pub struct NewIssue {
     /// Batch-only local identifier referenced by sibling entries as `ref:NAME` (such as `"parent": "ref:api"`).
@@ -215,7 +216,7 @@ pub struct NewIssue {
     pub title: Title,
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     pub description: Field<Option<Markdown>>,
-    /// Defaults to the team's `default_status`.
+    /// Defaults to the team's `defaultStatus`.
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     pub status: Field<Ref>,
     #[serde(default, skip_serializing_if = "Field::is_absent")]
@@ -266,10 +267,10 @@ pub struct CreateIssueQuery {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "schema", schema(example = json!({
-    "status": "In Progress", "add_labels": ["bug"], "expect": { "status": "Backlog" }
+    "status": "In Progress", "addLabels": ["bug"], "expect": { "status": "Backlog" }
 })))]
 pub struct IssuePatch {
     /// Moves the issue to another team and assigns a new key (previous keys keep resolving; moving
@@ -281,17 +282,17 @@ pub struct IssuePatch {
     pub team: Field<Ref>,
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     pub title: Field<Title>,
-    /// Requires `description_version` when replacing non-empty text (missing returns 422; stale
+    /// Requires `descriptionVersion` when replacing non-empty text (missing returns 422; stale
     /// returns 409 with `current`). Sending unchanged text succeeds regardless of version.
     /// `@username` mentions notify workspace members.
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     pub description: Field<Option<Markdown>>,
     /// Atomic ordered search-and-replace edits (1 to 50). Each `old` must match once or the request
-    /// returns 409 `edit_mismatch` with `entry` and `count`. Mutually exclusive with `description`.
+    /// returns 409 `/problems/edit-mismatch` with `entry` and `count`. Mutually exclusive with `description`.
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     #[cfg_attr(feature = "schema", schema(value_type = Vec<TextEdit>, min_items = 1, max_items = 50))]
     pub description_edits: Field<Vec<TextEdit>>,
-    /// Required with `description` when replacing existing text; acts as an optimistic lock with `description_edits`.
+    /// Required with `description` when replacing existing text; acts as an optimistic lock with `descriptionEdits`.
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     pub description_version: Field<i32>,
     /// Status of the issue's team. Reopening an issue in a completed cycle moves it to the active or next cycle.
@@ -321,13 +322,13 @@ pub struct IssuePatch {
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     #[cfg_attr(feature = "schema", schema(value_type = Option<i32>, minimum = 0, maximum = 1000))]
     pub estimate: Field<Option<i32>>,
-    /// Place immediately after this issue in manual order (`null` places first). Mutually exclusive with `rank_before`.
+    /// Place immediately after this issue in manual order (`null` places first). Mutually exclusive with `rankBefore`.
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     pub rank_after: Field<Option<Ref>>,
-    /// Place immediately before this issue in manual order (`null` places last). Mutually exclusive with `rank_after`.
+    /// Place immediately before this issue in manual order (`null` places last). Mutually exclusive with `rankAfter`.
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     pub rank_before: Field<Option<Ref>>,
-    /// Replaces all labels. Applied before `add_labels`, then `remove_labels`, if combined.
+    /// Replaces all labels. Applied before `addLabels`, then `removeLabels`, if combined.
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     #[cfg_attr(feature = "schema", schema(value_type = Vec<Ref>, max_items = 50))]
     pub labels: Field<Vec<Ref>>,
@@ -370,7 +371,7 @@ pub struct IssueQuery {
     /// Default: 50 (range 1 to 200).
     #[cfg_attr(feature = "schema", param(minimum = 1, maximum = 200))]
     pub limit: Option<u32>,
-    /// `next_cursor` from the previous page.
+    /// `nextCursor` from the previous page.
     pub cursor: Option<String>,
 }
 
@@ -378,11 +379,11 @@ impl Issue {
     /// Fields omitted from list responses unless explicitly requested via `fields`.
     pub const ONLY_ALONE: &'static [&'static str] = &[
         "description",
-        "sub_issues",
+        "subIssues",
         "blocks",
-        "blocked_by",
-        "duplicate_of",
-        "duplicated_by",
+        "blockedBy",
+        "duplicateOf",
+        "duplicatedBy",
         "related",
         "similar",
     ];
@@ -403,7 +404,12 @@ impl Issue {
         Call::patch(["issues", issue.as_str()], patch)
     }
 
-    pub fn trash(issue: &Ref) -> Call<Self> {
+    /// Takes the issue to work on it, unless somebody has it.
+    pub fn claim(issue: &Ref) -> Call<Self> {
+        Call::new(Method::Post, ["issues", issue.as_str(), "claim"])
+    }
+
+    pub fn trash(issue: &Ref) -> Call<()> {
         Call::delete(["issues", issue.as_str()])
     }
 

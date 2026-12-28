@@ -249,6 +249,6 @@ fn a_wrong_line_says_what_is_right() {
         let failure = wrong(line).expect(line);
         let shown = serde_json::json!(failure);
         assert_eq!(shown["message"], message, "{line}");
-        assert_eq!(shown["exit_code"], 2, "{line}");
+        assert_eq!(shown["exitCode"], 2, "{line}");
     }
 }

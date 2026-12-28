@@ -38,7 +38,7 @@ async fn waits(person: &Browser) -> Vec<String> {
         let text = |field: &str| told[field].as_str().unwrap();
         format!("{} {}", text("reason"), text("issue"))
     };
-    told.filter(|told| told["read_at"].is_null())
+    told.filter(|told| told["readAt"].is_null())
         .map(line)
         .collect()
 }
@@ -62,15 +62,43 @@ pub async fn mark_what_is_read(person: &Browser, number: u32) {
         let Ok(now) = send(Method::Get, issue.clone(), Value::Null).await else {
             continue;
         };
-        let mark = json!({ "version": now["description_version"], "title": now["title"] });
-        let _ = send(Method::Put, format!("{issue}/read"), mark).await;
+        let mark = json!({ "version": now["descriptionVersion"], "title": now["title"] });
+        let _ = send(Method::Put, format!("{issue}/read-mark"), mark).await;
         if number.is_multiple_of(2) {
-            let _ = send(Method::Delete, format!("{issue}/read"), Value::Null).await;
+            let _ = send(Method::Delete, format!("{issue}/read-mark"), Value::Null).await;
         }
-        let _ = send(Method::Put, format!("{issue}/follow"), Value::Null).await;
+        let _ = send(Method::Put, format!("{issue}/subscription"), Value::Null).await;
         let read = json!({ "read": !number.is_multiple_of(3) });
         let read = send(Method::Patch, "/notifications".to_owned(), read).await;
         read.unwrap();
+    }
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn the_inbox_gives_only_what_is_unread_or_read_when_asked(owner: PgPool) {
+    let World {
+        server: _server,
+        caleb,
+        agent,
+        ..
+    } = World::new(owner).await;
+    agent.issues(["One", "Two"]).await;
+    for issue in ["ENG-1", "ENG-2"] {
+        let assign = json!({ "assignee": "me" });
+        let path = format!("/issues/{issue}");
+        agent.patch(&path, assign).await.unwrap();
+    }
+    let read = json!({ "read": true, "issues": ["ENG-1"] });
+    change(&caleb, "/notifications", read).await;
+    for (query, expected) in [
+        ("", &["ENG-2", "ENG-1"][..]),
+        ("?unread=true", &["ENG-2"]),
+        ("?unread=false", &["ENG-1"]),
+    ] {
+        let page = caleb.get(&format!("/notifications{query}")).await;
+        let items = page["items"].as_array().unwrap().iter();
+        let issues: Vec<_> = items.map(|told| told["issue"].as_str().unwrap()).collect();
+        assert_eq!(issues, expected, "{query}");
     }
 }
 
@@ -87,12 +115,12 @@ async fn an_agent_tells_its_own_person_once_and_a_person_not_themselves(owner: P
     assert_eq!(waits(&caleb).await, [""; 0], "it is not about him");
 
     let all = json!({ "assignee": "me", "status": "In Review", "description": "@caleb look",
-                      "description_version": 1 });
+                      "descriptionVersion": 1 });
     agent.patch("/issues/ENG-1", all).await.unwrap();
     assert_eq!(waited(&caleb).await, ["mentioned ENG-1"]);
     let again = json!({ "assignee": "caleb", "status": "In Review", "title": "Login" });
     agent.patch("/issues/ENG-1", again).await.unwrap();
-    let text = json!({ "description": "@caleb look here", "description_version": 2 });
+    let text = json!({ "description": "@caleb look here", "descriptionVersion": 2 });
     agent.patch("/issues/ENG-1", text).await.unwrap();
     assert_eq!(waited(&caleb).await, [""; 0]);
 
@@ -149,7 +177,7 @@ async fn an_agent_takes_an_issue_and_its_person_hears_of_the_review(owner: PgPoo
         .patch("/issues/ENG-1", take.clone())
         .await
         .unwrap_err();
-    assert_eq!(late.reason, Some(topos_api::Reason::ValueChanged));
+    assert_eq!(late.r#type, topos_api::ProblemType::ValueChanged);
     assert_eq!(waited(&caleb).await, [""; 0]);
     assert_eq!(waited(&ann).await, [""; 0]);
     let mine = agent.get("/issues?filter=assignee:me").await;
@@ -162,7 +190,7 @@ async fn an_agent_takes_an_issue_and_its_person_hears_of_the_review(owner: PgPoo
     github.tell(&Pull::new(7, "ENG-1: Do it", "do-it")).await;
     assert_eq!(waited(&caleb).await, ["review ENG-1"]);
 
-    let leave = caleb.request(Method::Delete, "/issues/ENG-2/follow", Value::Null);
+    let leave = caleb.request(Method::Delete, "/issues/ENG-2/subscription", Value::Null);
     leave.await.unwrap();
     agent.patch("/issues/ENG-2", take).await.unwrap();
     assert_eq!(followers("ENG-2").await, json!(["ann"]));
@@ -229,7 +257,7 @@ async fn those_who_follow_an_issue_hear_of_its_comments_and_its_end(owner: PgPoo
     change(&caleb, &path, json!({ "body": "Hello @ben" })).await;
     assert_eq!(waited(&ann).await, [""; 0]);
     assert_eq!(waited(&ben).await, ["mentioned ENG-1"]);
-    let follow = "/issues/ENG-1/follow";
+    let follow = "/issues/ENG-1/subscription";
     let left = ann.request(Method::Delete, follow, Value::Null).await;
     assert_eq!(left.unwrap(), json!({ "followers": ["ben"] }));
     comment("For @ann").await;
@@ -309,7 +337,7 @@ async fn a_person_hears_what_an_agent_does_to_what_they_made(owner: PgPool) {
     }
     agent.issues(["Of the agent"]).await;
     // To leave an issue ends the news of others, and not of what an agent does to it.
-    let leave = caleb.request(Method::Delete, "/issues/ENG-1/follow", Value::Null);
+    let leave = caleb.request(Method::Delete, "/issues/ENG-1/subscription", Value::Null);
     leave.await.unwrap();
     let patch = async |issue: &str, patch: Value| {
         agent
@@ -395,7 +423,7 @@ async fn an_inbox_is_marked_by_its_person_alone(owner: PgPool) {
     agent.issues(["One", "Two"]).await;
     let ask = json!({ "issues": ["ENG-1", "ENG-2"], "set": { "assignee": "ann" } });
     agent.patch("/issues/batch", ask).await.unwrap();
-    let seen = ann.get("/notifications").await["items"][0]["created_at"].take();
+    let seen = ann.get("/notifications").await["items"][0]["createdAt"].take();
     caleb
         .post("/issues/ENG-1/comments", json!({ "body": "Later @ben" }))
         .await;
@@ -410,8 +438,8 @@ async fn an_inbox_is_marked_by_its_person_alone(owner: PgPool) {
     let nowhere = json!({ "read": true, "issues": ["ENG-9"] });
     let refused = ann.request(Method::Patch, "/notifications", nowhere);
     assert_eq!(
-        refused.await.unwrap_err().code,
-        topos_api::Code::ValidationFailed
+        refused.await.unwrap_err().r#type,
+        topos_api::ProblemType::ValidationFailed
     );
 
     assert_eq!(agent.get("/notifications").await["items"], json!([]));
@@ -446,19 +474,19 @@ async fn a_person_marks_the_text_that_they_read(owner: PgPool) {
     let mark = async |person: &Browser, version: i32, title: &str| {
         let read = json!({ "version": version, "title": title });
         person
-            .request(Method::Put, "/issues/ENG-1/read", read)
+            .request(Method::Put, "/issues/ENG-1/read-mark", read)
             .await
     };
     let read = mark(&caleb, 1, "One").await.unwrap();
     assert_eq!(read["read"]["user"], "caleb");
     assert_eq!(read["read"]["current"], true);
-    assert_eq!(read["updated_at"], before["updated_at"]);
+    assert_eq!(read["updatedAt"], before["updatedAt"]);
     let head = agent.head().await;
     assert_eq!(mark(&caleb, 1, "One").await.unwrap()["read"], read["read"]);
     assert_eq!(agent.head().await, head, "the same mark again is no change");
     let token = caleb.token("laptop", "person").await;
     let refused = token.put(
-        "/issues/ENG-1/read",
+        "/issues/ENG-1/read-mark",
         json!({ "version": 1, "title": "One" }),
     );
     assert_eq!(refused.await.unwrap_err().status, 403);
@@ -471,7 +499,7 @@ async fn a_person_marks_the_text_that_they_read(owner: PgPool) {
     for (change, version) in [
         (json!({ "title": "Other" }), 1),
         (
-            json!({ "description": "Second", "description_version": 1 }),
+            json!({ "description": "Second", "descriptionVersion": 1 }),
             2,
         ),
     ] {
@@ -491,8 +519,8 @@ async fn a_person_marks_the_text_that_they_read(owner: PgPool) {
         );
         for (old, title) in [(version, "Other"), (version - 1, "Another")] {
             let old = mark(&ann, old, title).await.unwrap_err();
-            assert_eq!(old.reason, Some(topos_api::Reason::DescriptionChanged));
-            assert_eq!(old.more["current"]["title"], "Another");
+            assert_eq!(old.r#type, topos_api::ProblemType::DescriptionChanged);
+            assert_eq!(old.current.unwrap()["title"], "Another");
         }
         let back = json!({ "title": "One" });
         agent.patch("/issues/ENG-1", back).await.unwrap();
@@ -502,7 +530,7 @@ async fn a_person_marks_the_text_that_they_read(owner: PgPool) {
         let person = person.clone();
         async move {
             person
-                .request(Method::Delete, "/issues/ENG-1/read", Value::Null)
+                .request(Method::Delete, "/issues/ENG-1/read-mark", Value::Null)
                 .await
         }
     };
@@ -512,7 +540,7 @@ async fn a_person_marks_the_text_that_they_read(owner: PgPool) {
     agent.issues(["Only a title"]).await;
     assert_eq!(count("read:no").await, 2);
     let read = json!({ "version": 1, "title": "Only a title" });
-    let marked = ann.request(Method::Put, "/issues/ENG-2/read", read);
+    let marked = ann.request(Method::Put, "/issues/ENG-2/read-mark", read);
     marked.await.unwrap();
     assert_eq!(count("read:no").await, 1);
     change(&ann, "/issues/ENG-2", json!({ "title": "Mine" })).await;

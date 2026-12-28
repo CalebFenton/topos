@@ -81,7 +81,7 @@ impl List {
         let layout = listing.layout;
         let group_by = match layout {
             Layout::List => listing.group_by,
-            Layout::Board => GroupBy::Steps,
+            Layout::Board => GroupBy::Workflow,
         };
         let statuses = Statuses::new(replica, group_by, |team, status| {
             layout == Layout::List || filter.admits(team, status)
@@ -178,7 +178,7 @@ impl Statuses {
             .flat_map(|team| team.statuses.iter().map(|status| (team.id, status)))
             .filter(|(team, status)| admitted(*team, status))
             .map(|(_, status)| {
-                let rank = if order == GroupBy::Steps {
+                let rank = if order == GroupBy::Workflow {
                     (status.category as i32, status.position)
                 } else {
                     let category = match status.category {

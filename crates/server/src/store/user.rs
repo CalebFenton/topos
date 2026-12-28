@@ -1,6 +1,6 @@
 use topos_api::{
-    Code, Join, Me, Name, Names, ObjectKind, Page, Problem, Reason, Ref, Role, UnresolvedRef, User,
-    UserPatch, Username,
+    AcceptInvitation, Me, Name, Names, ObjectKind, Page, Problem, ProblemType, Ref, Role,
+    UnresolvedRef, User, UserPatch, Username,
 };
 use uuid::Uuid;
 
@@ -47,9 +47,13 @@ pub(super) async fn join(
     tx: &mut WriteTx,
     session: &Session,
     role: Role,
-    join: Join,
+    accept: AcceptInvitation,
 ) -> Result<User, Error> {
-    let Join { name, username } = join;
+    let AcceptInvitation {
+        workspace_slug: _,
+        name,
+        username,
+    } = accept;
     let names = names::load(tx).await?;
     let before = names.user_of(session.user);
     let username = username.0.map(Username::into_inner);
@@ -94,7 +98,7 @@ pub async fn update(
     let own = name.is_absent() && username.is_absent() && mail.is_absent();
     if before.id != by.id && !own {
         let detail = "Only the person changes their own name, username and mail.";
-        return Err(Problem::new(Code::Forbidden, detail).into());
+        return Err(Problem::new(ProblemType::Forbidden, detail).into());
     }
     let username = username.0.map(Username::into_inner);
     let after = User {
@@ -177,5 +181,5 @@ fn keep_an_admin(names: &Names, after: &User) -> Result<(), Problem> {
         return Ok(());
     }
     let detail = "The workspace would have no admin. Make another member an admin first.";
-    Err(Problem::conflict(Reason::LastAdmin, detail))
+    Err(Problem::new(ProblemType::LastAdmin, detail))
 }

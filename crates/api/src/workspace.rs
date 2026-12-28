@@ -42,12 +42,13 @@ pub struct Me {
     /// Workspace slug.
     pub workspace: String,
     /// `null` for browser sessions.
-    pub token: Option<MyToken>,
+    pub token: Option<CurrentToken>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-pub struct MyToken {
+pub struct CurrentToken {
     pub name: String,
     pub kind: TokenKind,
     pub expires_at: Option<Timestamp>,

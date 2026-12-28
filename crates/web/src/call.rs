@@ -79,8 +79,12 @@ impl Drop for Waiting {
 
 fn words(error: &ClientError) -> String {
     match error {
-        ClientError::Refused(problem) if !problem.errors.is_empty() => {
-            let messages: Vec<_> = problem.errors.iter().map(|e| e.message.as_str()).collect();
+        ClientError::Refused(problem) if !problem.violations.is_empty() => {
+            let messages: Vec<_> = problem
+                .violations
+                .iter()
+                .map(|e| e.message.as_str())
+                .collect();
             messages.join(" ")
         }
         error => error.to_string(),

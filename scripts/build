@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 unset RUSTUP_TOOLCHAIN
 
 commit() { if [[ -z $(git status --porcelain) ]]; then git rev-parse --short=12 HEAD; else echo dev; fi; }
-# Embedded in topos-server at compile time for /healthz.
+# Embedded in topos-server at compile time for /health.
 TOPOS_BUILD=$(commit)
 export TOPOS_BUILD
 

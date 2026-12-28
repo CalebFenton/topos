@@ -219,8 +219,8 @@ test("the trail says who wrote what, and keeps what an edit replaced", async ({ 
 test("a person labels, links and ties an issue without a mouse", async ({ page }) => {
   const key = await create("Tied to others");
   const other = await create("In the way");
-  await topos("call", "create_label", "name=web");
-  await topos("call", "create_label", "name=slow");
+  await topos("call", "createLabel", "name=web");
+  await topos("call", "createLabel", "name=slow");
   await openIssue(page, key);
   await page.keyboard.press("l");
   await page.keyboard.press("Enter");
@@ -264,7 +264,7 @@ test("a person labels, links and ties an issue without a mouse", async ({ page }
 
 // oxlint-disable-next-line max-lines-per-function -- one issue goes through all of it, and each step starts where the last one ended
 test("an issue goes to the trash, to another team and into another issue", async ({ page }) => {
-  await topos("call", "create_team", "key=OPS", "name=Operations");
+  await topos("call", "createTeam", "key=OPS", "name=Operations");
   const key = await create("It moves around", "--description", "First text.");
   await topos("issue", "edit", key, "--description", "Second text.", "--description-version", "1");
   await openIssue(page, key);
@@ -385,7 +385,7 @@ test("what an agent changes and deletes of a person's comment is signed and come
 test("a person puts an issue into a project, a milestone and a cycle", async ({ page }) => {
   await topos("project", "create", "Faster search", "--team", "ENG");
   await topos("milestone", "create", "Faster search", "Beta");
-  await topos("call", "update_team", "team=ENG", `cycles={"weeks": 2, "starts_on": "2026-01-05", "time_zone": "UTC"}`);
+  await topos("call", "updateTeam", "team=ENG", `cycles={"weeks": 2, "startsOn": "2026-01-05", "timeZone": "UTC"}`);
   const key = await create("Part of a plan");
   await openIssue(page, key);
   await page.keyboard.press("Shift+M");

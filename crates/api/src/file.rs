@@ -8,6 +8,7 @@ use crate::{Actor, Call, FileId, FileName, Method, Ref};
 /// issue or project. Erasing the last referencing comment, issue, or project erases the file;
 /// editing the link out keeps the file because an earlier text can be restored.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct File {
     pub id: FileId,

@@ -49,21 +49,21 @@ const BYTES: &str = "application/octet-stream";
 /// a body and without one, `Upload`, `SignedIn` and `Anonymous`. What an extractor does before the
 /// handler runs is tried on these alone.
 const EXTRACTORS: [&str; 6] = [
-    "get_issue",
-    "update_issue",
-    "delete_label",
-    "upload_file",
-    "sign_out",
-    "request_code",
+    "getIssue",
+    "updateIssue",
+    "deleteLabel",
+    "uploadFile",
+    "deleteCurrentSession",
+    "createSignInCode",
 ];
 
 /// Operations whose example takes away the caller, or what an example of the same method needs.
 const ALONE: [&str; 5] = [
-    "delete_token",
-    "merge_issue",
-    "remove_user",
-    "sign_out",
-    "update_issues",
+    "deleteToken",
+    "mergeIssue",
+    "removeUser",
+    "deleteCurrentSession",
+    "updateIssues",
 ];
 
 /// Substring shared by all foreign-workspace names so leak checks catch any exposure.
@@ -103,14 +103,17 @@ fn lanes() -> BTreeMap<String, Vec<Operation>> {
     let mut lanes = BTreeMap::<_, Vec<_>>::new();
     for operation in operations() {
         let lane = match &*operation.id {
-            id if ALONE.contains(&id) => id.replace('_', "-"),
+            id if ALONE.contains(&id) => id.to_lowercase(),
             _ => operation.method.as_str().to_lowercase(),
         };
         lanes.entry(lane).or_default().push(operation);
     }
     // The parts of an object are deleted before the object.
     for lane in lanes.values_mut() {
-        lane.sort_by_key(|operation| Reverse(operation.path.split('/').count()));
+        lane.sort_by_key(|operation| {
+            let depth = operation.path.split('/').count();
+            (Reverse(depth), operation.id == "trashIssue")
+        });
     }
     lanes
 }
@@ -122,7 +125,9 @@ async fn every_operation_keeps_the_contract(owner: PgPool) {
     let handles = seed_foreign(&zebra).await;
     let owner = server.sign_in("zebra-user@zebra-space.test").await;
     let owner = owner.open("zebra-space");
-    let hook = owner.request(Method::Put, "/github", Value::Null).await;
+    let hook = owner
+        .request(Method::Put, "/integrations/github", Value::Null)
+        .await;
     let token = &zebra.get("/tokens").await["items"][0]["id"];
     let secret = [&hook.unwrap()["secret"], token].map(|text| text.as_str().unwrap().to_owned());
     let foreign = Arc::new(Foreign {
@@ -146,7 +151,7 @@ async fn every_operation_keeps_the_contract(owner: PgPool) {
             let email = format!("caleb@{slug}.test");
             let caleb = server.sign_in(&email).await.open(&slug);
             let agent = caleb.token("claude-code", "agent").await;
-            let file = seed(&witness, &caleb, &ann, &slug).await;
+            let seeded = seed(&witness, &caleb, &ann, &slug).await;
             let member = ann.open(&slug);
             let callers = Callers {
                 reader: caleb.token("reviewer", "read_only").await,
@@ -169,7 +174,9 @@ async fn every_operation_keeps_the_contract(owner: PgPool) {
             let rows = place.witness.get("/sync/rows").await.to_string();
             place.foreign.assert_absent(&rows, "", "GET /sync/rows");
             for mut operation in operations {
-                operation.show("file", &file);
+                for (parameter, value) in &seeded {
+                    operation.show(parameter, value);
+                }
                 let name = format!("{} {}", operation.method, operation.path);
                 let sweep = Sweep {
                     name,
@@ -275,8 +282,8 @@ impl Sweep<'_> {
             "{}: a refused request changed something",
             self.name
         );
-        // `sign_in` needs a live emailed code; `people.rs` covers its success path.
-        if self.operation.id != "sign_in" {
+        // `createSession` needs a live emailed code; `people.rs` covers its success path.
+        if self.operation.id != "createSession" {
             self.does_what_it_says(&valid).await;
         }
     }
@@ -575,7 +582,7 @@ impl Sweep<'_> {
 }
 
 fn first_error(problem: &Problem) -> (&str, FieldCode) {
-    let error = problem.errors.first();
+    let error = problem.violations.first();
     let error = error.unwrap_or_else(|| panic!("no errors[] in {problem:?}"));
     (&error.field, error.code)
 }

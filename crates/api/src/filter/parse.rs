@@ -5,7 +5,7 @@ use strum::VariantArray as _;
 use super::days::Compare;
 use super::{Address, Filter, MAX_LENGTH, MAX_TERMS, MAX_VALUES, Scope, Span, Term, Test};
 use crate::problem::name_of;
-use crate::{Category, FieldCode, FieldError, LinkUrl, Names, Priority, Ref, UnresolvedRef};
+use crate::{Category, FieldCode, FieldViolation, LinkUrl, Names, Priority, Ref, UnresolvedRef};
 
 pub const FIELDS: &[&str] = &[
     "key",
@@ -51,12 +51,12 @@ struct Word {
 }
 
 impl Filter {
-    pub fn parse(text: &str, scope: &Scope<'_>) -> Result<Self, Vec<FieldError>> {
+    pub fn parse(text: &str, scope: &Scope<'_>) -> Result<Self, Vec<FieldViolation>> {
         Self::parse_all(&[text], scope)
     }
 
     /// Parses and conjoins multiple filter strings, reporting all validation errors.
-    pub fn parse_all(texts: &[&str], scope: &Scope<'_>) -> Result<Self, Vec<FieldError>> {
+    pub fn parse_all(texts: &[&str], scope: &Scope<'_>) -> Result<Self, Vec<FieldViolation>> {
         let trash = |token: &Token| matches!(token, Token::Term(word) if word.field.as_deref() == Some("trashed"));
         let mut says = false;
         let (mut terms, mut errors) = (Vec::new(), Vec::new());
@@ -111,7 +111,7 @@ impl Filter {
 fn alternatives(
     tokens: &mut std::vec::IntoIter<Token>,
     scope: &Scope<'_>,
-    errors: &mut Vec<FieldError>,
+    errors: &mut Vec<FieldViolation>,
 ) -> Vec<Filter> {
     let mut done = Vec::new();
     let mut terms = Vec::new();
@@ -139,7 +139,7 @@ fn alternatives(
     done
 }
 
-fn meaning(word: &Word, scope: &Scope<'_>) -> Result<Test, FieldError> {
+fn meaning(word: &Word, scope: &Scope<'_>) -> Result<Test, FieldViolation> {
     let Some(field) = &word.field else {
         return Ok(Test::Title(word.values[0].to_lowercase()));
     };
@@ -185,9 +185,9 @@ fn meaning(word: &Word, scope: &Scope<'_>) -> Result<Test, FieldError> {
         "estimate" => Test::Estimate(each(word, |v| or_none(v, size))?),
         "trashed" => Test::Trashed(each(word, |v| either(field, v, ["yes", "no"]))?),
         _ => {
-            return Err(FieldError {
+            return Err(FieldViolation {
                 allowed: FIELDS.iter().map(ToString::to_string).collect(),
-                ..FieldError::new(
+                ..FieldViolation::new(
                     FILTER,
                     FieldCode::UnknownField,
                     format!("No filter field \"{field}\". Put a word with a colon in quotes."),
@@ -197,7 +197,7 @@ fn meaning(word: &Word, scope: &Scope<'_>) -> Result<Test, FieldError> {
     })
 }
 
-fn planned(field: &str, word: &Word, names: &Names) -> Result<Test, FieldError> {
+fn planned(field: &str, word: &Word, names: &Names) -> Result<Test, FieldViolation> {
     fn any<T>(found: Vec<Option<Vec<T>>>) -> Vec<Option<T>> {
         let each = |ids: Option<Vec<T>>| match ids {
             Some(ids) => ids.into_iter().map(Some).collect(),
@@ -220,21 +220,21 @@ fn planned(field: &str, word: &Word, names: &Names) -> Result<Test, FieldError> 
     })
 }
 
-fn known<T>(found: Result<T, UnresolvedRef>) -> Result<T, FieldError> {
+fn known<T>(found: Result<T, UnresolvedRef>) -> Result<T, FieldViolation> {
     found.map_err(|unresolved| unresolved.in_field(FILTER))
 }
 
 fn each<T>(
     word: &Word,
-    read: impl Fn(&str) -> Result<T, FieldError>,
-) -> Result<Vec<T>, FieldError> {
+    read: impl Fn(&str) -> Result<T, FieldViolation>,
+) -> Result<Vec<T>, FieldViolation> {
     word.values.iter().map(|value| read(value)).collect()
 }
 
 fn or_none<T>(
     value: &str,
-    read: impl Fn(&str) -> Result<T, FieldError>,
-) -> Result<Option<T>, FieldError> {
+    read: impl Fn(&str) -> Result<T, FieldViolation>,
+) -> Result<Option<T>, FieldViolation> {
     if value.eq_ignore_ascii_case("none") {
         Ok(None)
     } else {
@@ -246,17 +246,17 @@ fn choice<T: DeserializeOwned + serde::Serialize + Copy>(
     field: &str,
     value: &str,
     all: &[T],
-) -> Result<T, FieldError> {
-    serde_json::from_value(Value::String(value.to_lowercase())).map_err(|_| FieldError {
+) -> Result<T, FieldViolation> {
+    serde_json::from_value(Value::String(value.to_lowercase())).map_err(|_| FieldViolation {
         allowed: all.iter().map(name_of).collect(),
         ..invalid(format!("\"{value}\" is not a {field}."))
     })
 }
 
 /// Matches `value` against `words`; returns `true` for `words[0]` and `false` for `words[1]`.
-fn either(field: &str, value: &str, words: [&str; 2]) -> Result<bool, FieldError> {
+fn either(field: &str, value: &str, words: [&str; 2]) -> Result<bool, FieldViolation> {
     let found = words.iter().position(|word| *word == value.to_lowercase());
-    found.map(|place| place == 0).ok_or_else(|| FieldError {
+    found.map(|place| place == 0).ok_or_else(|| FieldViolation {
         allowed: words.map(str::to_owned).to_vec(),
         ..invalid(format!(
             "{field}: \"{value}\" is not {}.",
@@ -265,14 +265,14 @@ fn either(field: &str, value: &str, words: [&str; 2]) -> Result<bool, FieldError
     })
 }
 
-fn size(value: &str) -> Result<Span<i32>, FieldError> {
+fn size(value: &str) -> Result<Span<i32>, FieldViolation> {
     let (compare, rest) = Compare::split(value);
     let size: Option<i32> = rest.parse().ok();
     size.and_then(|size| Some(compare.span(size, size.checked_add(1)?)))
         .ok_or_else(|| invalid(format!("estimate: \"{value}\" is not a whole number.")))
 }
 
-fn address(value: &str) -> Result<Address, FieldError> {
+fn address(value: &str) -> Result<Address, FieldViolation> {
     let bad = |why: &str| invalid(format!("link: \"{value}\" cannot be found. {why}"));
     if value.contains("://") {
         let url = LinkUrl::try_from(value.to_owned());
@@ -286,19 +286,19 @@ fn address(value: &str) -> Result<Address, FieldError> {
         .ok_or_else(|| bad("Write a site such as github.com, or a whole URL with https://."))
 }
 
-fn bad_day(field: &str, value: &str) -> FieldError {
+fn bad_day(field: &str, value: &str) -> FieldViolation {
     invalid(format!(
         "{field}: \"{value}\" is not a day. Write 2026-12-08, today, -7d, or a time in quotes such as \"2026-12-08T15:04:05Z\"."
     ))
 }
 
-fn invalid(message: String) -> FieldError {
-    FieldError::new(FILTER, FieldCode::InvalidValue, message)
+fn invalid(message: String) -> FieldViolation {
+    FieldViolation::new(FILTER, FieldCode::InvalidValue, message)
 }
 
-fn tokens(text: &str) -> Result<Vec<Token>, FieldError> {
+fn tokens(text: &str) -> Result<Vec<Token>, FieldViolation> {
     if text.chars().count() > MAX_LENGTH {
-        return Err(FieldError::new(
+        return Err(FieldViolation::new(
             FILTER,
             FieldCode::TooLong,
             format!("The filter is longer than {MAX_LENGTH} characters."),
@@ -360,17 +360,17 @@ fn tokens(text: &str) -> Result<Vec<Token>, FieldError> {
     Ok(tokens)
 }
 
-fn unfinished() -> FieldError {
+fn unfinished() -> FieldViolation {
     invalid("A group and each side of `or` need a term. Put the word \"or\" in quotes.".to_owned())
 }
 
-fn too_large() -> FieldError {
+fn too_large() -> FieldViolation {
     invalid(format!(
         "A filter has at most {MAX_TERMS} terms and groups, and a term at most {MAX_VALUES} values."
     ))
 }
 
-fn word(text: &str) -> Result<(Word, &str), FieldError> {
+fn word(text: &str) -> Result<(Word, &str), FieldViolation> {
     let (negated, body) = match text.strip_prefix('-') {
         Some(body) => (true, body),
         None => (false, text),

@@ -2,8 +2,9 @@
 
 use jiff::{SignedDuration, Timestamp};
 use topos_api::{
-    Account, AskedToJoin, Code, CodeId, CodeSent, Email, FieldCode, FieldError, Join, Membership,
-    Problem, Role, SignIn, UserId, WorkspaceId,
+    AcceptInvitation, Account, CodeId, Email, FieldCode, FieldViolation, Membership,
+    PendingInvitation, Problem, ProblemType, Role, SignIn, SignInCodeChallenge, UserId,
+    WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -15,8 +16,11 @@ use crate::store::{Error, Session, Store, invitation, user};
 const CODE_LIFE: SignedDuration = SignedDuration::from_mins(10);
 
 impl Store {
-    pub async fn request_code(&self, email: &Email) -> Result<(CodeSent, Option<String>), Error> {
-        let sent = CodeSent {
+    pub async fn request_code(
+        &self,
+        email: &Email,
+    ) -> Result<(SignInCodeChallenge, Option<String>), Error> {
+        let sent = SignInCodeChallenge {
             id: CodeId::new(),
             expires_at: Timestamp::now() + CODE_LIFE,
         };
@@ -32,8 +36,11 @@ impl Store {
         .await?;
         if let Some(seconds) = kept.retry_after {
             let detail = format!("Four codes for one address in 10 minutes. Wait {seconds} s.");
-            let problem = Problem::new(Code::RateLimited, detail);
-            return Err(problem.with("retry_after", seconds).into());
+            return Err(Problem {
+                retry_after: u64::try_from(seconds).ok(),
+                ..Problem::new(ProblemType::RateLimited, detail)
+            }
+            .into());
         }
         Ok((sent, kept.invited.then_some(digits)))
     }
@@ -57,7 +64,7 @@ impl Store {
         }
         let message = "This code is wrong, or it no longer works. A code works for 10 minutes and \
                        for five tries. Ask for a new one if you are not sure.";
-        let error = FieldError::new("code", FieldCode::InvalidValue, message);
+        let error = FieldViolation::new("code", FieldCode::InvalidValue, message);
         Err(Problem::invalid(vec![error]).into())
     }
 
@@ -80,7 +87,7 @@ impl Store {
             } = place;
             match place.invited_by.zip(place.expires_at) {
                 None => account.workspaces.push(Membership { slug, name, role }),
-                Some((invited_by, expires_at)) => account.invitations.push(AskedToJoin {
+                Some((invited_by, expires_at)) => account.invitations.push(PendingInvitation {
                     slug,
                     name,
                     role,
@@ -92,23 +99,29 @@ impl Store {
         Ok(account)
     }
 
-    pub async fn join(
-        &self,
-        session: &Session,
-        workspace: &str,
-        join: Join,
-    ) -> Result<Answer, Error> {
-        let caller = self.invited(session, workspace).await?;
+    pub async fn join(&self, session: &Session, accept: AcceptInvitation) -> Result<Answer, Error> {
+        let slug = accept.workspace_slug.clone();
+        // The body names the workspace, so a wrong one is a wrong field and not a missing page.
+        let wrong = || {
+            let message = not_invited(&slug).detail;
+            Problem::invalid(vec![FieldViolation::new(
+                "workspaceSlug",
+                FieldCode::UnknownReference,
+                message,
+            )])
+        };
+        let caller = self.invited(session, &slug).await?.ok_or_else(wrong)?;
         self.write(&caller, None, 201, async |tx| {
             let role = invitation::take(tx, &session.email).await?;
-            let role = role.ok_or_else(|| not_invited(workspace))?;
-            user::join(tx, session, role, join).await
+            let role = role.ok_or_else(wrong)?;
+            user::join(tx, session, role, accept).await
         })
         .await
     }
 
     pub async fn decline(&self, session: &Session, workspace: &str) -> Result<Answer, Error> {
         let caller = self.invited(session, workspace).await?;
+        let caller = caller.ok_or_else(|| not_invited(workspace))?;
         self.write(&caller, None, 204, async |tx| {
             let role = invitation::take(tx, &session.email).await?;
             role.map(drop).ok_or_else(|| not_invited(workspace).into())
@@ -116,12 +129,11 @@ impl Store {
         .await
     }
 
-    async fn invited(&self, session: &Session, workspace: &str) -> Result<Caller, Error> {
+    async fn invited(&self, session: &Session, workspace: &str) -> Result<Option<Caller>, Error> {
         let mut places = self.places(session).await?.into_iter();
         let place = places
-            .find(|place| place.expires_at.is_some() && place.slug.eq_ignore_ascii_case(workspace))
-            .ok_or_else(|| not_invited(workspace))?;
-        Ok(session.caller(place.workspace_id, place.slug, None))
+            .find(|place| place.expires_at.is_some() && place.slug.eq_ignore_ascii_case(workspace));
+        Ok(place.map(|place| session.caller(place.workspace_id, place.slug, None)))
     }
 
     async fn places(&self, session: &Session) -> Result<Vec<Place>, Error> {
@@ -136,7 +148,7 @@ impl Store {
     }
 }
 
-/// Workspace membership (`expires_at` is `None`) or pending invitation (`Some`).
+/// Workspace membership (`expiresAt` is `None`) or pending invitation (`Some`).
 struct Place {
     workspace_id: WorkspaceId,
     slug: String,
@@ -148,7 +160,7 @@ struct Place {
 
 fn not_invited(workspace: &str) -> Problem {
     let detail = format!("No workspace \"{workspace}\" invites your address now.");
-    Problem::new(Code::NotFound, detail)
+    Problem::new(ProblemType::NotFound, detail)
 }
 
 /// Includes `id` as a salt so identical 8-digit codes hash differently;

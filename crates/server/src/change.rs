@@ -17,7 +17,7 @@ pub fn routes() -> OpenApiRouter<App> {
 ///
 /// With `wait`, blocks until a change arrives or the wait expires. File uploads
 /// are not separate changes; file deletion emits one change per referencing issue.
-#[utoipa::path(get, path = "/changes", operation_id = "list_changes", tag = "changes",
+#[utoipa::path(get, path = "/changes", operation_id = "listChanges", tag = "changes",
     params(ChangesQuery), responses((status = 200, body = Changes)))]
 async fn list(mut read: Read<ChangesQuery>) -> HandlerResult {
     let wait = read.input.wait.unwrap_or_default();

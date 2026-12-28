@@ -14,16 +14,16 @@ pub fn routes() -> OpenApiRouter<App> {
 }
 
 /// List workspace labels by name (shared across all teams).
-#[utoipa::path(get, path = "/labels", operation_id = "list_labels", tag = "labels",
+#[utoipa::path(get, path = "/labels", operation_id = "listLabels", tag = "labels",
     responses((status = 200, body = Page<Label>)))]
 async fn list(read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| label::list(tx).await).await
 }
 
 /// Create a label.
-#[utoipa::path(post, path = "/labels", operation_id = "create_label", tag = "labels",
+#[utoipa::path(post, path = "/labels", operation_id = "createLabel", tag = "labels",
     request_body = NewLabel,
-    extensions(("x-topos-conflicts" = json!(["name_taken", "id_taken"]))),
+    extensions(("x-problem-types" = json!(["name-taken", "id-taken"]))),
     responses((status = 201, body = Label)))]
 async fn create(write: Write<NewLabel>) -> HandlerResult {
     write
@@ -32,7 +32,7 @@ async fn create(write: Write<NewLabel>) -> HandlerResult {
 }
 
 /// Get a label.
-#[utoipa::path(get, path = "/labels/{label}", operation_id = "get_label", tag = "labels",
+#[utoipa::path(get, path = "/labels/{label}", operation_id = "getLabel", tag = "labels",
     responses((status = 200, body = Label)))]
 async fn get(Path(label): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| label::get(tx, &label).await)
@@ -40,9 +40,9 @@ async fn get(Path(label): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
 }
 
 /// Update a label's name or color.
-#[utoipa::path(patch, path = "/labels/{label}", operation_id = "update_label", tag = "labels",
+#[utoipa::path(patch, path = "/labels/{label}", operation_id = "updateLabel", tag = "labels",
     request_body = LabelPatch,
-    extensions(("x-topos-conflicts" = json!(["name_taken", "value_changed"]))),
+    extensions(("x-problem-types" = json!(["name-taken", "value-changed"]))),
     responses((status = 200, body = Label)))]
 async fn update(Path(label): Path<Ref>, write: Write<LabelPatch>) -> HandlerResult {
     write
@@ -51,7 +51,7 @@ async fn update(Path(label): Path<Ref>, write: Write<LabelPatch>) -> HandlerResu
 }
 
 /// Delete a label and remove it from all issues.
-#[utoipa::path(delete, path = "/labels/{label}", operation_id = "delete_label", tag = "labels",
+#[utoipa::path(delete, path = "/labels/{label}", operation_id = "deleteLabel", tag = "labels",
     responses((status = 204)))]
 async fn delete(Path(label): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
     write

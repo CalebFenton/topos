@@ -1,7 +1,7 @@
 use jiff::SignedDuration;
 use jiff_sqlx::ToSqlx as _;
 use topos_api::{
-    Code, FieldCode, FieldError, Invitation, NewInvitations, Page, Problem, Ref, Role,
+    FieldCode, FieldViolation, Invitation, NewInvitations, Page, Problem, ProblemType, Ref, Role,
 };
 
 use crate::store::caller::Admin;
@@ -45,7 +45,7 @@ pub async fn create(
     let member = |email: &str| names.users.iter().find(|u| u.active && u.email == email);
     let errors = emails.iter().enumerate().filter_map(|(place, email)| {
         let message = format!("{email} is in the workspace: {}.", member(email)?.username);
-        Some(FieldError::new(
+        Some(FieldViolation::new(
             format!("emails[{place}]"),
             FieldCode::InvalidValue,
             message,
@@ -92,7 +92,7 @@ pub async fn delete(tx: &mut WriteTx, _by: &Admin, email: &Ref) -> Result<(), Er
     let taken = take(tx, &email.as_str().to_lowercase()).await?;
     taken.map(drop).ok_or_else(|| {
         let detail = format!("No invitation for \"{email}\". `GET /invitations` has them all.");
-        Problem::new(Code::NotFound, detail).into()
+        Problem::new(ProblemType::NotFound, detail).into()
     })
 }
 

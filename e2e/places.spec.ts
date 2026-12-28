@@ -107,7 +107,7 @@ test("Topos opens at what waits, and two keys lead to every other place", async 
 });
 
 test("the palette finds a view, a project and a page of the settings", async ({ page }) => {
-  await topos("call", "create_view", "name=Burning", "filter=priority:urgent");
+  await topos("call", "createView", "name=Burning", "filter=priority:urgent");
   await topos("project", "create", "Quiet hours", "--team", "ENG");
   await start(page);
   await expect(page.locator("#sidebar").getByRole("link", { name: "Burning" })).toBeVisible();

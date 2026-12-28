@@ -9,9 +9,10 @@ use crate::store::{Error, comment, favorite, link, names, notification};
 pub(in crate::store) const KEPT: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 /// Idempotent so re-trashing does not reset the retention timer.
-pub async fn trash(tx: &mut WriteTx, issue: &Ref) -> Result<Issue, Error> {
+pub async fn trash(tx: &mut WriteTx, issue: &Ref) -> Result<(), Error> {
     let now = tx.now;
-    set(tx, issue, |before| before.or(Some(now))).await
+    set(tx, issue, |before| before.or(Some(now))).await?;
+    Ok(())
 }
 
 pub async fn restore(tx: &mut WriteTx, issue: &Ref) -> Result<Issue, Error> {

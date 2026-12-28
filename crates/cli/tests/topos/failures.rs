@@ -21,7 +21,7 @@ fn error(output: &Output) -> Value {
     let error: Value = serde_json::from_str(&errors).unwrap();
     let error = error["error"].clone();
     let code = i64::from(output.status.code().unwrap());
-    assert_eq!(error["exit_code"], code, "{error}");
+    assert_eq!(error["exitCode"], code, "{error}");
     assert!(
         error["message"]
             .as_str()
@@ -138,10 +138,10 @@ fn unknown_names(cli: &Cli) {
     let error_of = |words: &[&str]| error(&cli.run(&[words, &["-j"]].concat()));
     let status = error_of(&update);
     assert_eq!(status["code"], "not_found");
-    assert_eq!(status["reason"], "validation_failed");
+    assert_eq!(status["type"], "/problems/validation-failed");
     assert_eq!(status["candidates"][0], "Done");
     assert_eq!(status["fields"][0]["flag"], "--status");
-    assert!(status["request_id"].is_string());
+    assert!(status["requestId"].is_string());
 
     let label = text(
         &cli.run(&["issue", "update", "ENG-1", "--add-label", "nope"])
@@ -151,8 +151,8 @@ fn unknown_names(cli: &Cli) {
     let missing = text(&cli.run(&["issue", "get", "ENG-999"]).stderr);
     assert_eq!(missing, "toposctl: No issue ENG-999.\n");
     assert_eq!(
-        error_of(&["issue", "get", "ENG-999"])["reason"],
-        "not_found"
+        error_of(&["issue", "get", "ENG-999"])["type"],
+        "/problems/not-found"
     );
     // A list has its names in a filter, which is no flag.
     let listed = cli.run(&["issue", "list", "--status", "Nope"]);
@@ -172,15 +172,15 @@ fn conflicts(cli: &Cli) {
     ];
     let lost = error(&cli.run(&[&expect[..], &["-j"]].concat()));
     assert_eq!(
-        (&lost["code"], &lost["reason"]),
-        (&"conflict".into(), &"value_changed".into())
+        (&lost["code"], &lost["type"]),
+        (&"conflict".into(), &"/problems/value-changed".into())
     );
     assert_eq!(lost["current"]["status"], "Backlog");
     assert!(text(&cli.run(&expect).stderr).contains("Current: {\"status\":\"Backlog\"}"));
     let taken = error(&cli.run(&["label", "create", "bug", "-j"]));
     assert_eq!(
-        (&taken["reason"], &taken["existing"]),
-        (&"name_taken".into(), &"bug".into())
+        (&taken["type"], &taken["existing"]),
+        (&"/problems/name-taken".into(), &"bug".into())
     );
     cli.text(&["issue", "delete", "ENG-3"]);
     let trashed = cli.run(&["issue", "update", "ENG-3", "-r", "low"]);
@@ -193,8 +193,8 @@ fn needs_a_person(cli: &Cli, reader: &Cli) {
     let wrong = wrong.env("TOPOS_TOKEN", "topos_wrong").output().unwrap();
     let wrong = error(&wrong);
     assert_eq!(
-        (&wrong["code"], &wrong["reason"]),
-        (&"auth".into(), &"unauthenticated".into())
+        (&wrong["code"], &wrong["type"]),
+        (&"auth".into(), &"/problems/unauthenticated".into())
     );
     assert!(
         wrong["message"]
@@ -204,8 +204,8 @@ fn needs_a_person(cli: &Cli, reader: &Cli) {
     );
     let refused = error(&reader.run(&["issue", "create", "x", "-T", "ENG", "-j"]));
     assert_eq!(
-        (&refused["code"], &refused["reason"]),
-        (&"auth".into(), &"forbidden".into())
+        (&refused["code"], &refused["type"]),
+        (&"auth".into(), &"/problems/forbidden".into())
     );
 }
 
@@ -224,11 +224,11 @@ fn no_answer(cli: &Cli) {
     assert!(errors.contains("--idempotency-key cli-"), "{errors}");
     let lost = error(&away.run(&[&create[..], &["-j"]].concat()));
     assert_eq!(lost["code"], "error");
-    assert!(lost["retry_key"].as_str().unwrap().starts_with("cli-"));
+    assert!(lost["retryKey"].as_str().unwrap().starts_with("cli-"));
     let read = error(&away.run(&["issue", "list", "-j"]));
-    assert!(read.get("retry_key").is_none(), "{read}");
+    assert!(read.get("retryKey").is_none(), "{read}");
     let dry = error(&away.run(&[&create[..], &["-j", "--dry-run"]].concat()));
-    assert!(dry.get("retry_key").is_none(), "{dry}");
+    assert!(dry.get("retryKey").is_none(), "{dry}");
 }
 
 fn piped(cli: &Cli, arguments: &[&str], input: &str) -> Output {
@@ -310,20 +310,20 @@ fn prints_one_document(cli: &Cli) {
     }
     let all: Value = serde_json::from_str(&cli.text(&["issue", "list", "--all", "-j"])).unwrap();
     assert_eq!(all["items"].as_array().unwrap().len(), 228);
-    assert!(all.get("next_cursor").is_none());
+    assert!(all.get("nextCursor").is_none());
     let first = &all["items"][0];
     assert!(
         first.get("parent").is_none() && first["labels"].is_array(),
         "{first}"
     );
-    let log = cli.text(&["issue", "activity", "ENG-3", "--fields", "OP,object"]);
+    let log = cli.text(&["issue", "activity", "ENG-3", "--fields", "op,object"]);
     assert!(
         log.starts_with(r#"{"items":[{"op":"create","object":"issue"}"#),
         "{log}"
     );
     let page = cli.run(&["issue", "list", "-l", "2", "-j"]);
     assert_eq!(page.stderr, b"");
-    assert!(serde_json::from_slice::<Value>(&page.stdout).unwrap()["next_cursor"].is_string());
+    assert!(serde_json::from_slice::<Value>(&page.stdout).unwrap()["nextCursor"].is_string());
 
     // `toposctl issue list --all | head -1`
     let mut command = cli.command(&["issue", "list", "--all"]);

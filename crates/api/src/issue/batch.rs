@@ -23,7 +23,7 @@ pub struct NewIssues {
     "issues": ["ENG-1"], "set": { "status": "Done", "priority": "low" }
 })))]
 pub struct IssuesPatch {
-    /// Atomic batch (1 to 50 issues). Order is preserved when `rank_after` or `rank_before` is set.
+    /// Atomic batch (1 to 50 issues). Order is preserved when `rankAfter` or `rankBefore` is set.
     #[cfg_attr(feature = "schema", schema(min_items = 1, max_items = 50))]
     pub issues: Vec<Ref>,
     /// Applied independently to each issue; `status` resolves in each issue's own team.

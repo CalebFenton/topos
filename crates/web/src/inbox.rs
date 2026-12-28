@@ -45,7 +45,7 @@ impl Workspace {
 /// called, if the tab has focus.
 pub fn use_seen(issue: IssueId) -> Callback {
     let workspace: Workspace = use_context();
-    // `read_at` arrives with the sync stream, so without this each key press until then asks again.
+    // `readAt` arrives with the sync stream, so without this each key press until then asks again.
     let mut sent = use_signal(|| None);
     let seen = use_callback(move |()| {
         let until = workspace.replica.peek().waits_until(issue);

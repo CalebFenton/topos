@@ -5,6 +5,7 @@ use crate::{Actor, Call, CommentId, Expect, Field, Method, Page, Ref};
 
 /// Identified by `id` (comments have no handle).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Comment {
     pub id: CommentId,
@@ -96,7 +97,7 @@ pub struct CommentQuery {
     /// Default: 50 (range 1 to 200).
     #[cfg_attr(feature = "schema", param(minimum = 1, maximum = 200))]
     pub limit: Option<u32>,
-    /// `next_cursor` from the previous page.
+    /// `nextCursor` from the previous page.
     pub cursor: Option<String>,
 }
 

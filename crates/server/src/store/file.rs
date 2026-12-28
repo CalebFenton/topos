@@ -4,8 +4,8 @@
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use topos_api::{
-    Actor, Code, File, FileId, FileName, IssueId, NotificationReason, ObjectKind, Op, Problem, Ref,
-    TeamId, UserId,
+    Actor, File, FileId, FileName, IssueId, NotificationReason, ObjectKind, Op, Problem,
+    ProblemType, Ref, TeamId, UserId,
 };
 use uuid::Uuid;
 
@@ -79,7 +79,7 @@ pub async fn readable(tx: &mut Tx, file: &Ref) -> Result<File, Error> {
         let detail = format!(
             "The file \"{name}\" is in the trash. Restore it first: POST /files/{id}/restore."
         );
-        return Err(Problem::new(Code::NotFound, detail).into());
+        return Err(Problem::new(ProblemType::NotFound, detail).into());
     }
     Ok(file)
 }
@@ -118,7 +118,7 @@ async fn removable(tx: &mut WriteTx, file: &Ref) -> Result<(File, Option<UserId>
     if tx.caller.user != owner && !tx.caller.admin() {
         let detail = "Whoever uploaded a file or an admin deletes it and puts it back. An agent's \
                       token does not act as an admin.";
-        return Err(Problem::new(Code::Forbidden, detail).into());
+        return Err(Problem::new(ProblemType::Forbidden, detail).into());
     }
     Ok((file, owner))
 }
@@ -249,7 +249,7 @@ async fn find(tx: &mut Tx, file: &Ref) -> Result<(File, Option<UserId>), Error> 
         Some(id) => load(tx, &[id]).await?.pop(),
         None => None,
     };
-    let missing = || Problem::new(Code::NotFound, format!("No file \"{file}\"."));
+    let missing = || Problem::new(ProblemType::NotFound, format!("No file \"{file}\"."));
     Ok(found.ok_or_else(missing)?)
 }
 

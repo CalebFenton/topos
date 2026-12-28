@@ -8,8 +8,8 @@ use tokio::sync::watch;
 use topos_api::replica::{Event, Link, Rows, follow};
 use topos_api::{Client, Parts, SyncEvent};
 
-use crate::changes::{are_done, write_from_every_side};
 use crate::lifecycle;
+use crate::random_writes::{are_done, write_from_every_side};
 use crate::world::{self, Agent, Server};
 
 #[derive(Default)]

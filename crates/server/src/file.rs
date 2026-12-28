@@ -9,7 +9,8 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::map_request;
 use axum::response::{IntoResponse as _, Response};
 use topos_api::{
-    Code, File, FileQuery, NewFile, Problem, Ref, TOPOS_SEQ, TOPOS_WORKSPACE, percent_encoded,
+    File, FileQuery, NewFile, Problem, ProblemType, Ref, TOPOS_SEQ, TOPOS_WORKSPACE,
+    percent_encoded,
 };
 use tower_http::services::ServeFile;
 use utoipa_axum::router::OpenApiRouter;
@@ -36,7 +37,7 @@ pub fn routes() -> OpenApiRouter<App> {
 /// deleted after 30 days. Interrupted uploads (including 502 during deploy) leave
 /// no file; retry with the same `Idempotency-Key`. Exceeding the per-file limit
 /// or the workspace total limit (20 GB by default) returns 413.
-#[utoipa::path(post, path = "/files", operation_id = "upload_file", tag = "files",
+#[utoipa::path(post, path = "/files", operation_id = "uploadFile", tag = "files",
     params(NewFile), request_body(content = Vec<u8>, content_type = "application/octet-stream"),
     responses((status = 201, body = File)))]
 async fn upload(upload: Upload<NewFile>) -> HandlerResult {
@@ -46,7 +47,7 @@ async fn upload(upload: Upload<NewFile>) -> HandlerResult {
 }
 
 /// Get what Topos knows about a file, also when it is in the trash.
-#[utoipa::path(get, path = "/files/{file}", operation_id = "get_file", tag = "files",
+#[utoipa::path(get, path = "/files/{file}", operation_id = "getFile", tag = "files",
     responses((status = 200, body = File)))]
 async fn get(Path(file): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| file::metadata(tx, &file).await)
@@ -58,7 +59,7 @@ async fn get(Path(file): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
 /// `Content-Type` is `image/png`, `image/jpeg`, `image/gif`, `image/webp`,
 /// `text/plain`, or `application/octet-stream`. Readable by workspace members only.
 /// A trashed file returns 404 until somebody restores it.
-#[utoipa::path(get, path = "/files/{file}/content", operation_id = "get_file_content",
+#[utoipa::path(get, path = "/files/{file}/content", operation_id = "getFileContent",
     tag = "files", params(FileQuery),
     responses(
         (status = 200, description = "The whole file.", content(
@@ -84,12 +85,12 @@ async fn content(
     let answer = bytes.try_call(asked).await.map_err(|error| {
         tracing::error!(%error, file = %file.id, "a file cannot be read");
         let detail = "Topos cannot read this file now.";
-        Problem::new(Code::Unavailable, detail)
+        Problem::new(ProblemType::Unavailable, detail)
     })?;
     if answer.status() == StatusCode::NOT_FOUND {
         tracing::error!(file = %file.id, "the bytes of a file are not on the disk");
         let detail = "Topos knows this file, and its bytes are lost.";
-        return Err(Problem::new(Code::NotFound, detail).into());
+        return Err(Problem::new(ProblemType::NotFound, detail).into());
     }
     let mut response = answer.into_response();
     let headers = response.headers_mut();
@@ -148,7 +149,7 @@ async fn name_workspace(mut request: Request) -> Request {
 /// `GET /changes` does for a file that no issue names. After 30 days Topos erases
 /// the file: its bytes leave disk within two hours and backups after
 /// 14 days, and count towards the workspace's limit until then.
-#[utoipa::path(delete, path = "/files/{file}", operation_id = "delete_file", tag = "files",
+#[utoipa::path(delete, path = "/files/{file}", operation_id = "trashFile", tag = "files",
     responses((status = 204)))]
 async fn trash(Path(file): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
     write
@@ -157,7 +158,7 @@ async fn trash(Path(file): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
 }
 
 /// Restore a trashed file. Whoever may delete it may restore it.
-#[utoipa::path(post, path = "/files/{file}/restore", operation_id = "restore_file", tag = "files",
+#[utoipa::path(post, path = "/files/{file}/restore", operation_id = "restoreFile", tag = "files",
     responses((status = 200, body = File)))]
 async fn restore(Path(file): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
     write

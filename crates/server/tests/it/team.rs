@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use topos_api::{Method, Reason};
+use topos_api::{Method, ProblemType};
 
 use crate::world::Server;
 
@@ -24,8 +24,8 @@ async fn an_old_key_keeps_working_and_is_never_given_away(owner: PgPool) {
         .await
         .unwrap_err();
     assert_eq!(
-        (problem.reason, problem.existing),
-        (Some(Reason::NameTaken), Some("ENG".to_owned()))
+        (problem.r#type, problem.existing),
+        (ProblemType::NameTaken, Some("ENG".to_owned()))
     );
     let back = agent
         .patch("/teams/CORE", json!({ "key": "ENG" }))
@@ -52,35 +52,35 @@ async fn a_status_goes_only_when_its_issues_have_a_place(owner: PgPool) {
         async move { agent.delete(&path).await }
     };
     let refused = delete("In%20Review").await.unwrap_err();
-    assert_eq!(refused.reason, Some(Reason::StatusInUse));
-    assert_eq!(refused.more["count"], 2);
+    assert_eq!(refused.r#type, ProblemType::StatusInUse);
+    assert_eq!(refused.count, Some(2));
     assert_eq!(
-        delete("Backlog").await.unwrap_err().reason,
-        Some(Reason::DefaultStatus)
+        delete("Backlog").await.unwrap_err().r#type,
+        ProblemType::DefaultStatus
     );
     assert_eq!(
-        delete("Todo").await.unwrap_err().reason,
-        Some(Reason::LastInCategory)
+        delete("Todo").await.unwrap_err().r#type,
+        ProblemType::LastInCategory
     );
     assert_eq!(
-        delete("In%20Review?move_to=In%20Review")
+        delete("In%20Review?moveTo=In%20Review")
             .await
             .unwrap_err()
-            .reason,
-        Some(Reason::StatusInUse)
+            .r#type,
+        ProblemType::StatusInUse
     );
 
     let before = agent.get(&format!("/issues/{one}")).await;
     let head = agent.head().await;
-    delete("In%20Review?move_to=Done").await.unwrap();
+    delete("In%20Review?moveTo=Done").await.unwrap();
     let after = agent.get(&format!("/issues/{one}")).await;
     assert_eq!(
         (&after["status"], &after["category"]),
         (&json!("Done"), &json!("completed"))
     );
-    assert_eq!(after["started_at"], before["started_at"]);
-    assert!(after["completed_at"].is_string());
-    assert_eq!(after["updated_at"], before["updated_at"]);
+    assert_eq!(after["startedAt"], before["startedAt"]);
+    assert!(after["completedAt"].is_string());
+    assert_eq!(after["updatedAt"], before["updatedAt"]);
     let log = agent
         .get(&format!("/changes?after={head}&fields=op,object,handle"))
         .await;
@@ -110,11 +110,11 @@ async fn names_are_unique_without_case(owner: PgPool) {
     let reserved = post("/labels", json!({ "name": "None" }))
         .await
         .unwrap_err();
-    assert_eq!(reserved.errors[0].field, "name");
+    assert_eq!(reserved.violations[0].field, "name");
     let again = json!({ "name": "other", "id": label["id"] });
     assert_eq!(
-        post("/labels", again).await.unwrap_err().reason,
-        Some(Reason::IdTaken)
+        post("/labels", again).await.unwrap_err().r#type,
+        ProblemType::IdTaken
     );
 
     let renamed = agent

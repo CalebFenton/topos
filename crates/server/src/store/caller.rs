@@ -3,7 +3,7 @@ use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use hmac::{Hmac, KeyInit as _};
 use jiff::Timestamp;
 use sha2::{Digest as _, Sha256};
-use topos_api::{Code, Problem, Role, TokenId, TokenKind, UserId, WorkspaceId};
+use topos_api::{Problem, ProblemType, Role, TokenId, TokenKind, UserId, WorkspaceId};
 use uuid::Uuid;
 
 use crate::store::tx::WriteTx;
@@ -76,7 +76,7 @@ impl Caller {
     pub fn may_write(&self) -> Result<(), Problem> {
         if self.token == Some(TokenKind::ReadOnly) {
             let detail = "This token only reads. Use one of kind `agent`.";
-            return Err(Problem::new(Code::Forbidden, detail));
+            return Err(Problem::new(ProblemType::Forbidden, detail));
         }
         Ok(())
     }
@@ -135,7 +135,7 @@ impl Store {
     pub async fn authenticate_token(&self, secret: &str) -> Result<Caller, Error> {
         let refused = |detail: &str| {
             let detail = format!("{detail} Make another in Topos and run `toposctl auth login`.");
-            Problem::new(Code::Unauthenticated, detail)
+            Problem::new(ProblemType::Unauthenticated, detail)
         };
         let hash = secret_hash(secret);
         let holder = sqlx::query!(
@@ -183,7 +183,7 @@ impl Store {
         let (session, place) = self.session(secret, Some(workspace)).await?;
         let (workspace, workspace_slug, role) = place.ok_or_else(|| {
             let detail = format!("You are not in a workspace \"{workspace}\".");
-            Problem::new(Code::Forbidden, detail)
+            Problem::new(ProblemType::Forbidden, detail)
         })?;
         Ok(session.caller(workspace, workspace_slug, Some(role)))
     }
@@ -204,7 +204,12 @@ impl Store {
         )
         .fetch_optional(&self.pool)
         .await?
-        .ok_or_else(|| Problem::new(Code::Unauthenticated, "You are signed out. Sign in again."))?;
+        .ok_or_else(|| {
+            Problem::new(
+                ProblemType::Unauthenticated,
+                "You are signed out. Sign in again.",
+            )
+        })?;
         let session = Session {
             id: holder.session_id,
             user: holder.user_id,
@@ -250,7 +255,7 @@ pub struct Admin(());
 
 impl WriteTx {
     pub fn person(&self) -> Result<Person, Problem> {
-        let forbidden = |detail| Err(Problem::new(Code::Forbidden, detail));
+        let forbidden = |detail| Err(Problem::new(ProblemType::Forbidden, detail));
         if self.caller.agent() {
             return forbidden(
                 "This is for a person, and a token of kind `agent` is not one. Ask your person to do \
@@ -277,7 +282,7 @@ impl WriteTx {
         }
         let detail = "Only an admin or an agent of one sets the `number` of a new issue. Leave it \
                       out, and the issue gets the next number of its team.";
-        Err(Problem::new(Code::Forbidden, detail))
+        Err(Problem::new(ProblemType::Forbidden, detail))
     }
 }
 
@@ -287,7 +292,7 @@ impl Person {
             return Ok(Admin(()));
         }
         let detail = "Only an admin can do this. The list of users says who is one.";
-        Err(Problem::new(Code::Forbidden, detail))
+        Err(Problem::new(ProblemType::Forbidden, detail))
     }
 }
 

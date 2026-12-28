@@ -247,12 +247,12 @@ impl Server {
 
     pub async fn sign_in(&self, email: &str) -> Browser {
         let nobody = Browser::new(&self.url, "");
-        let asked = nobody.post("/auth/code", serde_json::json!({ "email": email }));
+        let asked = nobody.post("/sign-in-codes", serde_json::json!({ "email": email }));
         let id = asked.await["id"].clone();
         let mail = self.mail_to(email).await;
         let code = mail.split_whitespace().next().unwrap();
         let sign_in = serde_json::json!({ "id": id, "code": code });
-        let answer = nobody.send(Method::Post, "/auth/sign-in", &sign_in).await;
+        let answer = nobody.send(Method::Post, "/sessions", &sign_in).await;
         assert_eq!(answer.status(), 200);
         let cookie = answer.headers()["set-cookie"].to_str().unwrap();
         for part in ["__Host-", "; Secure", "; HttpOnly", "; SameSite=Strict"] {
@@ -299,7 +299,7 @@ impl Agent {
 
     async fn send_at<T: DeserializeOwned>(&self, at: At, call: Call<T>) -> Result<T, Problem> {
         self.client.send(&call).await.map_err(|error| match error {
-            ClientError::Refused(problem) => problem,
+            ClientError::Refused(problem) => *problem,
             error @ ClientError::NoAnswer { .. } => {
                 panic!("{at}: {:?} {}: {error}", call.method, call.path)
             }
@@ -407,9 +407,9 @@ impl Agent {
     pub fn updated(&self, issue: &str) -> impl Future<Output = Option<String>> {
         let at = Location::caller();
         async move {
-            let path = format!("/issues/{issue}?fields=updated_at");
+            let path = format!("/issues/{issue}?fields=updatedAt");
             let issue = self.get_at(at, &path).await;
-            issue["updated_at"].as_str().map(str::to_owned)
+            issue["updatedAt"].as_str().map(str::to_owned)
         }
     }
 
@@ -433,8 +433,8 @@ type At = &'static Location<'static>;
 
 fn done(at: At, method: Method, path: &str, answer: Result<Value, Problem>) -> Value {
     answer.unwrap_or_else(|problem| {
-        let Problem { status, code, .. } = &problem;
-        panic!("{at}: {method:?} {path}: {status} {code:?}: {problem}")
+        let Problem { status, r#type, .. } = &problem;
+        panic!("{at}: {method:?} {path}: {status} {type:?}: {problem}")
     })
 }
 
@@ -560,9 +560,8 @@ impl Browser {
     }
 
     pub async fn join(&self, workspace: &str) -> Self {
-        let accept = format!("/account/invitations/{workspace}/accept");
-        let name = serde_json::json!({ "name": "A Person" });
-        self.post(&accept, name).await;
+        let accept = serde_json::json!({ "workspaceSlug": workspace, "name": "A Person" });
+        self.post("/account/memberships", accept).await;
         self.open(workspace)
     }
 

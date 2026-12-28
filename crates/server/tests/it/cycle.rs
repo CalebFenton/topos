@@ -21,7 +21,7 @@ fn in_days(days: i64) -> Timestamp {
 
 async fn weekly(server: &Server) -> Agent {
     let agent = server.acme().await;
-    let cycles = json!({ "weeks": 1, "starts_on": today(), "time_zone": "UTC" });
+    let cycles = json!({ "weeks": 1, "startsOn": today(), "timeZone": "UTC" });
     let team = agent.patch("/teams/ENG", json!({ "cycles": cycles })).await;
     assert_eq!(team.unwrap()["cycles"], cycles);
     agent
@@ -82,7 +82,7 @@ async fn a_cycle_that_ends_hands_its_open_issues_on(owner: PgPool) {
         assert_eq!(cycle_of(&agent, issue).await, cycle, "{issue}");
     }
     let after = agent.get(&format!("/issues/{open}")).await;
-    assert_eq!(after["updated_at"], before["updated_at"]);
+    assert_eq!(after["updatedAt"], before["updatedAt"]);
     let closed = agent.get("/teams/ENG/cycles/1").await;
     let count =
         json!({ "backlog": 1, "unstarted": 0, "started": 1, "completed": 1, "canceled": 0 });
@@ -127,8 +127,8 @@ async fn no_open_issue_is_in_a_cycle_that_is_over(owner: PgPool) {
     let other = format!("/issues/{other}");
     let late = agent.patch(&other, json!({ "cycle": "1" }));
     let problem = late.await.unwrap_err();
-    assert_eq!(problem.errors[0].field, "cycle");
-    assert_eq!(problem.errors[0].candidates, ["2", "3", "4", "5"]);
+    assert_eq!(problem.violations[0].field, "cycle");
+    assert_eq!(problem.violations[0].candidates, ["2", "3", "4", "5"]);
     edit(json!({ "cycle": "1" })).await.unwrap();
     let reopened = edit(json!({ "status": "Todo" })).await.unwrap();
     assert_eq!(reopened["cycle"], "2");
@@ -161,18 +161,18 @@ async fn a_schedule_that_cannot_be_is_refused(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
     let schedule = |weeks: i32, from: Date, zone: &str| {
-        let cycles = json!({ "weeks": weeks, "starts_on": from, "time_zone": zone });
+        let cycles = json!({ "weeks": weeks, "startsOn": from, "timeZone": zone });
         agent.patch("/teams/ENG", json!({ "cycles": cycles }))
     };
     let far = today() + 400.days();
     for (weeks, from, zone, field) in [
         (0, today(), "UTC", "cycles.weeks"),
         (9, today(), "UTC", "cycles.weeks"),
-        (1, far, "UTC", "cycles.starts_on"),
-        (1, today(), "Mars/Base", "cycles.time_zone"),
+        (1, far, "UTC", "cycles.startsOn"),
+        (1, today(), "Mars/Base", "cycles.timeZone"),
     ] {
         let problem = schedule(weeks, from, zone).await.unwrap_err();
-        assert_eq!(problem.errors[0].field, field, "{problem:?}");
+        assert_eq!(problem.violations[0].field, field, "{problem:?}");
     }
     assert_eq!(states(&agent).await, Vec::<String>::new());
 

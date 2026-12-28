@@ -3,8 +3,8 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use topos_api::{
-    ClientError, Code, CycleId, Field as Given, Issue, IssueId, IssuePatch, IssueRow, LabelId,
-    Markdown, MilestoneId, Names, NewIssue, Parts, Priority, ProjectId, ReadMark, Ref, StatusId,
+    ClientError, CycleId, Field as Given, Issue, IssueId, IssuePatch, IssueRow, LabelId, Markdown,
+    MilestoneId, Names, NewIssue, Parts, Priority, ProblemType, ProjectId, ReadMark, Ref, StatusId,
     Team, TeamId, Times, Title, UserId,
 };
 
@@ -202,11 +202,15 @@ async fn create(calls: Calls, writing: Writing, team: Option<TeamId>) -> Result<
             platform::store(TEAM, &team.to_string());
             Ok(issue)
         }
-        Err(ClientError::Refused(problem)) if problem.code == Code::IdempotencyKeyReused => Err(
-            "Issue was already created without your latest edits. Update it in the list \
+        Err(ClientError::Refused(problem))
+            if problem.r#type == ProblemType::IdempotencyKeyReused =>
+        {
+            Err(
+                "Issue was already created without your latest edits. Update it in the list \
                  and discard this draft."
-                .to_owned(),
-        ),
+                    .to_owned(),
+            )
+        }
         Err(error) => Err(format!("Could not create issue: {error}")),
     }
 }

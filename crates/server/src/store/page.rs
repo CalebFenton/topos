@@ -2,7 +2,7 @@ use base64::Engine as _;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use topos_api::{FieldCode, FieldError, Page, Problem};
+use topos_api::{FieldCode, FieldViolation, Page, Problem};
 use uuid::Uuid;
 
 use crate::store::tx::Tx;
@@ -52,10 +52,10 @@ impl Paged {
                     .and_then(|json| serde_json::from_slice(&json).ok())
                     .filter(|cursor: &Cursor| cursor.list == list);
                 Some(cursor.ok_or_else(|| {
-                    Problem::invalid(vec![FieldError::new(
+                    Problem::invalid(vec![FieldViolation::new(
                         "cursor",
                         FieldCode::InvalidValue,
-                        "Send `next_cursor` as it was, with the same path, filter and sort.",
+                        "Send `nextCursor` as it was, with the same path, filter and sort.",
                     )])
                 })?)
             }

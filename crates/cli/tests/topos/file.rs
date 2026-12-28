@@ -20,7 +20,7 @@ async fn an_agent_attaches_and_reads_files(owner: PgPool) {
         let (shot, log) = (path("shot.png"), path("run.log"));
         std::fs::write(&shot, PNG).unwrap();
         std::fs::write(&log, "\u{1b}[31mpanicked\n").unwrap();
-        cli.text(&["call", "create_team", "key=ENG", "name=Engineering"]);
+        cli.text(&["call", "createTeam", "key=ENG", "name=Engineering"]);
         attaches(&cli, &shot, &log);
         creates_once_with_a_file(&cli, &shot);
         adds_to_a_description(&cli, &shot, &log);

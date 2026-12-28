@@ -1,6 +1,6 @@
 use sqlx::PgPool;
 use topos_api::{
-    Code, Name, ObjectKind, Problem, Role, TokenId, TokenKind, User, UserId, Workspace,
+    Name, ObjectKind, Problem, ProblemType, Role, TokenId, TokenKind, User, UserId, Workspace,
     WorkspaceId, WorkspacePatch,
 };
 use uuid::Uuid;
@@ -138,7 +138,7 @@ pub async fn create_token(owner: &PgPool, new: OperatorToken) -> Result<String, 
             .await?;
     let Some((workspace_id, slug)) = found else {
         let detail = format!("No workspace \"{}\".", new.workspace);
-        return Err(Problem::new(Code::NotFound, detail).into());
+        return Err(Problem::new(ProblemType::NotFound, detail).into());
     };
     let member: Option<Uuid> = sqlx::query_scalar(
         "select m.id from members m join users u on u.id = m.id
@@ -151,7 +151,7 @@ pub async fn create_token(owner: &PgPool, new: OperatorToken) -> Result<String, 
     .await?;
     let Some(user_id) = member else {
         let detail = format!("No active member \"{}\" in {slug}.", new.user);
-        return Err(Problem::new(Code::NotFound, detail).into());
+        return Err(Problem::new(ProblemType::NotFound, detail).into());
     };
     let topos = Caller::topos(WorkspaceId(workspace_id), slug);
     let mut tx = WriteTx::open(owner, topos, "".into(), None, None).await?;

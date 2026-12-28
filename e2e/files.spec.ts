@@ -65,8 +65,8 @@ test("an agent's picture shows in its comment, and a key opens its log", async (
   expect((await typed.goto(tab.url()))?.status()).toBe(200);
   await expect(typed.locator("body")).toContainText("panicked at main.rs:7");
 
-  const { files } = JSON.parse(await topos("call", "get_issue_context", `issue=${key}`));
-  await topos("call", "delete_file", `file=${files.find((file: { name: string }) => file.name === "shot.png").id}`);
+  const { files } = JSON.parse(await topos("call", "getIssueContext", `issue=${key}`));
+  await topos("call", "trashFile", `file=${files.find((file: { name: string }) => file.name === "shot.png").id}`);
   await expect(list(page).getByRole("link")).toHaveText(["run.log"]);
   await expect(comments(page)).toContainText("Image: shot.png");
   const activity = page.getByRole("region", { name: "Activity" });

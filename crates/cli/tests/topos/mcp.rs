@@ -108,24 +108,19 @@ fn shows_few_tools(session: &mut Session) {
     assert_eq!(tools.len(), 11);
     assert!(listed["ttlMs"].as_u64().unwrap() > 0);
     let find = |name: &str| tools.iter().find(|tool| tool["name"] == name).unwrap();
-    let create = find("create_issue");
+    let create = find("createIssue");
     assert_eq!(create["inputSchema"]["required"], json!(["team", "title"]));
     assert_eq!(create["annotations"]["readOnlyHint"], false);
-    assert_eq!(find("search")["annotations"]["readOnlyHint"], true);
-    let update = &find("update_issue")["inputSchema"];
+    assert_eq!(find("searchIssues")["annotations"]["readOnlyHint"], true);
+    let update = &find("updateIssue")["inputSchema"];
     assert_eq!(update["required"], json!(["issue"]));
     assert!(update["properties"]["expect"].is_object());
     let others = find("call_operation")["description"].as_str().unwrap();
-    for name in [
-        "create_milestone",
-        "merge_issue",
-        "list_changes",
-        "upload_file",
-    ] {
+    for name in ["createMilestone", "mergeIssue", "listChanges", "uploadFile"] {
         assert!(others.contains(name), "{others}");
     }
-    let people = ["create_token", "create_invitations", "follow_issue"];
-    for name in ["sign_in", "export", "create_issue,"]
+    let people = ["createToken", "createInvitations", "followIssue"];
+    for name in ["createSession", "export", "createIssue,"]
         .into_iter()
         .chain(people)
     {
@@ -135,10 +130,10 @@ fn shows_few_tools(session: &mut Session) {
 
 fn files_and_finishes(session: &mut Session) {
     let new = json!({ "team": "ENG", "title": "Fix the login", "description": "It fails." });
-    let made = session.json("create_issue", new.clone());
+    let made = session.json("createIssue", new.clone());
     assert_eq!(made["key"], "ENG-1");
     assert!(made.get("assignee").is_none(), "{made}");
-    let again = json!({ "name": "create_issue", "arguments": new });
+    let again = json!({ "name": "createIssue", "arguments": new });
     let again = session.ask("tools/call", again);
     let first = again["content"][0]["text"].as_str().unwrap();
     let first: Value = serde_json::from_str(first).unwrap();
@@ -148,28 +143,28 @@ fn files_and_finishes(session: &mut Session) {
 
     let claim = json!({ "issue": "ENG-1", "status": "In Progress",
                         "expect": { "status": "Backlog" } });
-    session.call("update_issue", claim.clone()).unwrap();
-    let taken = session.call("update_issue", claim).unwrap_err();
+    session.call("updateIssue", claim.clone()).unwrap();
+    let taken = session.call("updateIssue", claim).unwrap_err();
     assert!(
         taken.contains("status") && taken.contains("In Progress"),
         "{taken}"
     );
     let wrong = json!({ "issue": "ENG-1", "status": "Dnoe", "heading": "x" });
-    let wrong = session.call("update_issue", wrong).unwrap_err();
+    let wrong = session.call("updateIssue", wrong).unwrap_err();
     assert!(wrong.contains("heading"), "{wrong}");
     let wrong = json!({ "issue": "ENG-1", "status": "Dnoe" });
-    let wrong = session.call("update_issue", wrong).unwrap_err();
+    let wrong = session.call("updateIssue", wrong).unwrap_err();
     assert!(wrong.contains("Available: Done"), "{wrong}");
 
     let text = "Run `make $TARGET` and \"wait\".\n\n- then look";
     let comment = json!({ "issue": "ENG-1", "body": text });
-    session.call("create_comment", comment).unwrap();
-    let whole = session.json("get_issue_context", json!({ "issue": "eng-1" }));
+    session.call("createComment", comment).unwrap();
+    let whole = session.json("getIssueContext", json!({ "issue": "eng-1" }));
     assert_eq!(whole["comments"][0]["body"], text);
     let under_way = json!({ "filter": "assignee:none category:started", "fields": "key" });
-    let under_way = session.json("list_issues", under_way);
+    let under_way = session.json("listIssues", under_way);
     assert_eq!(under_way["items"], json!([{ "key": "ENG-1" }]));
-    let none = session.json("list_issues", json!({ "filter": "priority:urgent" }));
+    let none = session.json("listIssues", json!({ "filter": "priority:urgent" }));
     assert_eq!(none["items"], json!([]));
 }
 
@@ -178,30 +173,30 @@ fn reaches_the_other_operations(session: &mut Session) {
         let call = json!({ "operation": operation, "arguments": arguments });
         session.call("call_operation", call)
     };
-    other("create_label", json!({ "name": "a/b" })).unwrap();
+    other("createLabel", json!({ "name": "a/b" })).unwrap();
     let painted = json!({ "label": "a/b", "color": "#d97706" });
-    assert!(other("update_label", painted).unwrap().contains("#d97706"));
+    assert!(other("updateLabel", painted).unwrap().contains("#d97706"));
     assert_eq!(
-        other("delete_label", json!({ "label": "a/b" })).unwrap(),
+        other("deleteLabel", json!({ "label": "a/b" })).unwrap(),
         "Done."
     );
     let guessed = json!({ "project": "Login", "title": "Beta" });
-    let guessed = other("create_milestone", guessed).unwrap_err();
+    let guessed = other("createMilestone", guessed).unwrap_err();
     assert!(
-        guessed.contains("title") && guessed.contains("target_date"),
+        guessed.contains("title") && guessed.contains("targetDate"),
         "{guessed}"
     );
     let unknown = other("make_milestone", json!({})).unwrap_err();
-    assert!(unknown.contains("create_milestone"), "{unknown}");
+    assert!(unknown.contains("createMilestone"), "{unknown}");
     let direct = json!({ "name": "c" });
-    let direct = session.call("create_label", direct).unwrap_err();
+    let direct = session.call("createLabel", direct).unwrap_err();
     assert!(direct.contains("`call_operation`"), "{direct}");
     let mut other = |operation: &str, arguments: Value| {
         let call = json!({ "operation": operation, "arguments": arguments });
         session.call("call_operation", call)
     };
-    assert!(!other("list_labels", json!({})).unwrap().contains("\"c\""));
-    let about = json!({ "operation": "merge_issue" });
+    assert!(!other("listLabels", json!({})).unwrap().contains("\"c\""));
+    let about = json!({ "operation": "mergeIssue" });
     let asked = other("describe_operation", about.clone()).unwrap();
     let about = session.call("describe_operation", about).unwrap();
     assert!(about.contains(r#""into":"#), "{about}");
@@ -216,20 +211,20 @@ fn sends_and_reads_a_file(session: &mut Session) {
     let log = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("mcp-{}.log", std::process::id()));
     std::fs::write(&log, "panicked\n").unwrap();
-    let sent = other("upload_file", json!({ "path": log })).unwrap();
+    let sent = other("uploadFile", json!({ "path": log })).unwrap();
     let sent: Value = serde_json::from_str(&sent).unwrap();
     let markdown = sent["markdown"].as_str().unwrap();
     assert!(markdown.starts_with("[mcp-"), "{markdown}");
     let read = json!({ "file": sent["id"] });
-    assert_eq!(other("get_file_content", read).unwrap(), "panicked\n");
+    assert_eq!(other("getFileContent", read).unwrap(), "panicked\n");
     let copy = log.with_extension("copy");
-    let saved = json!({ "file": sent["id"], "save_to": copy });
-    let saved = other("get_file_content", saved).unwrap();
+    let saved = json!({ "file": sent["id"], "saveTo": copy });
+    let saved = other("getFileContent", saved).unwrap();
     assert!(saved.starts_with("Saved 9 bytes"), "{saved}");
     assert_eq!(std::fs::read(&copy).unwrap(), b"panicked\n");
-    let none = other("upload_file", json!({ "path": "/nonexistent/x.log" })).unwrap_err();
+    let none = other("uploadFile", json!({ "path": "/nonexistent/x.log" })).unwrap_err();
     assert!(none.starts_with("/nonexistent/x.log: "), "{none}");
-    assert!(none.contains("upload_file: "), "{none}");
+    assert!(none.contains("uploadFile: "), "{none}");
     for file in [log, copy] {
         std::fs::remove_file(file).unwrap();
     }
@@ -238,17 +233,17 @@ fn sends_and_reads_a_file(session: &mut Session) {
 fn writes_nothing_with_a_token_that_reads(cli: &Cli) {
     let mut session = Session::start(cli);
     let listed = session.ask("tools/list", json!({})).to_string();
-    assert!(listed.contains("get_issue_context"), "{listed}");
-    for write in ["create_issue", "create_comment", "create_label"] {
+    assert!(listed.contains("getIssueContext"), "{listed}");
+    for write in ["createIssue", "createComment", "createLabel"] {
         assert!(!listed.contains(write), "{write}: {listed}");
     }
     let new = json!({ "team": "ENG", "title": "By a reviewer" });
-    let refused = session.call("create_issue", new).unwrap_err();
+    let refused = session.call("createIssue", new).unwrap_err();
     assert!(refused.contains("This token only reads"), "{refused}");
-    let label = json!({ "operation": "create_label", "arguments": { "name": "x" } });
+    let label = json!({ "operation": "createLabel", "arguments": { "name": "x" } });
     let refused = session.call("call_operation", label).unwrap_err();
     assert!(refused.contains("This token only reads"), "{refused}");
-    let found = session.json("list_issues", json!({ "filter": "reviewer" }));
+    let found = session.json("listIssues", json!({ "filter": "reviewer" }));
     assert_eq!(found["items"], json!([]));
     session.end();
 }
@@ -264,7 +259,7 @@ fn speaks_with_older_clients(cli: &Cli) {
     assert_eq!(hello["protocolVersion"], "2025-06-18");
     let ready = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
     writeln!(session.input, "{ready}").unwrap();
-    let who = json!({ "name": "call_operation", "arguments": { "operation": "get_me" } });
+    let who = json!({ "name": "call_operation", "arguments": { "operation": "getMe" } });
     let who = session.exchange("tools/call", &who);
     let who = who["content"][0]["text"].as_str().unwrap();
     assert!(who.contains("caleb"), "{who}");

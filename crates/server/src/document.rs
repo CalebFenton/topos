@@ -5,7 +5,7 @@ mod components;
 mod schemas;
 
 use serde_json::{Value, json};
-use topos_api::Reason;
+use topos_api::ProblemType;
 use utoipa::openapi::OpenApi;
 
 use self::components::{
@@ -14,18 +14,19 @@ use self::components::{
 
 /// Mutations excluded from `Idempotency-Key` replay because responses contain secrets
 /// or post-commit side effects; natural uniqueness prevents duplicates.
-const NOT_KEPT: [&str; 3] = ["connect_github", "create_invitations", "create_token"];
+const NOT_KEPT: [&str; 3] = ["connectGitHub", "createInvitations", "createToken"];
 
-/// Mutations without `dry_run`: they do more than write to the database, or answer with a secret.
+/// Mutations without `dryRun`: they do more than write to the database, or answer with a secret.
 const NOT_DRY: [&str; 4] = [
-    "connect_github",
-    "create_invitations",
-    "create_token",
-    "upload_file",
+    "connectGitHub",
+    "createInvitations",
+    "createToken",
+    "uploadFile",
 ];
 
-/// Of an operation: the conflicts (`409`) that it can answer with.
-pub const CONFLICTS: &str = "x-topos-conflicts";
+/// Of an operation: the `type` of each conflict (`409`) that it can answer with. A handler writes
+/// `name-taken`, and the document has `/problems/name-taken`.
+const PROBLEMS: &str = "x-problem-types";
 
 pub const BYTES: &str = "application/octet-stream";
 
@@ -34,6 +35,7 @@ pub fn finish(openapi: OpenApi) -> Value {
     // Before the other schemas, because `Problem` is in no handler.
     schemas::add_problem(&mut document["components"]["schemas"]);
     schemas::name_type_arguments(&mut document);
+    schemas::hide_unknown(&mut document["components"]["schemas"]);
     schemas::require_what_is_always_sent(&mut document);
     let components = &mut document["components"];
     components["parameters"] = components::parameters();
@@ -142,6 +144,9 @@ fn finish_operation(path: &str, method: &str, operation: &mut Value, paths: &Val
     for response in operation["responses"].as_object_mut().into_iter().flatten() {
         describe_success(response, method, is_one, &headers);
     }
+    if operation.get(PROBLEMS).is_some() {
+        name_conflicts(path, operation);
+    }
     add_errors(path, operation, access);
 }
 
@@ -198,33 +203,31 @@ fn describe_success(
 }
 
 fn add_errors(path: &str, operation: &mut Value, access: Access) {
-    let errors = ERRORS.map(|(status, name, _)| (status, name));
-    let errors = errors.into_iter();
+    let errors = ERRORS.into_iter();
     let errors: Vec<_> = errors
         .filter(|(status, _)| can_answer(status, path, operation, access))
         .collect();
     for (status, name) in errors {
         let mut response = reference("responses", name);
         if status == "409" {
-            let words: Vec<_> = conflicts(path, operation)
-                .iter()
-                .filter_map(|reason| Some(format!("`{}`", json!(reason).as_str()?)))
-                .collect();
-            let words = words.join(", ");
+            let types = operation[PROBLEMS].as_array().into_iter().flatten();
+            let types = types.filter_map(|name| Some(format!("`{}`", name.as_str()?)));
+            let types = types.collect::<Vec<_>>().join(", ");
             response["description"] =
-                format!("The present state does not allow it: {words}.").into();
+                format!("The present state does not allow it: {types}.").into();
         }
         operation["responses"][status] = response;
     }
 }
 
-fn conflicts(path: &str, operation: &Value) -> Vec<Reason> {
-    let conflicts = serde_json::from_value(operation[CONFLICTS].clone());
-    let conflicts: Vec<_> =
-        conflicts.unwrap_or_else(|error| panic!("{path}: {CONFLICTS}: {error}"));
-    let is_known = |reason: &Reason| *reason != Reason::Unknown;
-    assert!(conflicts.iter().all(is_known), "{path}: {CONFLICTS}");
-    conflicts
+/// Write each conflict of the handler as the `type` that it has in a problem.
+fn name_conflicts(path: &str, operation: &mut Value) {
+    for name in operation[PROBLEMS].as_array_mut().into_iter().flatten() {
+        *name = format!("/problems/{}", name.as_str().unwrap_or_default()).into();
+        let known = serde_json::from_value::<ProblemType>(name.clone());
+        let is_conflict = known.is_ok_and(|known| known.status() == 409);
+        assert!(is_conflict, "{path}: {name} is no conflict");
+    }
 }
 
 /// The errors follow from who may call an operation, and from what it takes and answers with.
@@ -240,13 +243,13 @@ fn can_answer(status: &str, path: &str, operation: &Value, access: Access) -> bo
             let mut responses = operation["responses"].as_object().into_iter().flatten();
             responses.any(|(_, response)| !response["content"].is_null())
         }
-        "409" => !operation[CONFLICTS].is_null(),
+        "409" => !operation[PROBLEMS].is_null(),
         "413" | "415" => !operation["requestBody"].is_null(),
         "416" => !operation["responses"]["206"].is_null(),
         "429" => access.is_limited(),
         "500" => true,
         // These two answer without the database.
-        "503" => path != "/healthz" && !path.ends_with("/openapi.json"),
+        "503" => path != "/health" && !path.ends_with("/openapi.json"),
         _ => false,
     }
 }

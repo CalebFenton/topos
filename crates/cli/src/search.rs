@@ -1,5 +1,5 @@
 use clap::Args;
-use topos_api::{Call, Found, MatchedIn, Ref, SearchPage, SearchQuery, SimilarQuery};
+use topos_api::{Call, MatchedIn, Ref, SearchPage, SearchQuery, SearchResult, SimilarQuery};
 
 use crate::filter::term;
 use crate::input;
@@ -48,18 +48,18 @@ impl Search {
             (None, words) => words.join(" "),
         };
         let query = SearchQuery {
-            q: text.chars().take(Found::LONGEST).collect(),
+            query: text.chars().take(SearchResult::LONGEST).collect(),
             filter,
             limit,
         };
-        print(topos, Found::search(&query)).await
+        print(topos, SearchResult::search(&query)).await
     }
 }
 
 /// Prints what is found, and says when the server has not read every text yet.
 pub async fn print(topos: &Topos, call: Call<SearchPage>) -> Done {
     let answer = topos.answer(call).await?;
-    let pending = answer.value["pending_vectors"].as_u64().unwrap_or_default();
+    let pending = answer.value["pendingVectors"].as_u64().unwrap_or_default();
     let is_empty = answer.value["items"].as_array().is_some_and(Vec::is_empty);
     topos.print(answer, SearchPage::text);
     if topos.json() {
@@ -100,7 +100,7 @@ impl Text for SearchPage {
     }
 }
 
-impl Text for Found {
+impl Text for SearchResult {
     fn text(&self) -> String {
         let snippet = self.snippet.as_deref().map(quoted);
         let snippet = snippet.as_deref().map(str::trim_start);
@@ -115,7 +115,7 @@ impl Text for Found {
             MatchedIn::Title => beside("in the title".to_owned()),
             MatchedIn::Description => found_in("in the description"),
             MatchedIn::Comment => found_in("in a comment"),
-            MatchedIn::Meaning => beside(format!(
+            MatchedIn::Semantic => beside(format!(
                 "similar {:.2}",
                 self.similarity.unwrap_or_default()
             )),

@@ -2,8 +2,14 @@ use serde_json::json;
 
 use crate::world::{Agent, Browser};
 
-/// Seed objects matching `PATH_PARAMETERS` in `src/document/components.rs` and return the generated file ID.
-pub async fn seed(agent: &Agent, caleb: &Browser, ann: &Browser, slug: &str) -> String {
+/// Seed objects matching `PATH_PARAMETERS` in `src/document/components.rs`, and return the
+/// parameters whose value only the server chooses.
+pub async fn seed(
+    agent: &Agent,
+    caleb: &Browser,
+    ann: &Browser,
+    slug: &str,
+) -> [(&'static str, String); 2] {
     let new = json!({ "emails": ["ann@example.com", "ben@example.com"], "role": "member" });
     caleb.post("/invitations", new).await;
     ann.join(slug).await;
@@ -23,28 +29,31 @@ pub async fn seed(agent: &Agent, caleb: &Browser, ann: &Browser, slug: &str) -> 
         agent.patch(&format!("/comments/{id}"), text).await.unwrap();
     }
     for (version, text) in [(1, "First."), (2, "Second.")] {
-        let text = json!({ "description": text, "description_version": version });
+        let text = json!({ "description": text, "descriptionVersion": version });
         agent.patch("/issues/ENG-1", text).await.unwrap();
     }
     let project = json!({ "name": "Login rewrite", "teams": ["ENG"], "description": "First." });
     agent.post("/projects", project).await;
     let project = "/projects/Login%20rewrite";
     for (version, text) in [(1, "Second."), (2, "Third.")] {
-        let text = json!({ "description": text, "description_version": version });
+        let text = json!({ "description": text, "descriptionVersion": version });
         agent.patch(project, text).await.unwrap();
     }
     let milestones = format!("{project}/milestones");
     agent.post(&milestones, json!({ "name": "Beta" })).await;
     run_cycles(agent, "ENG").await;
+    let link = json!({ "url": "https://github.com/acme/api/pull/9" });
+    let link = agent.post("/issues/ENG-1/links", link).await;
+    let link = link["id"].as_str().unwrap().to_owned();
     let file = agent.upload("shot.png", b"\x89PNG\r\n\x1a\n").await;
-    file.unwrap().id.to_string()
+    [("file", file.unwrap().id.to_string()), ("link", link)]
 }
 
 async fn run_cycles(agent: &Agent, team: &str) {
     let today = jiff::Timestamp::now()
         .to_zoned(jiff::tz::TimeZone::UTC)
         .date();
-    let cycles = json!({ "weeks": 2, "starts_on": today, "time_zone": "UTC" });
+    let cycles = json!({ "weeks": 2, "startsOn": today, "timeZone": "UTC" });
     let path = format!("/teams/{team}");
     agent
         .patch(&path, json!({ "cycles": cycles }))
@@ -90,6 +99,12 @@ pub async fn seed_foreign(agent: &Agent) -> Vec<String> {
             .await,
         agent
             .post("/issues/ZEBRA-1/comments", json!({ "body": "zebra text" }))
+            .await,
+        agent
+            .post(
+                "/issues/ZEBRA-1/links",
+                json!({ "url": "https://zebra.test/pull/1" }),
+            )
             .await,
     ];
     run_cycles(agent, "ZEBRA").await;

@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    Code, Cycle, CycleId, CycleState, FieldCode, FieldError, Label, Milestone, MilestoneId,
-    Problem, Project, ProjectId, Ref, Status, StatusId, Team, TeamId, User, UserId, View,
+    Cycle, CycleId, CycleState, FieldCode, FieldViolation, Label, Milestone, MilestoneId, Problem,
+    ProblemType, Project, ProjectId, Ref, Status, StatusId, Team, TeamId, User, UserId, View,
     Workspace,
 };
 
@@ -318,21 +318,21 @@ impl UnresolvedRef {
     pub fn in_path(self) -> Problem {
         Problem {
             candidates: self.candidates,
-            ..Problem::new(Code::NotFound, self.message)
+            ..Problem::new(ProblemType::NotFound, self.message)
         }
     }
 
-    pub fn in_field(self, field: impl Into<String>) -> FieldError {
-        FieldError {
+    pub fn in_field(self, field: impl Into<String>) -> FieldViolation {
+        FieldViolation {
             candidates: self.candidates,
-            ..FieldError::new(field, FieldCode::UnknownReference, self.message)
+            ..FieldViolation::new(field, FieldCode::UnknownReference, self.message)
         }
     }
 }
 
 /// Accumulates reference-resolution errors across a request so one 422 reports all of them.
 #[derive(Debug, Default)]
-pub struct UnresolvedRefs(Vec<FieldError>);
+pub struct UnresolvedRefs(Vec<FieldViolation>);
 
 impl UnresolvedRefs {
     pub fn check<T>(&mut self, field: &str, found: Result<T, UnresolvedRef>) -> Option<T> {

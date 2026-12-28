@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 use topos_api::{
-    Account, AskedToJoin, Call, Client, CodeId, CodeRequest, Join, Name, SignIn, SignInCode,
-    SignOut,
+    AcceptInvitation, Account, Call, Client, CodeId, CodeRequest, Name, PendingInvitation, SignIn,
+    SignInCode, SignOut,
 };
 
 use crate::call::{Failure, use_calls};
@@ -203,7 +203,7 @@ pub fn Home() -> Element {
 }
 
 #[component]
-fn Invited(invitation: AskedToJoin) -> Element {
+fn Invited(invitation: PendingInvitation) -> Element {
     let calls = use_calls();
     let mut name = use_signal(String::new);
     let slug = invitation.slug.clone();
@@ -212,12 +212,13 @@ fn Invited(invitation: AskedToJoin) -> Element {
         let Some(name) = calls.read::<Name>(&name.peek()) else {
             return;
         };
-        let join = Join {
+        let accept = AcceptInvitation {
+            workspace_slug: slug.clone(),
             name,
             username: None.into(),
         };
         let page = format!("/{slug}");
-        calls.send(Account::join(&slug, &join), move |_| platform::open(&page));
+        calls.send(Account::join(&accept), move |_| platform::open(&page));
     };
     let slug = invitation.slug.clone();
     rsx! {
@@ -250,9 +251,7 @@ fn Invited(invitation: AskedToJoin) -> Element {
 #[component]
 pub fn SignOutButton(everywhere: bool) -> Element {
     let calls = use_calls();
-    let sign_out: Call<()> = Account::sign_out(&SignOut {
-        everywhere: Some(everywhere).into(),
-    });
+    let sign_out: Call<()> = Account::sign_out(&SignOut { everywhere });
     rsx! {
         button {
             class: "quiet",
