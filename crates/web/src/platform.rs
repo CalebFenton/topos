@@ -12,14 +12,15 @@ use dioxus::prelude::*;
 use dioxus::web::{WebEventExt as _, WebFileData};
 use jiff::tz::{Offset, TimeZone};
 use jiff::{Timestamp, civil};
+use topos_api::filter::Clock;
 use wasm_bindgen::JsCast as _;
 use web_sys::{
     ClipboardEvent, Element, File, FileReader, HtmlDialogElement, HtmlDocument, HtmlElement,
     HtmlTextAreaElement, ScrollIntoViewOptions, ScrollLogicalPosition, Window,
 };
 
-use crate::fields::PAGE;
-pub use events::{online, pause_offline, use_hidden, use_keys, use_leave_warning, use_offline};
+use crate::shell::PAGE;
+pub use events::{online, use_hidden, use_keys, use_leave_warning, use_offline};
 
 pub const ICON: Asset = asset!("/assets/favicon.svg");
 const UNREAD_ICON: Asset = asset!("/assets/favicon-unread.svg");
@@ -142,10 +143,10 @@ pub fn focus(id: &str) {
     }
 }
 
-/// What had the focus before a dialog opened, and on which address.
-#[derive(Clone)]
-pub struct Focused {
-    element: HtmlElement,
+/// A dialog on the page, and where the focus was before it.
+pub struct OpenDialog {
+    dialog: HtmlDialogElement,
+    opener: Option<HtmlElement>,
     address: String,
 }
 
@@ -153,43 +154,45 @@ fn address() -> String {
     window().location().href().unwrap_or_default()
 }
 
-/// `None` when nothing has the focus, or when a dialog has it.
-pub fn focused() -> Option<Focused> {
-    let element = window().document()?.active_element()?;
-    let is_passing = element.matches("body, dialog, dialog *").unwrap_or(true);
-    Some(Focused {
-        element: element.dyn_into().ok().filter(|_| !is_passing)?,
-        address: address(),
-    })
-}
-
-/// Gives the focus back after a dialog closed, unless something has taken it.
-/// On another address, or when the element is gone, the page itself gets it.
-pub fn give_back(before: Option<Focused>) {
-    let Some(page) = window().document() else {
-        return;
-    };
-    let active = page.active_element();
-    if active.is_some_and(|active| active.tag_name() != "BODY") {
-        return;
+impl OpenDialog {
+    pub fn show(dialog: &MountedData) -> Option<Self> {
+        let dialog = dialog.downcast::<Element>()?.clone();
+        let dialog = dialog.dyn_into::<HtmlDialogElement>().ok()?;
+        let opener = window().document()?.active_element();
+        dialog.show_modal().ok()?;
+        Some(Self {
+            dialog,
+            opener: opener.and_then(|opener| opener.dyn_into().ok()),
+            address: address(),
+        })
     }
-    let before = before.filter(|before| before.address == address());
-    let was_here = before.is_some();
-    let element = before.map(|before| before.element);
-    let element = element.filter(|element| element.is_connected());
-    let element = element.or_else(|| self::element(PAGE)).or_else(|| {
-        let list = page.query_selector(".scroller").ok()?;
-        list.filter(|_| was_here)?.dyn_into().ok()
-    });
-    if let Some(element) = element {
-        _ = element.focus();
-    }
-}
 
-/// For a component that is about to leave the page: its dialog still holds the
-/// focus, so this waits until the current rendering is done.
-pub fn give_back_soon(before: Option<Focused>) {
-    wasm_bindgen_futures::spawn_local(async move { give_back(before) });
+    /// Call it while the dialog is still on the page: then the browser gives the focus back.
+    /// The page itself gets the focus when the address has changed, or when the opener leaves the
+    /// page together with the dialog.
+    pub fn close(self) {
+        self.dialog.close();
+        if self.address != address() {
+            leave_field();
+        }
+        wasm_bindgen_futures::spawn_local(async move {
+            let Some(page) = window().document() else {
+                return;
+            };
+            let active = page.active_element();
+            if active.is_some_and(|active| active.tag_name() != "BODY") {
+                return;
+            }
+            let has_lost_opener = self.opener.is_some_and(|opener| !opener.is_connected());
+            let list = || {
+                let list = page.query_selector(".scroller").ok()?;
+                list.filter(|_| has_lost_opener)?.dyn_into().ok()
+            };
+            if let Some(element) = element(PAGE).or_else(list) {
+                _ = element.focus();
+            }
+        });
+    }
 }
 
 pub fn write_in(id: &str) {
@@ -363,7 +366,15 @@ pub fn today() -> civil::Date {
     local_day(Timestamp::now())
 }
 
-pub fn day_start(day: civil::Date) -> Timestamp {
+/// What `today` and the days of a filter mean here.
+pub fn clock() -> Clock<'static> {
+    Clock {
+        today: today(),
+        day_start: &day_start,
+    }
+}
+
+fn day_start(day: civil::Date) -> Timestamp {
     let year = u32::try_from(day.year()).unwrap_or_default();
     let (month, day) = (i32::from(day.month()) - 1, i32::from(day.day()));
     let midnight = js_sys::Date::new_with_year_month_day(year, month, day);
@@ -449,12 +460,4 @@ pub fn hide_popover(id: &str) {
 
 pub async fn pause(time: Duration) {
     futures_timer::Delay::new(time).await;
-}
-
-pub fn show_modal(dialog: &MountedData) {
-    if let Some(dialog) = dialog.downcast::<Element>()
-        && let Some(dialog) = dialog.dyn_ref::<HtmlDialogElement>()
-    {
-        _ = dialog.show_modal();
-    }
 }

@@ -4,9 +4,10 @@ use topos_api::{
     Category, NewStatus, Position, Ref, Status, StatusDelete, StatusId, StatusPatch, Team,
 };
 
-use super::{Saved, read_name};
+use super::read_name;
 use crate::delete::Delete;
 use crate::icons::{Glyph, Icon, StatusIcon};
+use crate::inline_field::InlineField;
 use crate::session::Workspace;
 
 const fn category_name(category: Category) -> &'static str {
@@ -35,18 +36,23 @@ pub fn Statuses(team: Team) -> Element {
             class: "line new",
             onsubmit: move |event| {
                 event.prevent_default();
-                if let Some(new) = read_name(workspace, name()) {
-                    name.set(String::new());
-                    let new = NewStatus {
-                        id: None.into(),
-                        name: new,
-                        category: category(),
-                        position: None.into(),
-                        color: None.into(),
-                        review: None.into(),
-                    };
-                    workspace.change(None, Status::create(&named, &new));
-                }
+                let Some(new) = read_name(workspace, &name.peek()) else {
+                    return;
+                };
+                let new = NewStatus {
+                    id: None.into(),
+                    name: new,
+                    category: category(),
+                    position: None.into(),
+                    color: None.into(),
+                    review: None.into(),
+                };
+                let made = workspace.write(None, Status::create(&named, &new));
+                spawn(async move {
+                    if made.await.is_some() {
+                        name.set(String::new());
+                    }
+                });
             },
             input {
                 "aria-label": "New status name",
@@ -73,15 +79,11 @@ pub fn Statuses(team: Team) -> Element {
 #[component]
 fn StatusLine(team: Team, status: Status) -> Element {
     let workspace: Workspace = use_context();
-    let (in_team, named) = (
-        Ref::from(team.id.to_string()),
-        Ref::from(status.id.to_string()),
-    );
-    let gone = (in_team.clone(), named.clone());
-    let change = use_callback(move |patch: StatusPatch| {
-        workspace.change(None, Status::update(&in_team, &named, &patch));
-    });
-    let id = status.id;
+    let (in_team, id) = (team.id, status.id);
+    let update = move |patch: &StatusPatch| {
+        Status::update(&in_team.to_string().into(), &id.to_string().into(), patch)
+    };
+    let change = use_callback(move |patch: StatusPatch| workspace.change(None, update(&patch)));
     // Default replacement status to the closest category when deleting a status in use.
     let others = team.statuses.iter().filter(|other| other.id != id);
     let nearest = others.min_by_key(|other| (other.category as i32 - status.category as i32).abs());
@@ -98,23 +100,24 @@ fn StatusLine(team: Team, status: Status) -> Element {
     rsx! {
         li { class: "line",
             StatusIcon { category: status.category, color: status.color.clone() }
-            Saved {
+            InlineField {
                 label: "Status name: {status.name}",
                 value: status.name.clone(),
-                onsave: move |name: String| {
-                    if let Some(name) = read_name(workspace, name) {
-                        change.call(StatusPatch { name: Some(name).into(), ..StatusPatch::default() });
-                    }
+                onsave: move |typed: String| {
+                    workspace.save_name(&typed, |name| {
+                        update(&StatusPatch { name: Some(name).into(), ..StatusPatch::default() })
+                    }, |status| status.name)
                 },
             }
             small { {category_name(status.category)} }
-            Saved {
+            InlineField {
                 label: "Color for {status.name}",
                 kind: "color",
                 value: status.color.0.clone(),
-                onsave: move |color: String| {
-                    let color = color.parse().ok().into();
-                    change.call(StatusPatch { color, ..StatusPatch::default() });
+                onsave: move |typed: String| {
+                    let color = typed.parse().ok().into();
+                    let patch = StatusPatch { color, ..StatusPatch::default() };
+                    workspace.save(update(&patch), |status| status.color.0)
                 },
             }
             span { class: "tools",
@@ -138,9 +141,9 @@ fn StatusLine(team: Team, status: Status) -> Element {
                     what: status.name.clone(),
                     ondelete: move |()| {
                         let query = StatusDelete { move_to: move_to.map(|id| id.to_string().into()) };
-                        workspace.change(None, Status::delete(&gone.0, &gone.1, &query));
+                        workspace.change(None, Status::delete(&in_team.to_string().into(), &id.to_string().into(), &query));
                     },
-                    MovesTo { team: team.clone(), gone: id, move_to, chosen }
+                    ReplacementStatus { team: team.clone(), gone: id, move_to, chosen }
                 }
             }
             if status.category == Category::Started {
@@ -153,7 +156,7 @@ fn StatusLine(team: Team, status: Status) -> Element {
 /// A component of its own because the count reads every issue: it mounts only
 /// when `Delete` asks.
 #[component]
-fn MovesTo(
+fn ReplacementStatus(
     team: Team,
     gone: StatusId,
     move_to: Option<StatusId>,

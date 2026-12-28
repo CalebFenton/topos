@@ -1,22 +1,39 @@
-//! Saves a text while a person types it, with no button. [`Typing`] decides what to send and what
-//! a text from the server means; [`Autosave`] joins it to the page, the draft and the network.
+//! A text that a person edits while others can save it too. [`Typing`] decides what to send and
+//! what a text from the server means; [`SavedText`] joins it to the page, the draft and the network.
 
 use std::cell::RefCell;
-use std::pin::Pin;
 use std::rc::Rc;
 use std::time::Duration;
 
 use dioxus::core::{Task, spawn_forever};
 use dioxus::prelude::*;
+use serde::{Deserialize, Serialize};
+use topos_api::replica::Api;
 
-use crate::editor::{Text, take};
+use crate::draft::{forget, keep, stored, stored_name, use_kept};
 use crate::platform;
-use crate::text_box::{Draft, forget_draft, use_draft};
+use crate::text_of::TextOf;
 
 /// How long nobody types before the text is sent.
 const QUIET: Duration = Duration::from_millis(1200);
-const FIRST_PAUSE: Duration = Duration::from_secs(1);
-const LONGEST_PAUSE: Duration = Duration::from_secs(15);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Text {
+    pub markdown: String,
+    pub version: i32,
+}
+
+/// Ignores older versions because responses can arrive out of order. The page of `here` can be
+/// gone by then.
+pub fn take(mut here: Signal<Option<Text>>, new: Text) {
+    let is_new = here.try_peek().is_ok_and(|text| {
+        let version = text.as_ref().map(|text| text.version);
+        version.is_none_or(|version| version < new.version)
+    });
+    if is_new {
+        here.set(Some(new));
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -25,18 +42,32 @@ pub enum Status {
     Saving,
     Saved,
     Offline,
+    /// The server said no, or failed.
     Refused(String),
     /// Someone else saved this text after the one that `mine` began from.
     Conflict(Text),
 }
 
+impl Status {
+    /// Whether the text waits for the person, and not for the server.
+    pub const fn is_draft(&self) -> bool {
+        matches!(self, Self::Dirty | Self::Refused(_) | Self::Conflict(_))
+    }
+
+    pub const fn words(&self) -> &'static str {
+        match self {
+            Self::Dirty | Self::Saving => "Saving…",
+            Self::Saved => "Saved",
+            Self::Offline => "Offline — saved locally",
+            Self::Clean | Self::Refused(_) | Self::Conflict(_) => "",
+        }
+    }
+}
+
 pub enum Unsaved {
     Overtaken(Text),
     Refused(String),
-    NoAnswer,
 }
-
-pub type Saving = Pin<Box<dyn Future<Output = Result<Text, Unsaved>>>>;
 
 #[derive(Debug)]
 struct Typing {
@@ -85,6 +116,12 @@ impl Typing {
         }
     }
 
+    /// The text for a reader: without a draft, and with what is on its way to the server.
+    fn shown(&self) -> &str {
+        let sent = self.sent.as_ref().map(|sent| &sent.markdown);
+        sent.unwrap_or(&self.base.markdown)
+    }
+
     fn is_dirty(&self) -> bool {
         self.mine != self.base.markdown
     }
@@ -114,6 +151,8 @@ impl Typing {
 
     fn open(&mut self, is_open: bool) {
         self.is_open = is_open;
+        // The note is about the last visit to the box.
+        self.has_saved &= !is_open;
         self.settle();
     }
 
@@ -153,7 +192,6 @@ impl Typing {
             }
             Err(Unsaved::Overtaken(current)) => self.arrived(current),
             Err(Unsaved::Refused(why)) => self.refused = Some(why),
-            Err(Unsaved::NoAnswer) => {}
         }
         if sent.is_asked { self.next() } else { None }
     }
@@ -213,87 +251,107 @@ impl Typing {
 /// Outlives the page, so that a request under way when the person leaves can finish.
 struct Shared {
     typing: RefCell<Typing>,
-    send: Box<dyn Fn(Text) -> Saving>,
+    /// The draft that this page wrote to `localStorage`.
+    kept: RefCell<Option<Text>>,
     name: String,
+    of: TextOf,
+    api: Api,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub struct Autosave {
+pub struct SavedText {
     shared: CopyValue<Rc<Shared>>,
     here: Signal<Option<Text>>,
-    draft: Draft<Text>,
-    status: Signal<Status>,
-    mine: Signal<String>,
-    timer: CopyValue<Option<Task>>,
+    /// Counts the changes of `typing`, for those who read it.
+    changes: Signal<usize>,
+    status: Memo<Status>,
 }
 
 /// `saved` is the text that `here` has now. `here` brings the later ones and takes each saved one.
-/// A draft from an earlier visit goes out at once.
-pub fn use_autosave(
-    name: impl FnOnce() -> String,
-    saved: Text,
-    here: Signal<Option<Text>>,
-    send: impl Fn(Text) -> Saving + 'static,
-) -> Autosave {
-    let name = use_hook(name);
-    let draft: Draft<Text> = use_draft(|| name.clone());
+pub fn use_saved_text(of: TextOf, saved: Text, here: Signal<Option<Text>>) -> SavedText {
+    let api: Api = use_context();
+    let name = use_signal(|| stored_name(&of.draft_name()));
     let shared = use_hook(|| {
+        let name = name.peek().clone();
+        let draft: Option<Text> = stored(&name);
         CopyValue::new(Rc::new(Shared {
-            typing: RefCell::new(Typing::new(saved, draft.peek())),
-            send: Box::new(send),
+            typing: RefCell::new(Typing::new(saved, draft.clone())),
+            kept: RefCell::new(draft),
             name,
+            of,
+            api,
         }))
     });
-    let autosave = Autosave {
+    let changes = use_signal(|| 0);
+    let status = use_memo(move || {
+        changes.read();
+        shared.peek().typing.borrow().status()
+    });
+    let has_draft = move || {
+        changes.read();
+        shared.peek().kept.borrow().is_some()
+    };
+    use_kept(name, has_draft, move || shared.peek().kept.borrow().clone());
+    let text = SavedText {
         shared,
         here,
-        draft,
-        status: use_signal(|| shared.peek().typing.borrow().status()),
-        mine: use_signal(|| shared.peek().typing.borrow().mine.clone()),
-        timer: use_hook(|| CopyValue::new(None)),
+        changes,
+        status,
     };
     use_effect(move || {
-        if let Some(text) = here() {
-            autosave.change(|typing| typing.arrived(text));
+        if let Some(newer) = here() {
+            text.change(|typing| typing.arrived(newer));
         }
     });
-    use_effect(move || autosave.flush());
-    platform::use_hidden(move |()| autosave.flush());
-    use_drop(move || {
-        autosave.start();
-    });
-    autosave
+    text
 }
 
-impl Autosave {
+/// Saves `text` with no button: a draft from an earlier visit at once, and what the person types,
+/// which goes into the callback, after a pause.
+pub fn use_autosave(text: SavedText) -> Callback<String> {
+    let mut timer = use_signal(|| None::<Task>);
+    use_effect(move || text.flush());
+    platform::use_hidden(move |()| text.flush());
+    use_drop(move || text.start());
+    use_callback(move |markdown| {
+        text.write(markdown);
+        let later = spawn(async move {
+            platform::pause(QUIET).await;
+            text.flush();
+        });
+        if let Some(earlier) = timer.replace(Some(later)) {
+            earlier.cancel();
+        }
+    })
+}
+
+impl SavedText {
     pub fn status(self) -> Status {
         self.status.read().clone()
     }
 
     pub fn mine(self) -> String {
-        self.mine.read().clone()
+        self.changes.read();
+        self.peek()
     }
 
     /// `mine` without a re-render of the reader at each key.
     pub fn peek(self) -> String {
-        self.mine.peek().clone()
+        self.shared.peek().typing.borrow().mine.clone()
     }
 
-    /// Takes what the person typed, and sends it after a pause.
-    pub fn write(mut self, markdown: String) {
+    pub fn shown(self) -> String {
+        self.changes.read();
+        self.shared.peek().typing.borrow().shown().to_owned()
+    }
+
+    pub fn write(self, markdown: String) {
         self.change(|typing| typing.write(markdown));
-        let later = spawn(async move {
-            platform::pause(QUIET).await;
-            self.flush();
-        });
-        if let Some(earlier) = self.timer.replace(Some(later)) {
-            earlier.cancel();
-        }
     }
 
     /// Takes a whole new text, such as one with a box ticked, and sends it now.
     pub fn save(self, markdown: String) {
-        self.change(|typing| typing.write(markdown));
+        self.write(markdown);
         self.flush();
     }
 
@@ -327,24 +385,17 @@ impl Autosave {
 
     async fn send(self, shared: Rc<Shared>, first: Text) {
         let mut next = Some(first);
-        let mut pause = FIRST_PAUSE;
         while let Some(text) = next {
-            let answer = (shared.send)(text.clone()).await;
-            if matches!(answer, Err(Unsaved::NoAnswer)) {
+            let offline = || {
                 if let Some(sent) = &mut shared.typing.borrow_mut().sent {
                     sent.is_lost = true;
                 }
                 self.show(&shared);
-                platform::pause_offline(pause).await;
-                pause = LONGEST_PAUSE.min(pause * 2);
-                // The same text again: if the first try did arrive, saving it twice changes nothing.
-                next = Some(text);
-                continue;
-            }
-            pause = FIRST_PAUSE;
+            };
+            let answer = shared.of.save(&shared.api, text, offline).await;
             let now = match &answer {
                 Ok(text) | Err(Unsaved::Overtaken(text)) => Some(text.clone()),
-                Err(Unsaved::Refused(_) | Unsaved::NoAnswer) => None,
+                Err(Unsaved::Refused(_)) => None,
             };
             next = shared.typing.borrow_mut().answered(answer);
             if let Some(now) = now {
@@ -360,32 +411,31 @@ impl Autosave {
         self.show(&shared);
     }
 
+    /// Stores the draft, or forgets it when all is saved, and tells the page if it is still there.
     fn show(mut self, shared: &Shared) {
-        let typing = shared.typing.borrow();
-        if self.status.try_peek().is_err() {
-            // The person has left the page. A draft that is not saved waits for the next visit.
-            if !typing.is_dirty() {
-                forget_draft(&shared.name, |kept: &Text| kept.markdown == typing.mine);
+        shared.store_draft();
+        if let Ok(mut changes) = self.changes.try_write() {
+            *changes += 1;
+        }
+    }
+}
+
+impl Shared {
+    fn store_draft(&self) {
+        let typing = self.typing.borrow();
+        let mut kept = self.kept.borrow_mut();
+        if !typing.is_dirty() {
+            if let Some(kept) = kept.take() {
+                forget(&self.name, &kept);
             }
             return;
         }
-        let status = typing.status();
-        if *self.status.peek() != status {
-            self.status.set(status);
-        }
-        if *self.mine.peek() != typing.mine {
-            self.mine.set(typing.mine.clone());
-        }
-        if typing.is_dirty() {
-            let draft = Text {
-                markdown: typing.mine.clone(),
-                version: typing.base.version,
-            };
-            if self.draft.peek().as_ref() != Some(&draft) {
-                self.draft.set(draft);
-            }
-        } else if self.draft.peek().is_some() {
-            self.draft.clear();
+        let version = typing.base.version;
+        let is_kept = |kept: &Text| kept.version == version && kept.markdown == typing.mine;
+        if !kept.as_ref().is_some_and(is_kept) {
+            let markdown = typing.mine.clone();
+            let draft = kept.insert(Text { markdown, version });
+            keep(&self.name, draft);
         }
     }
 }

@@ -1,11 +1,11 @@
 //! The words of a list's filter match titles only. This finds the issues that have them in a
 //! description or a comment, or that mean the same, for a group below the list's own rows.
 
-use topos_api::filter::Test;
+use topos_api::filter::{Term, Test};
 use topos_api::replica::{Group, List, Replica, Row};
-use topos_api::{Category, Color, Filter, IssueRow, MatchedIn, SearchQuery, SearchResult};
+use topos_api::{Category, Filter, IssueRow, MatchedIn, SearchQuery, SearchResult};
 
-use crate::lists::words;
+use crate::filter_presets::FilterTerms;
 use crate::search::searchable;
 
 const NAME: &str = "Related & text matches";
@@ -13,42 +13,23 @@ const MOST: u32 = 20;
 
 /// Whether `group` is the one of this module, which is no status.
 pub fn is(group: &Group) -> bool {
-    group.name == NAME
+    group.status.is_none()
 }
 
 /// Searches for the bare words of `filter`, among the issues that the rest of it matches.
 /// `None` without such words, or when they are alternatives (`or`), which a search cannot express.
-pub fn query(filter: &str, read: impl Fn(&str) -> Option<Filter>) -> Option<SearchQuery> {
-    let (mut q, mut rest) = (Vec::new(), Vec::new());
-    let mut term = String::new();
-    for word in words(filter) {
-        if !term.is_empty() {
-            term.push(' ');
-        }
-        term.push_str(word);
-        // A group in brackets can be read only with its last word.
-        if let Some(read) = read(&term) {
-            let side = if is_words(&read) { &mut q } else { &mut rest };
-            side.push(std::mem::take(&mut term));
-        }
-    }
-    if !term.is_empty() {
-        return None;
-    }
+pub fn query(filter: &FilterTerms) -> Option<SearchQuery> {
+    let is_word = |term: &Term| !term.negated && matches!(term.test, Test::Title(_));
+    let (words, rest): (Vec<_>, Vec<_>) = filter.iter().partition(|(term, _)| is_word(term));
+    let text = |terms: Vec<(&Term, &str)>| {
+        let spelled: Vec<_> = terms.into_iter().map(|(_, spelled)| spelled).collect();
+        spelled.join(" ")
+    };
     Some(SearchQuery {
-        query: searchable(&q.join(" "))?,
-        filter: (!rest.is_empty()).then(|| rest.join(" ")),
+        query: searchable(&text(words))?,
+        filter: Some(text(rest)).filter(|rest| !rest.is_empty()),
         limit: Some(MOST),
     })
-}
-
-fn is_words(filter: &Filter) -> bool {
-    // `Filter::parse` ends a filter that does not name the trash with a term about it.
-    let mut terms = filter.terms.iter().peekable();
-    let has_words = terms
-        .next_if(|term| !term.negated && matches!(term.test, Test::Title(_)))
-        .is_some();
-    has_words && terms.all(|term| matches!(term.test, Test::Trashed(_)))
 }
 
 /// Which of `found` go below the rows that `own`, the whole filter, matches. `rest` is that
@@ -88,8 +69,7 @@ pub fn add(list: &mut List, found: &[SearchResult]) {
     list.rows.extend(found.iter().map(|one| Row::Issue(one.id)));
     list.groups.push(Group {
         name: NAME.to_owned(),
-        category: Category::Backlog,
-        color: Color(String::new()),
+        status: None,
         count: found.len(),
         start,
     });
@@ -97,19 +77,11 @@ pub fn add(list: &mut List, found: &[SearchResult]) {
 
 #[cfg(test)]
 mod tests {
-    use jiff::Timestamp;
-    use jiff::civil::date;
-    use topos_api::filter::Clock;
-
     use super::*;
+    use crate::filter_presets::tests::{read, replica};
 
     fn asked(filter: &str) -> Option<(String, Option<String>)> {
-        let replica = Replica::default();
-        let clock = Clock {
-            today: date(2026, 12, 27),
-            day_start: &|_| Timestamp::UNIX_EPOCH,
-        };
-        let query = query(filter, |text| replica.filter(text, clock).ok())?;
+        let query = query(&read(&replica(), filter)?)?;
         Some((query.query, query.filter))
     }
 
@@ -127,6 +99,7 @@ mod tests {
                 "login",
                 Some("(priority:high or (blocked:yes due:none))"),
             ),
+            ("login and email", "login email", None),
             (
                 "\"by  email\" trashed:no",
                 "\"by  email\"",

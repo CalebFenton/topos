@@ -1,7 +1,8 @@
 use dioxus::prelude::*;
 use topos_api::{Category, Color, Priority, User};
 
-use crate::find::{Query, ranked};
+use crate::dialog::Dialog;
+use crate::fuzzy::{Query, ranked};
 use crate::icons::{Avatar, Dot, Glyph, Icon, Nobody, PriorityIcon, StatusIcon};
 use crate::platform;
 use crate::search::Search;
@@ -18,6 +19,17 @@ pub struct Choice<T> {
 }
 
 impl<T> Choice<T> {
+    pub fn plain(value: T, name: impl Into<String>, detail: impl Into<String>, now: bool) -> Self {
+        Self {
+            value,
+            name: name.into(),
+            detail: detail.into(),
+            why: None,
+            mark: Mark::None,
+            now,
+        }
+    }
+
     pub fn with<U>(self, value: impl FnOnce(T) -> U) -> Choice<U> {
         Choice {
             value: value(self.value),
@@ -55,6 +67,29 @@ pub enum At {
     Middle,
 }
 
+impl At {
+    /// Below the first of the elements `ids` that is in view, or else in the upper middle.
+    pub fn below(ids: &[&str]) -> Self {
+        let corner = ids.iter().find_map(|id| platform::corner(id));
+        let (x, y) = corner.map_or_else(platform::middle, |(x, y)| (x, y + 4.0));
+        Self::Corner { x, y }
+    }
+
+    pub fn class(self) -> &'static str {
+        match self {
+            Self::Corner { .. } => "picker",
+            Self::Middle => "picker middle",
+        }
+    }
+
+    pub fn style(self) -> String {
+        match self {
+            Self::Corner { x, y } => format!("--x: {x}px; --y: {y}px"),
+            Self::Middle => String::new(),
+        }
+    }
+}
+
 #[component]
 pub fn Chooser<T: Clone + PartialEq + 'static>(
     title: String,
@@ -65,8 +100,6 @@ pub fn Chooser<T: Clone + PartialEq + 'static>(
     onpick: EventHandler<T>,
     onclose: EventHandler,
 ) -> Element {
-    let before = use_hook(platform::focused);
-    use_drop(move || platform::give_back_soon(before));
     let mut written = use_signal(String::new);
     // `None` selects the choice marked `now`.
     let mut place = use_signal(|| None::<usize>);
@@ -103,22 +136,13 @@ pub fn Chooser<T: Clone + PartialEq + 'static>(
         event.prevent_default();
     };
     use_effect(move || platform::reveal(&format!("choice-{}", place_now())));
-    let (class, style) = match at {
-        At::Corner { x, y } => ("picker", format!("--x: {x}px; --y: {y}px")),
-        At::Middle => ("picker middle", String::new()),
-    };
     rsx! {
-        dialog {
-            class,
-            style,
-            "aria-label": "{title}",
-            onmounted: move |event| platform::show_modal(&event.data()),
-            oncancel: move |event| {
-                event.prevent_default();
-                onclose.call(());
-            },
-            onclick: move |_| onclose.call(()),
-            div { onclick: move |event| event.stop_propagation(),
+        Dialog {
+            class: at.class(),
+            style: at.style(),
+            label: title.clone(),
+            closes_outside: true,
+            onclose,
                 if let Some(target) = target {
                     p { class: "target", "{target}" }
                 }
@@ -151,7 +175,6 @@ pub fn Chooser<T: Clone + PartialEq + 'static>(
                 if at == At::Middle {
                     Hints {}
                 }
-            }
         }
     }
 }

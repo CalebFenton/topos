@@ -11,7 +11,7 @@ use pulldown_cmark::{
 };
 use topos_api::{File, FileId, ObjectKind, Op, Piece, pieces};
 
-use crate::details::Details;
+use crate::issue_details::Details;
 use crate::issue_link::{IssueRef, UserRef};
 use crate::platform;
 use crate::route::Route;

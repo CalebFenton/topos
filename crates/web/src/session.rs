@@ -2,15 +2,20 @@ use std::time::Duration;
 
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
+use futures_channel::oneshot;
 use serde::de::DeserializeOwned;
-use topos_api::replica::{Edit, Event, Link, Replica, Undone, ask, follow, read, send};
+use topos_api::replica::{
+    Api, Edit, Event, Link, Replica, RequestError, Undone, Write, follow, send,
+};
 use topos_api::{
-    Answer, Call, Client, ClientError, CommentId, IssueId, IssuePatch, IssueRow, NewView,
-    Notification, NotificationsPatch, Ref, View,
+    Call, CommentId, IssueId, IssuePatch, IssueRow, Name, NewView, Notification,
+    NotificationsPatch, Ref, View,
 };
 
+use crate::api::{api, client};
+use crate::commands::Commands;
+use crate::inline_field::Saved;
 use crate::keys::{Command, shown};
-use crate::overlay::Commands;
 use crate::platform;
 use crate::route::{Anchor, Route};
 use crate::shell::Shell;
@@ -19,14 +24,15 @@ use crate::shell::Shell;
 pub struct Workspace {
     pub slug: Signal<String>,
     pub replica: Signal<Replica>,
-    outbox: Coroutine<Edit>,
-    client: Signal<Client>,
-    notice: Signal<Said>,
+    /// Every write but the texts and forms, which say themselves what came of them.
+    writes: Coroutine<Write>,
+    api: CopyValue<Api>,
+    notice: Signal<Message>,
 }
 
 /// What the page says at its foot for some seconds.
 #[derive(Clone, Default, PartialEq)]
-struct Said {
+struct Message {
     /// Restarts the CSS animation, for a text that is said twice too.
     number: usize,
     text: String,
@@ -57,14 +63,6 @@ impl Workspace {
             String::new()
         });
         self.send_edits(edits);
-    }
-
-    pub fn assign_to_me(self, issues: &[IssueId]) {
-        let patch = IssuePatch {
-            assignee: Some(Some("me".into())).into(),
-            ..IssuePatch::default()
-        };
-        self.edit(issues, &patch);
     }
 
     /// No confirmation dialog because undo restores trashed issues.
@@ -99,7 +97,7 @@ impl Workspace {
 
     fn send_edits(self, edits: Vec<Edit>) {
         for edit in edits {
-            self.outbox.send(edit);
+            self.writes.send(Write::from(&edit));
         }
     }
 
@@ -114,8 +112,8 @@ impl Workspace {
                 self.restore_view(view);
                 Vec::new()
             }
-            Some(Undone::Told(mark)) => {
-                self.mark_told(&mark);
+            Some(Undone::Notifications(mark)) => {
+                self.mark_notifications(&mark);
                 let what = if mark.read { "read" } else { "unread" };
                 self.say(format!("Marked as {what}."));
                 Vec::new()
@@ -154,7 +152,7 @@ impl Workspace {
 
     fn tell(mut self, text: String, can_undo: bool) {
         let number = self.notice.peek().number + 1;
-        self.notice.set(Said {
+        self.notice.set(Message {
             number,
             can_undo: can_undo && !text.is_empty(),
             text,
@@ -170,30 +168,77 @@ impl Workspace {
         self.replica.write().refuse(Vec::new(), why);
     }
 
-    pub fn change<T: DeserializeOwned + 'static>(self, issue: Option<IssueId>, call: Call<T>) {
-        self.change_then(issue, call, |_| {});
+    /// Queues a write behind those that the person made before it, at once and not when the answer
+    /// is awaited. `None` when it was refused, which the page says.
+    pub fn write<T: DeserializeOwned>(
+        mut self,
+        issue: Option<IssueId>,
+        call: Call<T>,
+    ) -> impl Future<Output = Option<T>> {
+        let (tell, told) = oneshot::channel();
+        let key = self
+            .replica
+            .write()
+            .await_write(issue.into_iter().collect());
+        self.writes.send(Write {
+            key,
+            request: call.into_request(),
+            // Nobody listens when the page that asked is gone.
+            then: Some(Box::new(move |answer| _ = tell.send(answer))),
+        });
+        async move {
+            let answer = told.await.ok()?.ok()?;
+            let read = serde_json::from_value(answer);
+            read.map_err(|error| self.refuse(format!("The answer cannot be read: {error}")))
+                .ok()
+        }
     }
 
-    /// Uses `spawn_forever` so the request finishes even if the triggering component unmounts.
+    pub fn change<T: DeserializeOwned>(self, issue: Option<IssueId>, call: Call<T>) {
+        drop(self.write(issue, call));
+    }
+
+    /// For an `InlineField`: `value` takes what the field shows out of the answer.
+    pub fn save<T: DeserializeOwned + 'static>(
+        self,
+        call: Call<T>,
+        value: impl FnOnce(T) -> String + 'static,
+    ) -> Saved {
+        let answer = self.write(None, call);
+        Box::pin(async move { answer.await.map(value) })
+    }
+
+    pub fn save_name<T: DeserializeOwned + 'static>(
+        self,
+        typed: &str,
+        call: impl FnOnce(Name) -> Call<T>,
+        value: impl FnOnce(T) -> String + 'static,
+    ) -> Saved {
+        match Name::try_from(typed) {
+            Ok(name) => self.save(call(name), value),
+            Err(why) => {
+                self.refuse(why);
+                Box::pin(async { None })
+            }
+        }
+    }
+
+    /// Uses `spawn_forever` so that `then` runs even if the triggering component unmounts.
     pub fn change_then<T: DeserializeOwned + 'static>(
-        mut self,
+        self,
         issue: Option<IssueId>,
         call: Call<T>,
         then: impl FnOnce(T) + 'static,
     ) {
+        let answer = self.write(issue, call);
         spawn_forever(async move {
-            let client = self.client.peek().clone();
-            match ask(&client, &call).await.and_then(Answer::read) {
-                Ok(answer) => then(answer),
-                Err(error) => {
-                    let issues = issue.into_iter().collect();
-                    self.replica.write().refuse(issues, error.to_string());
-                }
+            if let Some(answer) = answer.await {
+                then(answer);
             }
         });
     }
 
-    pub fn mark_told(self, mark: &NotificationsPatch) {
+    pub fn mark_notifications(self, mark: &NotificationsPatch) {
         self.change(None, Notification::update(mark));
     }
 
@@ -240,12 +285,10 @@ impl Workspace {
         self.replica.read().names().me.is_some()
     }
 
-    pub async fn read<T: DeserializeOwned + 'static>(
-        self,
-        call: Call<T>,
-    ) -> Result<T, ClientError> {
-        let client = self.client.peek().clone();
-        read(&client, &call).await?.read()
+    /// Waits through a lost network, and ends when the server fails or refuses.
+    pub async fn read<T: DeserializeOwned>(self, call: Call<T>) -> Result<T, RequestError> {
+        let api = self.api.peek().clone();
+        api.read(&call).await
     }
 
     pub fn route(self, issue: &IssueRow) -> Route {
@@ -270,30 +313,31 @@ impl Workspace {
 #[component]
 pub fn Session(workspace: String) -> Element {
     let mut replica = use_signal(Replica::default);
-    let client = use_hook(|| Client::new(&platform::server(), None).workspace(&workspace));
-    let sender = client.clone();
-    let outbox = use_coroutine(move |edits| {
-        send(sender.clone(), edits, platform::online, move |event| {
+    let client = use_hook(|| client().workspace(&workspace));
+    let api = use_hook(|| api(client.clone()));
+    let sender = api.clone();
+    let writes = use_coroutine(move |writes| {
+        send(sender.clone(), writes, move |event| {
             replica.write().apply(event);
         })
     });
-    let follower = client.clone();
     use_future(move || {
-        follow(follower.clone(), platform::online, move |event| {
+        follow(client.clone(), platform::online, move |event| {
             if !replica.peek().is_unmoved_by(&event) {
                 replica.write().apply(event);
             }
         })
     });
-    use_context_provider(|| client.clone());
+    let shared = api.clone();
+    use_context_provider(|| shared);
     let slug = use_signal(|| workspace);
-    let client = use_signal(|| client);
+    let api = use_hook(|| CopyValue::new(api));
     let notice = use_signal(Default::default);
     use_context_provider(|| Workspace {
         slug,
         replica,
-        outbox,
-        client,
+        writes,
+        api,
         notice,
     });
     platform::use_offline(move |()| {
@@ -357,9 +401,9 @@ pub fn Connection() -> Element {
                     button { onclick: move |_| platform::reload(), "Reload" }
                 },
                 Link::Live | Link::Refused(_) => rsx! {
-                    // CSS `animation: appear 0s 3s both` delays visibility for 3 s per `edit.key`.
-                    for edit in replica.unsaved().take(1) {
-                        span { key: "{edit.key}", class: "slow", "Saving…" }
+                    // CSS `animation: appear 0s 3s both` delays visibility for 3 s per write.
+                    for key in replica.unsaved().take(1) {
+                        span { key: "{key}", class: "slow", "Saving…" }
                     }
                 },
             }
@@ -405,7 +449,7 @@ fn Refusals() -> Element {
 pub fn Notice() -> Element {
     let workspace: Workspace = use_context();
     let commands: Commands = use_context();
-    let Said {
+    let Message {
         number,
         text,
         can_undo,

@@ -1,11 +1,12 @@
 use dioxus::prelude::*;
 use jiff::Timestamp;
+use topos_api::replica::RequestError;
 use topos_api::{
-    Actor, Change, ChangesQuery, ClientError, Comment, CommentQuery, File, IssueContext, IssueId,
-    Link, ObjectKind, Op, Ref,
+    Actor, Change, ChangesQuery, Comment, CommentQuery, File, IssueContext, IssueId, Link,
+    ObjectKind, Op, Ref,
 };
 
-use crate::editor::{Text, take};
+use crate::saved_text::{Text, take};
 use crate::session::Workspace;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -89,7 +90,7 @@ async fn read_context(
     workspace: Workspace,
     issue: IssueId,
     mut details: Details,
-) -> Result<(), ClientError> {
+) -> Result<(), RequestError> {
     let named = Ref::from(issue.to_string());
     let context = workspace.read(IssueContext::get(&named)).await?;
     let (mut comments, mut cursor) = (context.comments, context.next_cursor);
@@ -128,7 +129,7 @@ async fn read_history(
     issue: IssueId,
     mut details: Details,
     mut read_to: Signal<i64>,
-) -> Result<(), ClientError> {
+) -> Result<(), RequestError> {
     loop {
         let query = ChangesQuery {
             after: *read_to.peek(),

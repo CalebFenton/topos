@@ -55,8 +55,8 @@ pub enum Row {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group {
     pub name: String,
-    pub category: Category,
-    pub color: Color,
+    /// `None` for a group that is no status, such as the matches of a search.
+    pub status: Option<(Category, Color)>,
     pub count: usize,
     /// Index into `List::rows` of this group's heading (or first issue in `Layout::Board`).
     pub start: usize,
@@ -68,11 +68,15 @@ impl Group {
     }
 
     fn has(&self, status: &Status) -> bool {
-        self.category == status.category && self.name == status.name
+        self.category() == Some(status.category) && self.name == status.name
+    }
+
+    pub fn category(&self) -> Option<Category> {
+        self.status.as_ref().map(|(category, _)| *category)
     }
 
     pub fn is(&self, other: &Self) -> bool {
-        self.category == other.category && self.name == other.name
+        self.category() == other.category() && self.name == other.name
     }
 }
 
@@ -202,8 +206,7 @@ impl Statuses {
             let place = known.unwrap_or_else(|| {
                 groups.push(Group {
                     name: status.name.clone(),
-                    category: status.category,
-                    color: status.color.clone(),
+                    status: Some((status.category, status.color.clone())),
                     count: 0,
                     start: 0,
                 });

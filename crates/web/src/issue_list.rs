@@ -1,23 +1,21 @@
 use dioxus::prelude::*;
-use topos_api::filter::Clock;
 use topos_api::replica::{Address, Group, List, Listing, Replica};
 use topos_api::{
-    Favorite, FieldViolation, Filter, IssueId, IssuePatch, IssueRow, Layout, Place, SearchResult,
-    Sort,
+    FieldViolation, Filter, IssueId, IssuePatch, IssueRow, Layout, Place, SearchResult, Sort,
 };
 
 use crate::board::Board;
-use crate::browse::Browse;
+use crate::chooser::At;
+use crate::commands::{Commands, use_commands};
 use crate::drag::Drag;
-use crate::fields;
 use crate::filter_box::FILTER;
-use crate::header::Header;
-use crate::issue_page::copy;
+use crate::filter_presets::FilterTerms;
+use crate::issue_fields::Field;
 use crate::keys::{self, Command};
-use crate::options::{Preferences, Switch};
-use crate::overlay::{Commands, use_commands};
-use crate::picker::{Field, Picker};
+use crate::list_cursor::ListCursor;
+use crate::list_header::ListHeader;
 use crate::platform;
+use crate::preferences::{Preferences, Switch};
 use crate::route::Route;
 use crate::rows::Rows;
 use crate::search::{Asked, use_asked};
@@ -28,21 +26,12 @@ use crate::views::{NameView, Naming};
 #[derive(Clone, Copy, PartialEq)]
 pub struct Screen {
     pub workspace: Workspace,
-    pub browse: Signal<Browse>,
+    pub cursor: Signal<ListCursor>,
     pub address: ReadSignal<Address>,
     /// The search for the words of the filter in more than the titles.
     pub asked: Asked,
-    asking: Signal<Option<Asking>>,
     pub drag: Signal<Option<Drag>>,
     pub naming: Signal<Option<Naming>>,
-}
-
-#[derive(Clone, PartialEq)]
-struct Asking {
-    field: Field,
-    issues: Vec<IssueId>,
-    x: f64,
-    y: f64,
 }
 
 pub fn element(issue: IssueId) -> String {
@@ -51,11 +40,11 @@ pub fn element(issue: IssueId) -> String {
 
 /// Element ID of the button that shows `field` in the row of `issue`.
 pub fn cell(issue: IssueId, field: Field) -> String {
-    format!("{}-{}", element(issue), fields::id(field))
+    format!("{}-{}", element(issue), field.id())
 }
 
 fn bulk(field: Field) -> String {
-    format!("selected-{}", fields::id(field))
+    format!("selected-{}", field.id())
 }
 
 impl Screen {
@@ -78,33 +67,6 @@ impl Screen {
         }
     }
 
-    /// Anchors below the cell of `field`, or below the status when the row does not show the field.
-    pub fn ask(self, field: Field, row: Option<IssueId>) {
-        let at = row.or(self.browse.peek().current());
-        let corner = at.and_then(|issue| {
-            let mut cells = [field, Field::Status].into_iter();
-            cells.find_map(|field| platform::corner(&cell(issue, field)))
-        });
-        self.ask_at(field, row, corner);
-    }
-
-    fn ask_at(mut self, field: Field, row: Option<IssueId>, corner: Option<(f64, f64)>) {
-        let issues = match row {
-            Some(row) if !self.browse.peek().selected().contains(&row) => vec![row],
-            _ => self.browse.peek().targets(),
-        };
-        let (x, y) = corner.unwrap_or_else(platform::middle);
-        if !issues.is_empty() {
-            let asking = Asking {
-                field,
-                issues,
-                x,
-                y,
-            };
-            self.asking.set(Some(asking));
-        }
-    }
-
     pub fn open(self, issue: IssueId) {
         let replica = self.workspace.replica.peek();
         if let Some(row) = replica.issue(issue) {
@@ -114,8 +76,8 @@ impl Screen {
 
     /// Leads to the comment that the search matched, if it was one.
     pub fn route_to(self, row: &IssueRow) -> Route {
-        let browse = self.browse.peek();
-        let comment = browse.hit(row.id).and_then(|one| one.comment);
+        let cursor = self.cursor.peek();
+        let comment = cursor.hit(row.id).and_then(|one| one.comment);
         self.workspace.route_at(row, comment)
     }
 
@@ -126,22 +88,17 @@ impl Screen {
         };
         let found = self.asked.last().unwrap_or_else(|| {
             // Back from an issue the rows are there before the answer, so the cursor finds its row.
-            let browse = self.browse.peek();
-            let is_same = self.asked.is_waiting() && browse.list().listing == *listing;
+            let cursor = self.cursor.peek();
+            let is_same = self.asked.is_waiting() && cursor.list().listing == *listing;
             if is_same {
-                browse.found.clone()
+                cursor.found.clone()
             } else {
                 Vec::new()
             }
         });
         let rest = query.filter.as_deref().unwrap_or_default();
-        read_filter(replica, rest)
-            .map_or_default(|rest| text_matches::beside(replica, &query, found, own, &rest))
-    }
-
-    fn change(mut self, issues: &[IssueId], change: &IssuePatch) {
-        self.browse.write().changed(issues);
-        self.workspace.edit(issues, change);
+        let rest = replica.filter(rest, platform::clock());
+        rest.map_or_default(|rest| text_matches::beside(replica, &query, found, own, &rest))
     }
 
     pub fn put(
@@ -177,7 +134,7 @@ impl Screen {
             }
         }
         if !with.is_empty() && patch != IssuePatch::default() {
-            self.browse.write().moved(&with, current);
+            self.cursor.write().moved(&with, current);
             self.workspace.edit(&with, &patch);
         }
     }
@@ -191,48 +148,33 @@ impl Screen {
 
     fn nudge(self, down: bool) {
         let (to, issues) = {
-            let browse = self.browse.peek();
-            if browse.list().listing.sort != Sort::Rank {
+            let cursor = self.cursor.peek();
+            if cursor.list().listing.sort != Sort::Rank {
                 let text = "Switch sort order to Manual to reorder issues.";
                 return self.workspace.say(text.to_owned());
             }
-            (browse.nudge(down).zip(browse.current()), browse.targets())
+            (cursor.nudge(down).zip(cursor.current()), cursor.targets())
         };
         if let Some((place, current)) = to {
             self.put(&issues, current, None, Some(place));
         }
     }
 
-    fn trash(mut self) {
-        let issues = self.browse.peek().targets();
-        self.browse.write().changed(&issues);
-        self.workspace.trash(&issues);
-    }
-
     fn push(self, forward: bool) {
         let beside = {
-            let browse = self.browse.peek();
-            let groups = &browse.list().groups;
+            let cursor = self.cursor.peek();
+            let groups = &cursor.list().groups;
             let beside = if forward {
-                browse.pane().checked_add(1)
+                cursor.pane().checked_add(1)
             } else {
-                browse.pane().checked_sub(1)
+                cursor.pane().checked_sub(1)
             };
             beside.and_then(|pane| groups.get(pane)).cloned()
         };
-        let current = self.browse.peek().current();
+        let current = self.cursor.peek().current();
         if let (Some(group), Some(current)) = (beside, current) {
-            let issues = self.browse.peek().targets();
+            let issues = self.cursor.peek().targets();
             self.put(&issues, current, Some(&group), None);
-        }
-    }
-
-    fn undo(mut self) {
-        let back = self.workspace.undo();
-        match back[..] {
-            [] => {}
-            [issue] => self.browse.write().moved(&back, issue),
-            _ => self.browse.write().changed(&back),
         }
     }
 
@@ -246,25 +188,17 @@ impl Screen {
     }
 
     fn run(mut self, command: Command) -> bool {
-        // Swallow keys while a picker is open, including before its dialog gains focus.
-        if self.asking.peek().is_some() {
-            return true;
-        }
-        let board = self.browse.peek().list().listing.layout == Layout::Board;
-        let mut browse = self.browse;
-        if let Some(field) = command.field() {
-            self.ask(field, None);
-            return true;
-        }
+        let board = self.cursor.peek().list().listing.layout == Layout::Board;
+        let mut cursor = self.cursor;
         match command {
-            Command::Down => browse.write().step(1),
-            Command::Up => browse.write().step(-1),
-            Command::ScreenDown => browse.write().step_screen(true),
-            Command::ScreenUp => browse.write().step_screen(false),
-            Command::First => browse.write().jump(false),
-            Command::Last => browse.write().jump(true),
-            Command::Left if board => browse.write().step_across(false),
-            Command::Right if board => browse.write().step_across(true),
+            Command::Down => cursor.write().step(1),
+            Command::Up => cursor.write().step(-1),
+            Command::ScreenDown => cursor.write().step_screen(true),
+            Command::ScreenUp => cursor.write().step_screen(false),
+            Command::First => cursor.write().jump(false),
+            Command::Last => cursor.write().jump(true),
+            Command::Left if board => cursor.write().step_across(false),
+            Command::Right if board => cursor.write().step_across(true),
             Command::PushLeft if board => self.push(false),
             Command::PushRight if board => self.push(true),
             Command::Left | Command::Right | Command::PushLeft | Command::PushRight => {
@@ -272,48 +206,30 @@ impl Screen {
             }
             Command::NudgeUp => self.nudge(false),
             Command::NudgeDown => self.nudge(true),
-            Command::Trash => self.trash(),
-            Command::ExtendDown => browse.write().extend(1),
-            Command::ExtendUp => browse.write().extend(-1),
-            Command::SelectAll => browse.write().select_all(),
+            Command::ExtendDown => cursor.write().extend(1),
+            Command::ExtendUp => cursor.write().extend(-1),
+            Command::SelectAll => cursor.write().select_all(),
             Command::Select => {
-                let current = browse.peek().current();
+                let current = cursor.peek().current();
                 if let Some(issue) = current {
-                    browse.write().toggle(issue);
+                    cursor.write().toggle(issue);
                 }
             }
             Command::Dismiss => {
                 self.drag.set(None);
                 self.workspace.dismiss();
-                browse.write().select_none();
+                cursor.write().select_none();
                 // Return false so Escape also closes any open native popover.
                 return false;
             }
             Command::Open => {
-                let current = browse.peek().current();
+                let current = cursor.peek().current();
                 if let Some(issue) = current {
                     self.open(issue);
                 }
             }
-            Command::CopyKey | Command::CopyLink => {
-                if let Some(issue) = browse.peek().current() {
-                    copy(self.workspace, issue, command == Command::CopyLink);
-                }
-            }
-            Command::AssignToMe => {
-                let issues = browse.peek().targets();
-                browse.write().changed(&issues);
-                self.workspace.assign_to_me(&issues);
-            }
-            Command::Undo => self.undo(),
             Command::Filter => platform::focus(FILTER),
             Command::SwitchLayout => self.switch_layout(),
-            Command::Favorite => {
-                let current = browse.peek().current();
-                if let Some(issue) = current {
-                    self.workspace.toggle_favorite(Favorite::issue(issue));
-                }
-            }
             _ => return false,
         }
         true
@@ -327,14 +243,6 @@ fn counted(issues: usize) -> String {
     }
 }
 
-pub fn read_filter(replica: &Replica, text: &str) -> Result<Filter, Vec<FieldViolation>> {
-    let clock = Clock {
-        today: platform::today(),
-        day_start: &platform::day_start,
-    };
-    replica.filter(text, clock)
-}
-
 /// The search for the words of the filter. A board has a column for each status and none for these.
 fn use_text_search(workspace: Workspace, address: ReadSignal<Address>) -> Asked {
     use_asked(move || {
@@ -343,16 +251,17 @@ fn use_text_search(workspace: Workspace, address: ReadSignal<Address>) -> Asked 
         if listing.layout == Layout::Board || !workspace.is_loaded() {
             return None;
         }
-        text_matches::query(&listing.filter, |text| read_filter(&replica, text).ok())
+        let terms = FilterTerms::read(&replica, &listing.filter, platform::clock());
+        text_matches::query(&terms?)
     })
 }
 
-/// Keeps `Browse` at what the address, the replica and the search say.
+/// Keeps `ListCursor` at what the address, the replica and the search say.
 fn use_list(screen: &Screen, mut wrong: Signal<Vec<FieldViolation>>) {
     let preferences: Signal<Preferences> = use_context();
     let screen = *screen;
     let Screen {
-        workspace, browse, ..
+        workspace, cursor, ..
     } = screen;
     use_effect(move || {
         let listing = screen.listing();
@@ -364,7 +273,7 @@ fn use_list(screen: &Screen, mut wrong: Signal<Vec<FieldViolation>>) {
         let replica = workspace.replica.read();
         // Suppress filter parse errors until `Names` has loaded.
         let loading = !workspace.is_loaded();
-        let filter = match read_filter(&replica, &listing.filter) {
+        let filter = match replica.filter(&listing.filter, platform::clock()) {
             _ if loading => Err(Vec::new()),
             filter => filter,
         };
@@ -385,27 +294,25 @@ fn use_list(screen: &Screen, mut wrong: Signal<Vec<FieldViolation>>) {
             wrong.set(errors);
         }
         let follow = preferences.peek().is_on(Switch::FollowIssue);
-        let mut browse = browse;
-        let mut browse = browse.write();
-        browse.set_row_height(row_height);
-        browse.found = found;
-        browse.show(list, follow);
+        let mut cursor = cursor;
+        let mut cursor = cursor.write();
+        cursor.set_row_height(row_height);
+        cursor.found = found;
+        cursor.show(list, follow);
     });
 }
 
 #[component]
 pub fn IssueList(address: ReadSignal<Address>) -> Element {
     let workspace: Workspace = use_context();
-    let browse: Signal<Browse> = use_context();
+    let cursor: Signal<ListCursor> = use_context();
     let commands: Commands = use_context();
-    let mut asking = use_signal(|| None);
     let wrong = use_signal(Vec::new);
     let screen = Screen {
         workspace,
-        browse,
+        cursor,
         address,
         asked: use_text_search(workspace, address),
-        asking,
         drag: use_signal(|| None),
         naming: use_signal(|| None),
     };
@@ -419,9 +326,9 @@ pub fn IssueList(address: ReadSignal<Address>) -> Element {
     });
     use_commands(keys::Place::List, move |command| screen.run(command));
 
-    let layout = use_memo(move || browse.read().list().listing.layout);
+    let layout = use_memo(move || cursor.read().list().listing.layout);
     rsx! {
-        Header { screen, wrong }
+        ListHeader { screen, wrong }
         // Hide list/board on parse error so it does not show an empty-state message.
         if wrong.read().is_empty() {
             match layout() {
@@ -437,55 +344,44 @@ pub fn IssueList(address: ReadSignal<Address>) -> Element {
         if let Some(naming) = (screen.naming)() {
             NameView { screen, naming }
         }
-        if let Some(Asking { field, issues, x, y }) = asking() {
-            Picker {
-                field,
-                issues: issues.clone(),
-                x,
-                y,
-                onpick: move |to| {
-                    // Keep label picker open so multiple labels can be toggled in one pass.
-                    if field != Field::Labels {
-                        asking.set(None);
-                    }
-                    screen.change(&issues, &to);
-                },
-                onclose: move |()| asking.set(None),
-            }
-        }
     }
 }
 
+/// What can be set on several issues at once.
+const SELECTED: [Field; 8] = [
+    Field::Status,
+    Field::Priority,
+    Field::Assignee,
+    Field::Labels,
+    Field::Project,
+    Field::Milestone,
+    Field::Cycle,
+    Field::Team,
+];
+
 #[component]
 fn Selected(screen: Screen) -> Element {
-    let mut browse = screen.browse;
-    let count = use_memo(move || browse.read().selected().len());
+    let commands: Commands = use_context();
+    let mut cursor = screen.cursor;
+    let count = use_memo(move || cursor.read().selected().len());
     if count() == 0 {
         return rsx! {};
     }
     rsx! {
         div { class: "selected", role: "toolbar", "aria-label": "Selected issues",
             strong { "{count} selected" }
-            for (field, name) in [
-                (Field::Status, "Status"),
-                (Field::Priority, "Priority"),
-                (Field::Assignee, "Assignee"),
-                (Field::Labels, "Labels"),
-                (Field::Project, "Project"),
-                (Field::Milestone, "Milestone"),
-                (Field::Cycle, "Cycle"),
-                (Field::Team, "Move"),
-            ]
-            {
+            for field in SELECTED {
                 button {
                     id: bulk(field),
                     title: field.hint(),
-                    onclick: move |_| screen.ask_at(field, None, platform::corner(&bulk(field))),
-                    "{name}"
+                    onclick: move |_| {
+                        commands.ask_at(field, commands.targets(), At::below(&[&bulk(field)]));
+                    },
+                    if field == Field::Team { "Move" } else { {field.name()} }
                 }
             }
-            button { onclick: move |_| screen.trash(), "Move to trash" }
-            button { onclick: move |_| _ = browse.write().select_none(), "Clear" }
+            button { onclick: move |_| _ = commands.run(Command::Trash), "Move to trash" }
+            button { onclick: move |_| _ = cursor.write().select_none(), "Clear" }
         }
     }
 }

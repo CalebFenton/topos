@@ -3,9 +3,9 @@ use std::ops::Range;
 use topos_api::replica::Row;
 use topos_api::{IssueId, Layout, Place};
 
-use super::{Browse, issues};
+use super::{ListCursor, issues};
 
-impl Browse {
+impl ListCursor {
     pub fn pane_of(&self, issue: IssueId) -> Option<usize> {
         let place = self.list.place(issue)?;
         self.panes

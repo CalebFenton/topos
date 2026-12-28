@@ -3,7 +3,7 @@ use topos_api::Filter;
 use topos_api::filter::Completion;
 use topos_api::replica::Listing;
 
-use crate::issue_list::{Screen, read_filter};
+use crate::issue_list::Screen;
 use crate::platform;
 
 pub const FILTER: &str = "filter";
@@ -33,7 +33,9 @@ pub fn FilterBox(screen: Screen, filter: String) -> Element {
         if !open() || text == filter || !completions.read().is_empty() {
             return Vec::new();
         }
-        filter_errors(&replica.read(), text)
+        let wrong = replica.read().filter(text, platform::clock()).err();
+        let wrong = wrong.unwrap_or_default().into_iter();
+        wrong.map(|error| error.message).collect()
     }));
     let mut write = move |text: String, finished: bool| {
         at.set(None);
@@ -46,7 +48,7 @@ pub fn FilterBox(screen: Screen, filter: String) -> Element {
             let whole = finished
                 || filter.is_empty()
                 || Filter::complete(&text, replica.names()).is_empty();
-            whole && read_filter(&replica, &filter).is_ok()
+            whole && replica.filter(&filter, platform::clock()).is_ok()
         };
         // Commit even invalid filters on Enter so the page shows the parse error.
         if filter == listing.filter || !(readable || finished) {
@@ -104,22 +106,6 @@ pub fn FilterBox(screen: Screen, filter: String) -> Element {
             }
         }
     }
-}
-
-fn filter_errors(replica: &topos_api::replica::Replica, text: &str) -> Vec<String> {
-    let wrong = read_filter(replica, text).err().unwrap_or_default();
-    wrong
-        .into_iter()
-        .map(|error| {
-            // Strip the API endpoint hint (`GET ...`) meant for CLI/agent callers.
-            error
-                .message
-                .split(" `GET ")
-                .next()
-                .unwrap_or_default()
-                .to_owned()
-        })
-        .collect()
 }
 
 fn handle_key(

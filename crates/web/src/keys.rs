@@ -4,7 +4,7 @@ mod tests;
 
 use dioxus::prelude::{Code, Key, Modifiers};
 
-use crate::picker::Field;
+use crate::issue_fields::Field;
 use crate::platform;
 pub use bindings::{BINDINGS, EVERYWHERE, ISSUE};
 

@@ -11,10 +11,10 @@ pub const COLUMNS: &str = "columns";
 
 #[component]
 pub fn Board(screen: Screen) -> Element {
-    let browse = screen.browse;
-    let groups = use_memo(move || browse.read().list().groups.clone());
+    let cursor = screen.cursor;
+    let groups = use_memo(move || cursor.read().list().groups.clone());
     let loaded = use_memo(move || screen.workspace.is_loaded());
-    let current = use_memo(move || (browse.read().current(), browse.read().pane()));
+    let current = use_memo(move || (cursor.read().current(), cursor.read().pane()));
     // Scroll column into view horizontally when keyboard nav crosses panes.
     use_effect(move || {
         if let (Some(_), pane) = current() {
@@ -29,7 +29,7 @@ pub fn Board(screen: Screen) -> Element {
             onpointermove: move |event| screen.pointed(&event),
             onpointerup: move |_| screen.drop_here(),
             for (pane, group) in groups().into_iter().enumerate() {
-                Column { key: "{group.category:?} {group.name}", screen, pane, group }
+                Column { key: "{group.category():?} {group.name}", screen, pane, group }
             }
             if groups.read().is_empty() && loaded() {
                 p { class: "empty", "No statuses match this filter." }
@@ -53,7 +53,9 @@ fn Column(screen: Screen, pane: usize, group: Group) -> Element {
             "aria-label": "{group.name}",
             onpointerenter: move |_| screen.entered(pane),
             div { class: "heading",
-                StatusIcon { category: group.category, color: group.color }
+                if let Some((category, color)) = group.status {
+                    StatusIcon { category, color }
+                }
                 h2 { "{group.name}" }
                 span { class: "count", "{grouped(group.count)}" }
             }

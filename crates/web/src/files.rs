@@ -1,12 +1,12 @@
 use dioxus::prelude::*;
 use topos_api::{File, FileId, IssueId, Role};
 
-use crate::chooser::{At, Choice, Chooser, Mark, matching};
+use crate::chooser::{At, Choice, Chooser, matching};
 use crate::delete::Delete;
-use crate::details::Details;
+use crate::format::{When, Who};
+use crate::issue_details::Details;
 use crate::platform;
 use crate::session::Workspace;
-use crate::written::{When, Who};
 
 #[component]
 pub fn Files(issue: IssueId, details: Details, opening: Signal<bool>) -> Element {
@@ -52,17 +52,10 @@ pub fn Files(issue: IssueId, details: Details, opening: Signal<bool>) -> Element
 
 /// Newest first so the most recently attached file sits at the top.
 fn choices(files: &[File]) -> Vec<Choice<FileId>> {
-    let choice = |file: &File| Choice {
-        value: file.id,
-        name: file.name.clone(),
-        detail: format!(
-            "{}, {}",
-            platform::local(file.created_at).strftime("%-d %b %H:%M"),
-            file.shown_size()
-        ),
-        why: None,
-        mark: Mark::None,
-        now: false,
+    let choice = |file: &File| {
+        let at = platform::local(file.created_at).strftime("%-d %b %H:%M");
+        let detail = format!("{at}, {}", file.shown_size());
+        Choice::plain(file.id, &file.name, detail, false)
     };
     files.iter().rev().map(choice).collect()
 }

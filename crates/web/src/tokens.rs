@@ -2,7 +2,8 @@ use dioxus::prelude::*;
 use jiff::{SignedDuration, Timestamp};
 use topos_api::{NewToken, Token, TokenKind};
 
-use crate::call::{Failure, use_calls};
+use crate::api::{Failure, use_form_request};
+use crate::github::Copied;
 use crate::platform;
 use crate::settings::day;
 
@@ -47,13 +48,13 @@ const LIVES: [(Option<i64>, &str); 4] = [
 
 #[component]
 pub fn Tokens() -> Element {
-    let calls = use_calls();
+    let form = use_form_request();
     let mut tokens = use_signal(|| None::<Vec<Token>>);
     let mut made = use_signal(|| None::<Token>);
-    let read = move || calls.send(Token::list(), move |page| tokens.set(Some(page.items)));
+    let read = move || form.send(Token::list(), move |page| tokens.set(Some(page.items)));
     use_hook(read);
     let revoke = move |token: Token| {
-        calls.send(Token::delete(&token.id.to_string().into()), move |()| {
+        form.send(Token::delete(&token.id.to_string().into()), move |()| {
             if made.peek().as_ref().is_some_and(|made| made.id == token.id) {
                 made.set(None);
             }
@@ -64,9 +65,9 @@ pub fn Tokens() -> Element {
         section {
             h2 { "Tokens" }
             p { class: "soft", "API tokens grant CLI and agent access to this workspace." }
-            Failure { calls }
+            Failure { form }
             if let Some(token) = made() {
-                Made { token }
+                NewSecret { token }
             }
             if let Some(tokens) = tokens() {
                 if tokens.is_empty() {
@@ -105,7 +106,7 @@ pub fn Tokens() -> Element {
                 }
             }
         }
-        New {
+        NewTokenForm {
             onmade: move |token| {
                 made.set(Some(token));
                 read();
@@ -123,25 +124,15 @@ fn ends(token: &Token) -> String {
 }
 
 #[component]
-fn Made(token: Token) -> Element {
+fn NewSecret(token: Token) -> Element {
     let secret = token.secret.unwrap_or_default();
-    let mut copied = use_signal(|| false);
-    let text = secret.clone();
     rsx! {
         div { class: "made", role: "status",
             p {
                 strong { "Copy this token now." }
                 " It will not be shown again."
             }
-            code { class: "secret", "{secret}" }
-            button {
-                class: "main",
-                onclick: move |_| {
-                    let text = text.clone();
-                    async move { copied.set(platform::copy(&text).await) }
-                },
-                if copied() { "Copied" } else { "Copy" }
-            }
+            Copied { name: "Token", text: secret }
             p {
                 "Run "
                 code { "toposctl auth login {platform::server()}" }
@@ -152,25 +143,25 @@ fn Made(token: Token) -> Element {
 }
 
 #[component]
-fn New(onmade: EventHandler<Token>) -> Element {
-    let calls = use_calls();
+fn NewTokenForm(onmade: EventHandler<Token>) -> Element {
+    let form = use_form_request();
     let mut name = use_signal(String::new);
     let mut kind = use_signal(|| TokenKind::Agent);
     let mut life = use_signal(|| 0);
     let make = move |event: FormEvent| {
         event.prevent_default();
-        let Some(name_) = calls.read(&name.peek()) else {
+        let Some(named) = form.parse(&name.peek()) else {
             return;
         };
         let days = LIVES.get(life()).and_then(|(days, _)| *days);
         let new = NewToken {
-            name: name_,
+            name: named,
             kind: kind(),
             expires_at: days
                 .map(|days| Timestamp::now() + SignedDuration::from_hours(24 * days))
                 .into(),
         };
-        calls.send(Token::create(&new), move |token| {
+        form.send(Token::create(&new), move |token| {
             name.set(String::new());
             onmade.call(token);
         });
@@ -215,9 +206,9 @@ fn New(onmade: EventHandler<Token>) -> Element {
                         option { key: "{place}", value: "{place}", selected: place == life(), "{name}" }
                     }
                 }
-                button { class: "main", disabled: calls.busy(), "Create token" }
+                button { class: "main", disabled: form.busy(), "Create token" }
             }
-            Failure { calls }
+            Failure { form }
         }
     }
 }

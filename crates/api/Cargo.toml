@@ -49,6 +49,7 @@ sqlx = ["dep:sqlx"]
 
 [dev-dependencies]
 percent-encoding = "2.3.2"
+tokio = { workspace = true, features = ["io-util", "net"] }
 
 [[test]]
 name = "replica"

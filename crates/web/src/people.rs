@@ -1,8 +1,9 @@
 use dioxus::prelude::*;
 use topos_api::{Email, Invitation, Invitations, NewInvitations, Role, User, UserPatch};
 
-use crate::call::{Failure, use_calls};
+use crate::api::{Failure, use_form_request};
 use crate::icons::Avatar;
+use crate::inline_field::{InlineField, Saved};
 use crate::platform;
 use crate::session::Workspace;
 use crate::settings::day;
@@ -43,9 +44,9 @@ pub fn People() -> Element {
                 }
             }
         }
-        // Pass member count so `Invited` refetches open invitations when someone joins.
-        Invited { admin, members: invited }
-        You { me: me.clone() }
+        // Pass member count so `OpenInvitations` refetches open invitations when someone joins.
+        OpenInvitations { admin, members: invited }
+        Profile { me: me.clone() }
     }
 }
 
@@ -75,12 +76,12 @@ fn Roles(id: String, label: String, role: Role, onchange: EventHandler<Role>) ->
 
 #[component]
 fn Member(user: User, admin: bool, itself: bool) -> Element {
-    let calls = use_calls();
+    let form = use_form_request();
     let mut asking = use_signal(|| false);
     let handle: topos_api::Ref = user.id.to_string().into();
     let removed = handle.clone();
     let remove = move |_| {
-        calls.send(User::remove(&removed), move |_| {
+        form.send(User::remove(&removed), move |_| {
             if itself {
                 platform::open("/");
             }
@@ -91,7 +92,7 @@ fn Member(user: User, admin: bool, itself: bool) -> Element {
             role: Some(role).into(),
             ..UserPatch::default()
         };
-        calls.send(User::update(&handle, &patch), |_| {});
+        form.send(User::update(&handle, &patch), |_| {});
     });
     rsx! {
         tr {
@@ -106,7 +107,7 @@ fn Member(user: User, admin: bool, itself: bool) -> Element {
             td {
                 if admin {
                     // Key on failure state so `<select>` remounts and reverts to `user.role` after a refusal.
-                    for refused in [calls.failure().is_some()] {
+                    for refused in [form.failure().is_some()] {
                         Roles {
                             key: "{refused}",
                             id: "role-{user.id}",
@@ -128,7 +129,7 @@ fn Member(user: User, admin: bool, itself: bool) -> Element {
                             "{user.name} will lose access and their tokens will be revoked."
                         }
                     }
-                    button { class: "danger", disabled: calls.busy(), onclick: remove,
+                    button { class: "danger", disabled: form.busy(), onclick: remove,
                         if itself { "Leave" } else { "Remove" }
                     }
                     button { onclick: move |_| asking.set(false), "Cancel" }
@@ -141,19 +142,19 @@ fn Member(user: User, admin: bool, itself: bool) -> Element {
                         "Remove"
                     }
                 }
-                Failure { calls }
+                Failure { form }
             }
         }
     }
 }
 
 #[component]
-fn Invited(admin: bool, members: ReadSignal<usize>) -> Element {
-    let calls = use_calls();
+fn OpenInvitations(admin: bool, members: ReadSignal<usize>) -> Element {
+    let form = use_form_request();
     let mut open = use_signal(Vec::<Invitation>::new);
     let mut unsent = use_signal(String::new);
     let read = move || {
-        calls.send(Invitation::list(), move |page| open.set(page.items));
+        form.send(Invitation::list(), move |page| open.set(page.items));
     };
     use_effect(move || {
         members();
@@ -169,7 +170,7 @@ fn Invited(admin: bool, members: ReadSignal<usize>) -> Element {
         read();
     };
     let withdraw = move |email: String| {
-        calls.send(Invitation::delete(&email.into()), move |()| read());
+        form.send(Invitation::delete(&email.into()), move |()| read());
     };
     rsx! {
         section {
@@ -182,7 +183,7 @@ fn Invited(admin: bool, members: ReadSignal<usize>) -> Element {
                     "Could not send invitation email to {unsent}. They can still sign in directly at this URL."
                 }
             }
-            Failure { calls }
+            Failure { form }
             if open.read().is_empty() {
                 p { class: "soft", "No pending invitations." }
             } else {
@@ -223,7 +224,7 @@ fn Invited(admin: bool, members: ReadSignal<usize>) -> Element {
 
 #[component]
 fn Invite(oninvited: EventHandler<Invitations>) -> Element {
-    let calls = use_calls();
+    let form = use_form_request();
     let mut addresses = use_signal(String::new);
     let mut role = use_signal(|| Role::Member);
     let invite = move |event: FormEvent| {
@@ -235,7 +236,7 @@ fn Invite(oninvited: EventHandler<Invitations>) -> Element {
             emails: emails.map(|email| Email::from(email.to_owned())).collect(),
             role: role(),
         };
-        calls.send(Invitation::create(&new), move |made| {
+        form.send(Invitation::create(&new), move |made| {
             addresses.set(String::new());
             oninvited.call(made);
         });
@@ -257,59 +258,73 @@ fn Invite(oninvited: EventHandler<Invitations>) -> Element {
                 role: role(),
                 onchange: move |to| role.set(to),
             }
-            button { class: "main", disabled: calls.busy(), "Invite" }
+            button { class: "main", disabled: form.busy(), "Invite" }
         }
         p { class: "soft", "Admins manage workspace settings and members. Members can create and edit all issues and projects." }
-        Failure { calls }
+        Failure { form }
     }
 }
 
 #[component]
-fn You(me: User) -> Element {
-    let calls = use_calls();
-    let save_name = move |typed: String, taken: Callback<String>| {
-        let Some(name) = calls.read(&typed) else {
-            return;
-        };
-        let patch = UserPatch {
-            name: Some(name).into(),
-            ..UserPatch::default()
-        };
-        calls.send(User::update(&"me".into(), &patch), move |me| {
-            taken.call(me.name);
-        });
+fn Profile(me: User) -> Element {
+    let form = use_form_request();
+    let mut saved = use_signal(|| None::<&str>);
+    // A name that the server refused stays in the box, to be corrected.
+    let save = move |id: &'static str, typed: String, patch: Option<UserPatch>| -> Saved {
+        saved.set(None);
+        Box::pin(async move {
+            let Some(patch) = patch else {
+                return Some(typed);
+            };
+            match form.ask(User::update(&"me".into(), &patch)).await {
+                Ok(me) => {
+                    saved.set(Some(id));
+                    Some(if id == NAME { me.name } else { me.username })
+                }
+                Err(error) => {
+                    form.refuse(&error);
+                    Some(typed)
+                }
+            }
+        })
     };
-    let save_username = move |typed: String, taken: Callback<String>| {
-        let Some(username) = calls.read(&typed) else {
-            return;
-        };
-        let patch = UserPatch {
-            username: Some(username).into(),
-            ..UserPatch::default()
-        };
-        calls.send(User::update(&"me".into(), &patch), move |me| {
-            taken.call(me.username);
-        });
-    };
+    let mut save_name = save;
+    let mut save_username = save;
     rsx! {
         section {
             h2 { "Profile" }
             div { class: "line",
-                Own {
-                    id: "my-name",
+                ProfileField {
+                    id: NAME,
                     label: "Name",
                     value: me.name,
                     autocomplete: "name",
                     maxlength: 100,
-                    onsave: move |(typed, taken)| save_name(typed, taken),
+                    is_saved: saved() == Some(NAME),
+                    onsave: move |typed: String| {
+                        let name = form.parse(&typed);
+                        let patch = name.map(|name| UserPatch {
+                            name: Some(name).into(),
+                            ..UserPatch::default()
+                        });
+                        save_name(NAME, typed, patch)
+                    },
                 }
-                Own {
-                    id: "my-username",
+                ProfileField {
+                    id: USERNAME,
                     label: "Username",
                     value: me.username,
                     autocomplete: "off",
                     maxlength: 32,
-                    onsave: move |(typed, taken)| save_username(typed, taken),
+                    is_saved: saved() == Some(USERNAME),
+                    onsave: move |typed: String| {
+                        let username = form.parse(&typed);
+                        let patch = username.map(|username| UserPatch {
+                            username: Some(username).into(),
+                            ..UserPatch::default()
+                        });
+                        save_username(USERNAME, typed, patch)
+                    },
                 }
             }
             label {
@@ -321,62 +336,35 @@ fn You(me: User) -> Element {
                             mail: Some(event.checked()).into(),
                             ..UserPatch::default()
                         };
-                        calls.send(User::update(&"me".into(), &patch), |_| {});
+                        form.send(User::update(&"me".into(), &patch), |_| {});
                     },
                 }
                 " Email unread inbox notifications"
             }
-            Failure { calls }
+            Failure { form }
         }
     }
 }
 
-/// Saves when the person leaves it or presses Enter. `onsave` gets what is typed, and calls back
-/// with the value that the server took. A refused one stays in the box, to be corrected.
+const NAME: &str = "my-name";
+const USERNAME: &str = "my-username";
+
 #[component]
-fn Own(
+fn ProfileField(
     id: &'static str,
     label: &'static str,
     value: String,
     autocomplete: &'static str,
     maxlength: usize,
-    onsave: EventHandler<(String, Callback<String>)>,
+    is_saved: bool,
+    onsave: Callback<String, Saved>,
 ) -> Element {
-    let mut typed = use_signal(|| None::<String>);
-    let mut is_saved = use_signal(|| false);
-    let taken = use_callback(move |saved: String| {
-        typed.set(Some(saved));
-        is_saved.set(true);
-    });
-    let shown = typed().unwrap_or_else(|| value.clone());
-    let saved = value.clone();
-    // From here on the box follows the value of the server again.
-    use_effect(use_reactive!(|value| {
-        if typed.read().as_ref() == Some(&value) {
-            typed.set(None);
-        }
-    }));
     rsx! {
         div { class: "line",
             label { r#for: id, "{label}" }
-            input {
-                id,
-                autocomplete,
-                spellcheck: false,
-                maxlength,
-                value: "{shown}",
-                oninput: move |event| {
-                    is_saved.set(false);
-                    typed.set(Some(event.value()));
-                },
-                onchange: move |event| {
-                    if event.value() != saved {
-                        onsave.call((event.value(), taken));
-                    }
-                },
-            }
+            InlineField { id, autocomplete, maxlength, value, onsave }
             span { class: "save-state quiet", role: "status",
-                if is_saved() {
+                if is_saved {
                     "Saved"
                 }
             }

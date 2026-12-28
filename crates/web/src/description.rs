@@ -1,73 +1,25 @@
 use dioxus::prelude::*;
 use jiff::Timestamp;
-use topos_api::replica::ask;
-use topos_api::{
-    Actor, Answer, Client, ClientError, Issue, IssueId, IssuePatch, Markdown as Written, Problem,
-    ProblemType, Project, ProjectId, ProjectPatch, Ref,
-};
+use topos_api::Actor;
 
+use crate::api::{Failure, use_form_request};
 use crate::attach::{AttachButton, Attaching, use_attaching};
-use crate::autosave::{Autosave, Saving, Status, Unsaved, use_autosave};
-use crate::call::{Failure, use_calls};
-use crate::earlier::{Earlier, EarlierButton, Texts};
-use crate::editor::{Conflict, Text};
-use crate::fields::PAGE;
+use crate::conflict::Conflict;
+use crate::format::{When, Who};
 use crate::markdown::{Markdown, toggled};
+use crate::markdown_keys::is_system;
 use crate::platform;
-use crate::text_box::{Typed, is_system};
-use crate::written::{When, Who};
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum Of {
-    Issue(IssueId),
-    Project(ProjectId),
-}
-
-impl Of {
-    pub fn named(self) -> Ref {
-        match self {
-            Self::Issue(id) => id.to_string().into(),
-            Self::Project(id) => id.to_string().into(),
-        }
-    }
-
-    async fn replace(self, client: &Client, text: Text) -> Result<Text, ClientError> {
-        let description = Some(Some(Written(text.markdown))).into();
-        let description_version = Some(text.version).into();
-        let (saved, version) = match self {
-            Self::Issue(_) => {
-                let patch = IssuePatch {
-                    description,
-                    description_version,
-                    ..IssuePatch::default()
-                };
-                let answer = ask(client, &Issue::update(&self.named(), &patch)).await;
-                let saved: Issue = answer.and_then(Answer::read)?;
-                (saved.description, saved.description_version)
-            }
-            Self::Project(_) => {
-                let patch = ProjectPatch {
-                    description,
-                    description_version,
-                    ..ProjectPatch::default()
-                };
-                let answer = ask(client, &Project::update(&self.named(), &patch)).await;
-                let saved: Project = answer.and_then(Answer::read)?;
-                (saved.description, saved.description_version)
-            }
-        };
-        Ok(Text {
-            markdown: saved.unwrap_or_default(),
-            version,
-        })
-    }
-}
+use crate::saved_text::{SavedText, Status, Text, use_autosave, use_saved_text};
+use crate::shell::PAGE;
+use crate::text_box::MarkdownTextarea;
+use crate::text_of::TextOf;
+use crate::version_history::{HistoryButton, VersionHistory};
 
 /// `merged` is how many issues were merged into this one: it holds their texts. `children` are the
 /// tools of the reader.
 #[component]
 pub fn Description(
-    of: Of,
+    of: TextOf,
     text: Signal<Option<Text>>,
     refused: Signal<Option<String>>,
     by: Option<(Actor, Timestamp)>,
@@ -77,7 +29,7 @@ pub fn Description(
 ) -> Element {
     match text() {
         Some(saved) => rsx! {
-            Live { of, saved, here: text, by, writing, merged, {children} }
+            LiveText { of, saved, here: text, by, writing, merged, {children} }
         },
         None => rsx! {
             section { class: "description", "aria-busy": true,
@@ -93,8 +45,8 @@ pub fn Description(
 
 /// Mounts once for a text and stays through its versions, so that a save never takes the caret away.
 #[component]
-fn Live(
-    of: Of,
+fn LiveText(
+    of: TextOf,
     saved: Text,
     here: Signal<Option<Text>>,
     by: Option<(Actor, Timestamp)>,
@@ -107,15 +59,14 @@ fn Live(
     // Where in the text the person clicked, in bytes.
     let mut caret = use_signal(|| None::<usize>);
     let (version, is_empty) = (saved.version, saved.markdown.is_empty());
-    let client: Client = use_context();
-    let send = move |text| Box::pin(save(client.clone(), of, text)) as Saving;
-    let autosave = use_autosave(|| format!("description:{}", of.named()), saved, here, send);
-    let calls = use_calls();
-    let attaching = use_attaching(calls);
-    use_effect(move || autosave.open(writing()));
+    let text = use_saved_text(of, saved, here);
+    let ontyped = use_autosave(text);
+    let form = use_form_request();
+    let attaching = use_attaching(form);
+    use_effect(move || text.open(writing()));
 
     let leave = use_callback(move |()| {
-        autosave.flush();
+        text.flush();
         // An upload still has to write into the box.
         if !attaching.is_busy() {
             writing.set(false);
@@ -142,21 +93,21 @@ fn Live(
         if platform::has_focus() {
             leave.call(());
         } else {
-            autosave.flush();
+            text.flush();
         }
     };
-    let status = autosave.status();
+    let status = text.status();
     let is_writing = writing() || matches!(status, Status::Conflict(_));
     rsx! {
         section { class: "description", "aria-label": "Description", onfocusout,
             if let Status::Conflict(theirs) = &status {
-                DescriptionConflict { autosave, saved: theirs.clone(), by: by.clone(), writing }
+                DescriptionConflict { text, saved: theirs.clone(), by: by.clone(), writing }
             }
             if is_writing {
-                Writing { autosave, attaching, caret: caret(), focus: writing(), onkeydown }
+                Writing { text, ontyped, attaching, caret: caret(), focus: writing(), onkeydown }
             } else {
                 Reading {
-                    autosave,
+                    text,
                     onwrite: move |at| {
                         caret.set(at);
                         older.set(false);
@@ -167,7 +118,7 @@ fn Live(
             if let Status::Refused(why) = &status {
                 p { class: "failure", role: "alert", "Could not save: {why}" }
             }
-            Failure { calls }
+            Failure { form }
             DescriptionFooter {
                 is_empty,
                 is_writing,
@@ -180,12 +131,12 @@ fn Live(
                 {children}
             }
             if older() && !is_writing {
-                Earlier {
-                    of: Texts::Description(of),
+                VersionHistory {
+                    of,
                     edition: (version, merged),
                     older,
                     onagain: move |markdown| {
-                        autosave.save(markdown);
+                        text.save(markdown);
                         older.set(false);
                     },
                 }
@@ -196,7 +147,7 @@ fn Live(
 
 #[component]
 fn DescriptionConflict(
-    autosave: Autosave,
+    text: SavedText,
     saved: Text,
     by: Option<(Actor, Timestamp)>,
     writing: Signal<bool>,
@@ -204,16 +155,16 @@ fn DescriptionConflict(
     let mut writing = writing;
     rsx! {
         Conflict {
-            mine: autosave.mine(),
+            mine: text.mine(),
             saved,
             by,
             onreplace: move |()| {
-                autosave.replace();
+                text.replace();
                 writing.set(false);
                 platform::focus(PAGE);
             },
             ondiscard: move |()| {
-                autosave.discard();
+                text.discard();
                 writing.set(false);
                 platform::focus(PAGE);
             },
@@ -242,7 +193,7 @@ fn DescriptionFooter(
                 }
             }
             span { class: "tools",
-                span { class: "save-state quiet", role: "status", {said(&status)} }
+                span { class: "save-state quiet", role: "status", {status.words()} }
                 if is_writing {
                     // Safari gives a clicked button no focus, so the box keeps it.
                     span { onmousedown: move |event| event.prevent_default(), onkeydown,
@@ -250,7 +201,7 @@ fn DescriptionFooter(
                     }
                 } else {
                     if has_history {
-                        EarlierButton { older }
+                        HistoryButton { older }
                     }
                     {children}
                 }
@@ -259,37 +210,29 @@ fn DescriptionFooter(
     }
 }
 
-const fn said(status: &Status) -> &'static str {
-    match status {
-        Status::Dirty | Status::Saving => "Saving…",
-        Status::Saved => "Saved",
-        Status::Offline => "Offline — saved locally",
-        Status::Clean | Status::Refused(_) | Status::Conflict(_) => "",
-    }
-}
-
 const EMPTY: &str = "Add description…";
 
 #[component]
 fn Writing(
-    autosave: Autosave,
+    text: SavedText,
+    ontyped: Callback<String>,
     attaching: Attaching,
     caret: Option<usize>,
     focus: bool,
     onkeydown: EventHandler<KeyboardEvent>,
 ) -> Element {
-    let first = use_hook(|| autosave.peek());
-    let caret = caret.filter(|at| first.is_char_boundary(*at));
+    let initial = use_hook(|| text.peek());
+    let caret = caret.filter(|at| initial.is_char_boundary(*at));
     rsx! {
-        Typed {
+        MarkdownTextarea {
             label: "Description",
             class: "live-description",
             placeholder: "{EMPTY}",
-            caret: caret.unwrap_or(first.len()),
-            first,
+            caret: caret.unwrap_or(initial.len()),
+            initial,
             focus,
             attaching,
-            oninput: move |markdown| autosave.write(markdown),
+            oninput: ontyped,
             onkeydown,
         }
     }
@@ -297,10 +240,10 @@ fn Writing(
 
 /// `onwrite` gets the byte of the text where the clicked block begins.
 #[component]
-fn Reading(autosave: Autosave, onwrite: EventHandler<Option<usize>>) -> Element {
+fn Reading(text: SavedText, onwrite: EventHandler<Option<usize>>) -> Element {
     let mut pressed = use_signal(|| None);
-    let text = autosave.mine();
-    if text.trim().is_empty() {
+    let shown = text.mine();
+    if shown.trim().is_empty() {
         return rsx! {
             button { class: "quiet add-description", title: "Edit description (E)", onclick: move |_| onwrite.call(None), {EMPTY} }
         };
@@ -319,39 +262,14 @@ fn Reading(autosave: Autosave, onwrite: EventHandler<Option<usize>>) -> Element 
                 }
             },
             Markdown {
-                text,
+                text: shown,
                 has_places: true,
                 ontoggle: move |nth| {
-                    if let Some(text) = toggled(&autosave.peek(), nth) {
-                        autosave.save(text);
+                    if let Some(toggled) = toggled(&text.peek(), nth) {
+                        text.save(toggled);
                     }
                 },
             }
         }
     }
-}
-
-async fn save(client: Client, of: Of, text: Text) -> Result<Text, Unsaved> {
-    of.replace(&client, text)
-        .await
-        .map_err(|error| match error {
-            ClientError::Refused(problem) => {
-                let is_overtaken = problem.r#type == ProblemType::DescriptionChanged;
-                match newer_text(&problem).filter(|_| is_overtaken) {
-                    Some(newer) => Unsaved::Overtaken(newer),
-                    None => Unsaved::Refused(problem.to_string()),
-                }
-            }
-            ClientError::NoAnswer { .. } => Unsaved::NoAnswer,
-        })
-}
-
-fn newer_text(problem: &Problem) -> Option<Text> {
-    let current = problem.current.as_ref()?;
-    let version = current.get("descriptionVersion")?.as_i64()?;
-    let text = current.get("description")?;
-    Some(Text {
-        markdown: text.as_str().unwrap_or_default().to_owned(),
-        version: version.try_into().ok()?,
-    })
 }

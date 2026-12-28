@@ -2,22 +2,22 @@ use std::rc::Rc;
 
 use dioxus::html::FileData;
 use dioxus::prelude::*;
-use topos_api::{ClientError, File, FileName};
+use topos_api::{File, FileName};
 
-use crate::call::Calls;
+use crate::api::FormRequest;
 use crate::platform;
 
-/// Shares `calls` with its `TextBox` so `calls.busy()` blocks saving during uploads.
+/// Shares `form` with its `TextBox` so `form.busy()` blocks saving during uploads.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Attaching {
-    calls: Calls,
+    form: FormRequest,
     field: Signal<Option<Rc<MountedData>>>,
     busy: Signal<bool>,
 }
 
-pub fn use_attaching(calls: Calls) -> Attaching {
+pub fn use_attaching(form: FormRequest) -> Attaching {
     Attaching {
-        calls,
+        form,
         field: use_signal(|| None),
         busy: use_signal(|| false),
     }
@@ -36,7 +36,7 @@ impl Attaching {
         spawn(async move {
             self.busy.set(true);
             for file in files {
-                match upload(&file, self.calls).await {
+                match upload(&file, self.form).await {
                     Ok(uploaded) => {
                         if let Some(field) = &*self.field.peek() {
                             platform::type_into(field, &format!("{}\n", uploaded.markdown));
@@ -44,7 +44,7 @@ impl Attaching {
                     }
                     Err(why) => {
                         let why = format!("Could not attach {}: {why}", file.name());
-                        self.calls.fail(why);
+                        self.form.fail(why);
                         break;
                     }
                 }
@@ -54,7 +54,7 @@ impl Attaching {
     }
 }
 
-async fn upload(file: &FileData, calls: Calls) -> Result<File, String> {
+async fn upload(file: &FileData, form: FormRequest) -> Result<File, String> {
     if file.size() > File::MOST {
         return Err(format!(
             "File exceeds the {} MB limit.",
@@ -64,8 +64,8 @@ async fn upload(file: &FileData, calls: Calls) -> Result<File, String> {
     let name = FileName::try_from(file.name())?;
     // Dropped directories appear as unreadable files here.
     let bytes = file.read_bytes().await.map_err(|error| error.to_string())?;
-    let uploaded = calls.ask(File::upload(name, bytes)).await;
-    uploaded.map_err(|error: ClientError| error.to_string())
+    let uploaded = form.ask(File::upload(name, bytes)).await;
+    uploaded.map_err(|error| error.to_string())
 }
 
 #[component]

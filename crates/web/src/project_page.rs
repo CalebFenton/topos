@@ -8,22 +8,24 @@ use topos_api::{
     Progress, Project, ProjectId, ProjectPatch, Ref,
 };
 
+use crate::commands::{Back, use_commands};
 use crate::delete::Delete;
-use crate::description::{Description, Of};
-use crate::editor::{Text, take};
+use crate::description::Description;
 use crate::favorites::FavoriteButton;
-use crate::fields::PAGE;
+use crate::field_picker::{FieldButton, day_choices};
+use crate::filter_presets::{ListScope, STAGES};
+use crate::format::{When, Who, date};
 use crate::icons::{Glyph, Icon};
+use crate::inline_field::InlineField;
 use crate::keys::{Command, Place};
-use crate::lists::{STAGES, Whose};
-use crate::overlay::{Back, use_commands};
-use crate::picker::DayButton;
 use crate::platform;
-use crate::projects::{Done, Fact, FactButton, Facts, progress};
+use crate::project_fields::{ProjectDraft, ProjectField, ProjectFieldButton};
+use crate::projects::{ProgressBar, progress};
 use crate::route::Route;
+use crate::saved_text::{Text, take};
 use crate::session::{Connection, Workspace};
 use crate::shell::{Main, MenuButton};
-use crate::written::{When, Who};
+use crate::text_of::TextOf;
 
 #[component]
 pub fn ProjectPage(workspace: String, project: ReadSignal<String>) -> Element {
@@ -105,7 +107,7 @@ fn OpenProject(project: Project) -> Element {
                     },
                 );
             }
-            Err(error) => refused.set(Some(error.to_string())),
+            Err(error) => refused.set(Some(format!("Could not load description: {error}"))),
         }
     }));
     let shown = use_memo(move || {
@@ -117,6 +119,7 @@ fn OpenProject(project: Project) -> Element {
     let written = use_resource(move || async move {
         let version = shown()?.to_string().into();
         let call = Project::description_version(&id.to_string().into(), &version);
+        // The text itself says when it cannot be loaded. Without this there is no author line.
         workspace.read(call).await.ok()
     });
     let written = written.read().clone().flatten();
@@ -127,74 +130,23 @@ fn OpenProject(project: Project) -> Element {
         Main {
             article {
                 div { class: "heading-of-page",
-                    NameField {
+                    InlineField {
                         class: "title",
                         label: "Project name",
                         value: project.name.clone(),
-                        onsave: move |name: Name| {
-                            let patch = ProjectPatch { name: Some(name).into(), ..ProjectPatch::default() };
-                            workspace.change(None, Project::update(&id.to_string().into(), &patch));
+                        onsave: move |typed: String| {
+                            workspace.save_name(&typed, |name| {
+                                let patch = ProjectPatch { name: Some(name).into(), ..ProjectPatch::default() };
+                                Project::update(&id.to_string().into(), &patch)
+                            }, |project| project.name)
                         },
                     }
                 }
                 Rail { project: project.clone() }
                 div { class: "text",
-                    Description { of: Of::Project(id), text, refused, by, writing }
+                    Description { of: TextOf::Project(id), text, refused, by, writing }
                     Milestones { project }
                 }
-            }
-        }
-    }
-}
-
-/// Saves on blur or Enter; Escape puts the saved name back.
-#[component]
-fn NameField(
-    label: String,
-    value: String,
-    #[props(default)] class: &'static str,
-    onsave: EventHandler<Name>,
-) -> Element {
-    let workspace: Workspace = use_context();
-    let mut typed = use_signal(|| None::<String>);
-    let mut undone = use_signal(|| 0_usize);
-    // A refusal, like Escape, remounts the uncontrolled input with the saved name.
-    let refused = use_memo(move || workspace.replica.read().refusals().len());
-    rsx! {
-        for value in [value] {
-            input {
-                key: "{value} {refused} {undone}",
-                class,
-                "aria-label": "{label}",
-                autocomplete: "off",
-                maxlength: 100,
-                initial_value: "{value}",
-                onmounted: move |_| typed.set(None),
-                oninput: move |event| typed.set(Some(event.value())),
-                onblur: move |_| {
-                    let Some(text) = typed.take().filter(|text| text.trim() != value) else {
-                        return;
-                    };
-                    match Name::try_from(text) {
-                        Ok(name) => onsave.call(name),
-                        Err(why) => workspace.refuse(why),
-                    }
-                },
-                onkeydown: move |event| {
-                    if event.is_composing() {
-                        return;
-                    }
-                    match event.key() {
-                        Key::Enter => {}
-                        Key::Escape => {
-                            typed.set(None);
-                            undone += 1;
-                        }
-                        _ => return,
-                    }
-                    event.prevent_default();
-                    platform::focus(PAGE);
-                },
             }
         }
     }
@@ -221,7 +173,9 @@ fn Bar(project: Project) -> Element {
         progress.backlog,
         progress.total() + progress.canceled,
     ];
-    let whose = Whose::Project(project.name.clone());
+    let scope = ListScope::Project(project.id);
+    let replica = workspace.replica.read();
+    let names = replica.names();
     rsx! {
         header {
             MenuButton {}
@@ -235,13 +189,13 @@ fn Bar(project: Project) -> Element {
                     "Overview"
                 }
                 for (place, ((name, _), count)) in STAGES.into_iter().zip(counts).enumerate() {
-                    Link { key: "{name}", to: Route::issues(workspace.slug(), &whose.stage(place)),
+                    Link { key: "{name}", to: Route::issues(workspace.slug(), &scope.stage(place, names)),
                         "{name} "
                         span { class: "count", "{count}" }
                     }
                 }
             }
-            Done { progress }
+            ProgressBar { progress }
             Connection {}
         }
     }
@@ -261,15 +215,14 @@ fn Rail(project: Project) -> Element {
     };
     rsx! {
         dl { class: "fields",
-            for fact in Fact::ALL {
-                dt { key: "{fact.name()}", class: "stays", {fact.name()} }
+            for field in ProjectField::ALL {
+                dt { key: "{field:?}", class: "stays", {field.name()} }
                 dd {
-                    FactButton {
-                        fact,
-                        facts: Facts::from(&project),
-                        onpick: move |facts| {
-                            let call = Project::update(&id.to_string().into(), &fact.patch(facts));
-                            workspace.change(None, call);
+                    ProjectFieldButton {
+                        field,
+                        project: ProjectDraft::from(&project),
+                        onpick: move |patch| {
+                            workspace.change(None, Project::update(&id.to_string().into(), &patch));
                         },
                     }
                 }
@@ -308,7 +261,10 @@ fn Milestones(project: Project) -> Element {
         let counted = counted.read();
         counted.get(&Some(milestone)).copied().unwrap_or_default()
     };
-    let whose = Whose::Project(project.name.clone()).stage(STAGES.len() - 1);
+    let all = {
+        let replica = workspace.replica.read();
+        ListScope::Project(project.id).stage(STAGES.len() - 1, replica.names())
+    };
     let last = project.milestones.len().saturating_sub(1);
     rsx! {
         section { "aria-label": "Milestones",
@@ -320,7 +276,7 @@ fn Milestones(project: Project) -> Element {
                         project: project.id,
                         to: Route::issues(
                             workspace.slug(),
-                            &format!("{whose} milestone:{}", quoted(milestone.name.clone())),
+                            &format!("{all} milestone:{}", quoted(milestone.name.clone())),
                         ),
                         progress: done(milestone.id),
                         milestone,
@@ -362,18 +318,19 @@ fn MilestoneLine(
     };
     rsx! {
         li { class: "item milestone",
-            NameField {
+            InlineField {
                 label: "Milestone name: {name}",
                 value: name.clone(),
-                onsave: move |name: Name| {
-                    change.call(MilestonePatch { name: Some(name).into(), ..MilestonePatch::default() });
+                onsave: move |typed: String| {
+                    workspace.save_name(&typed, |name| {
+                        let patch = MilestonePatch { name: Some(name).into(), ..MilestonePatch::default() };
+                        Milestone::update(&project.to_string().into(), &id.to_string().into(), &patch)
+                    }, |milestone| milestone.name)
                 },
             }
             span {
-                DayButton {
+                TargetDate {
                     id: "milestone-{id}-target",
-                    title: "Set target date",
-                    clear: "Remove target date",
                     now: milestone.target_date,
                     onpick: move |day| {
                         let target_date = Some(day).into();
@@ -381,7 +338,7 @@ fn MilestoneLine(
                     },
                 }
             }
-            Link { to, title: "Issues in {name}", Done { progress } }
+            Link { to, title: "Issues in {name}", ProgressBar { progress } }
             span { class: "tools",
                 button {
                     class: "quiet",
@@ -415,19 +372,23 @@ fn AddMilestone(project: ProjectId) -> Element {
             class: "line new",
             onsubmit: move |event| {
                 event.prevent_default();
-                match Name::try_from(name.peek().as_str()) {
-                    Ok(named) => {
-                        let new = NewMilestone {
-                            id: None.into(),
-                            name: named,
-                            target_date: Some(target.take()).into(),
-                            position: None.into(),
-                        };
-                        workspace.change(None, Milestone::create(&project.to_string().into(), &new));
-                    }
+                let named = match Name::try_from(name.peek().as_str()) {
+                    Ok(named) => named,
                     Err(why) => return workspace.refuse(why),
-                }
-                name.set(String::new());
+                };
+                let new = NewMilestone {
+                    id: None.into(),
+                    name: named,
+                    target_date: Some(target()).into(),
+                    position: None.into(),
+                };
+                let made = workspace.write(None, Milestone::create(&project.to_string().into(), &new));
+                spawn(async move {
+                    if made.await.is_some() {
+                        name.set(String::new());
+                        target.set(None);
+                    }
+                });
             },
             input {
                 "aria-label": "New milestone name",
@@ -437,14 +398,31 @@ fn AddMilestone(project: ProjectId) -> Element {
                 value: "{name}",
                 oninput: move |event| name.set(event.value()),
             }
-            DayButton {
+            TargetDate {
                 id: "new-milestone-target",
-                title: "Set target date",
-                clear: "Remove target date",
                 now: target(),
                 onpick: move |day| target.set(day),
             }
             button { "Add milestone" }
+        }
+    }
+}
+
+#[component]
+fn TargetDate(id: String, now: Option<Date>, onpick: EventHandler<Option<Date>>) -> Element {
+    let words = now.map_or_else(|| "No target date".to_owned(), date);
+    rsx! {
+        FieldButton {
+            id,
+            title: "Set target date",
+            label: "Target date: {words}",
+            choices: move |()| day_choices(&[now], "Remove target date", |day| day),
+            onpick,
+            if now.is_some() {
+                "{words}"
+            } else {
+                span { class: "quiet", "{words}" }
+            }
         }
     }
 }

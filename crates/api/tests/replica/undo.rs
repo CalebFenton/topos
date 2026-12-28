@@ -1,4 +1,5 @@
-use topos_api::NotificationsPatch;
+use serde_json::json;
+use topos_api::{Label, LabelId, MilestoneId, NotificationsPatch, ProjectId};
 
 use crate::*;
 
@@ -15,9 +16,7 @@ fn one_undo_takes_back_one_change_of_many_issues() {
     assert_eq!(changed, [&ids[0], &ids[1], &ids[2]]);
     world.edit(&rows[2], &priority(Priority::Low));
 
-    let Some(Undone::Edits { issues, .. }) = world.replica.undo() else {
-        panic!("the priority comes back first");
-    };
+    let (_, issues, _) = undone(&mut world);
     assert_eq!(issues, [ids[2]]);
     assert_eq!(world.drawn(&rows[2]).priority, Priority::High);
 
@@ -30,14 +29,7 @@ fn one_undo_takes_back_one_change_of_many_issues() {
     now[1].status_id = world.team.statuses[2].id;
     now[2].status_id = world.team.statuses[3].id;
     world.arrive(13, &now.each_ref());
-    let Some(Undone::Edits {
-        edits,
-        issues,
-        kept,
-    }) = world.replica.undo()
-    else {
-        panic!("the statuses come back");
-    };
+    let (edits, issues, kept) = undone(&mut world);
     assert_eq!((issues, kept), (vec![ids[0], ids[2]], 1));
     assert_eq!(edits.len(), 2);
     for (place, status) in [(0, 0), (1, 2), (2, 1), (3, 3)] {
@@ -115,12 +107,10 @@ fn an_issue_in_the_trash_is_gone_until_undo_restores_it() {
     assert_eq!(sent.len(), 1);
     assert_eq!(world.replica.issues().count(), 1);
     assert_eq!(world.replica.issue(rows[0].id), None);
-    let Some(Undone::Edits { edits, issues, .. }) = world.replica.undo() else {
-        panic!("the issue comes back");
-    };
+    let (edits, issues, _) = undone(&mut world);
     assert_eq!(
-        (edits[0].what.clone(), issues),
-        (What::Restore, vec![rows[0].id])
+        (edits[0].kind.clone(), issues),
+        (EditKind::Restore, vec![rows[0].id])
     );
     assert_eq!(world.replica.issues().count(), 2);
 }
@@ -136,8 +126,8 @@ fn a_mark_in_the_inbox_goes_back_in_its_turn() {
         issues: Some(vec![row.id.to_string().into()]).into(),
         until: Some(Timestamp::from_second(90).unwrap()).into(),
     };
-    world.replica.marks_told(&read);
-    let Some(Undone::Told(back)) = world.replica.undo() else {
+    world.replica.marks_read(&read);
+    let Some(Undone::Notifications(back)) = world.replica.undo() else {
         panic!("the mark came last");
     };
     assert_eq!(
@@ -147,5 +137,142 @@ fn a_mark_in_the_inbox_goes_back_in_its_turn() {
             ..read
         }
     );
-    assert!(matches!(world.replica.undo(), Some(Undone::Edits { .. })));
+    assert_eq!(undone(&mut world).1, [row.id]);
+}
+
+fn undone(world: &mut World) -> (Vec<Edit>, Vec<IssueId>, usize) {
+    match world.replica.undo() {
+        Some(Undone::Edits {
+            edits,
+            issues,
+            kept,
+        }) => (edits, issues, kept),
+        other => panic!("an edit comes back, and not {other:?}"),
+    }
+}
+
+#[test]
+fn an_undo_takes_off_the_label_that_the_edit_put_on() {
+    let mut world = world();
+    let label = |name: &str| Label {
+        id: LabelId::new(),
+        name: name.to_owned(),
+        color: Color("#000000".to_owned()),
+    };
+    let (bug, slow) = (label("bug"), label("slow"));
+    let mut names = teams(&[&world.team]);
+    names.labels = vec![bug.clone(), slow.clone()];
+    let mut issue = world.issue(1, 1);
+    issue.parts.label_ids = vec![bug.id];
+    let rows = SyncRows {
+        names: Some(names),
+        issues: vec![issue.clone()],
+        ..SyncRows::default()
+    };
+    world.replica.apply(Event::Changed { seq: 11, rows });
+    let more = IssuePatch {
+        add_labels: Some(vec![slow.id.to_string().into()]).into(),
+        ..IssuePatch::default()
+    };
+    world.edit(&issue, &more);
+    assert_eq!(world.drawn(&issue).parts.label_ids.len(), 2);
+    assert_eq!(undone(&mut world).1, [issue.id]);
+    assert_eq!(world.drawn(&issue).parts.label_ids, [bug.id]);
+}
+
+#[test]
+fn an_undo_brings_an_issue_back_to_its_team_and_status() {
+    let mut world = world();
+    let mut ops = world.team.clone();
+    ops.id = TeamId::new();
+    ops.key = "OPS".to_owned();
+    for status in &mut ops.statuses {
+        status.id = StatusId::new();
+    }
+    let issue = world.issue(1, 2);
+    let rows = SyncRows {
+        names: Some(teams(&[&world.team, &ops])),
+        issues: vec![issue.clone()],
+        ..SyncRows::default()
+    };
+    world.replica.apply(Event::Changed { seq: 11, rows });
+    let moved = IssuePatch {
+        team: Some("OPS".into()).into(),
+        ..IssuePatch::default()
+    };
+    world.edit(&issue, &moved);
+    let there = world.drawn(&issue);
+    assert_eq!(
+        (there.team_id, there.status_id),
+        (ops.id, ops.statuses[2].id)
+    );
+    undone(&mut world);
+    let here = world.drawn(&issue);
+    assert_eq!(
+        (here.team_id, here.status_id),
+        (issue.team_id, issue.status_id)
+    );
+}
+
+#[test]
+fn an_undo_of_another_project_brings_the_milestone_back_too() {
+    let mut world = world();
+    let (search, beta) = (ProjectId::new(), MilestoneId::new());
+    let project = |id: ProjectId, name: &str, milestones| {
+        let project = json!({
+            "id": id, "name": name, "status": "started", "lead": null, "teams": ["ENG"],
+            "startDate": null, "targetDate": null, "milestones": milestones,
+            "descriptionVersion": 1, "progress": null,
+            "createdBy": { "user": "ann", "agent": false, "client": "web" },
+            "createdAt": Timestamp::UNIX_EPOCH, "updatedAt": Timestamp::UNIX_EPOCH,
+        });
+        serde_json::from_value(project).unwrap()
+    };
+    let milestone = json!({
+        "id": beta, "project": "Search", "name": "Beta", "targetDate": null, "position": 0,
+    });
+    let mut names = teams(&[&world.team]);
+    names.projects = vec![
+        project(ProjectId::new(), "Login", json!([])),
+        project(search, "Search", json!([milestone])),
+    ];
+    let mut issue = world.issue(1, 1);
+    (issue.project_id, issue.milestone_id) = (Some(search), Some(beta));
+    let rows = SyncRows {
+        names: Some(names),
+        issues: vec![issue.clone()],
+        ..SyncRows::default()
+    };
+    world.replica.apply(Event::Changed { seq: 11, rows });
+    let moved = IssuePatch {
+        project: Some(Some("Login".into())).into(),
+        ..IssuePatch::default()
+    };
+    world.edit(&issue, &moved);
+    assert_eq!(world.drawn(&issue).milestone_id, None);
+    undone(&mut world);
+    let back = world.drawn(&issue);
+    assert_eq!(
+        (back.project_id, back.milestone_id),
+        (Some(search), Some(beta))
+    );
+}
+
+#[test]
+fn one_undo_takes_back_more_issues_than_one_request_holds() {
+    let mut world = world();
+    let rows: Vec<_> = (1..=120).map(|number| world.issue(number, 1)).collect();
+    world.arrive(11, &rows.iter().collect::<Vec<_>>());
+    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    let done = world.team.statuses[3].id;
+    world.replica.edit(&ids, &status(done));
+    let is_done = |world: &World| rows.iter().all(|row| world.drawn(row).status_id == done);
+    assert!(is_done(&world));
+    let (edits, issues, kept) = undone(&mut world);
+    let sizes: Vec<_> = edits.iter().map(|edit| edit.issues.len()).collect();
+    assert_eq!(sizes, [50, 50, 20]);
+    assert_eq!((issues, kept), (ids, 0));
+    for row in &rows {
+        assert_eq!(world.drawn(row).status_id, row.status_id);
+    }
 }

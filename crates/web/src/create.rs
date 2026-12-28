@@ -1,208 +1,170 @@
 use dioxus::prelude::*;
 use jiff::Timestamp;
-use jiff::civil::Date;
-use serde::{Deserialize, Serialize};
+use topos_api::replica::RequestError;
 use topos_api::{
-    ClientError, CycleId, Field as Given, Issue, IssueId, IssuePatch, IssueRow, LabelId, Markdown,
-    MilestoneId, Names, NewIssue, Parts, Priority, ProblemType, ProjectId, ReadMark, Ref, StatusId,
-    Team, TeamId, Times, Title, UserId,
+    Field as Given, Issue, IssueId, IssuePatch, IssueRow, Markdown, Names, NewIssue, Parts,
+    Priority, ProblemType, ReadMark, Ref, StatusId, Team, TeamId, Times, Title,
 };
+use uuid::Uuid;
 
-use crate::call::{Calls, use_calls};
-use crate::fields;
-use crate::icons::{Avatar, Dot, Glyph, Icon, PriorityIcon, StatusIcon, priority_name};
-use crate::options::{Preferences, Switch};
-use crate::overlay::Commands;
-use crate::picker::{Field, FieldPicker, points};
+use crate::api::{FormRequest, use_form_request};
+use crate::commands::Commands;
+use crate::dialog::Dialog;
+use crate::draft::{Draft, use_draft};
+use crate::field_picker::FieldButton;
+use crate::icons::{Glyph, Icon};
+use crate::issue_fields::Field;
 use crate::platform;
+use crate::preferences::{Preferences, Switch};
 use crate::route::Route;
 use crate::session::Workspace;
 use crate::similar::{SimilarToDraft, draft_query};
-use crate::text_box::{Draft, TextBox, use_draft};
-use crate::written::date;
+use crate::text_box::TextBox;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Writing {
-    /// Reused as `Idempotency-Key` so retrying after a lost response does not
-    /// duplicate the issue.
-    id: IssueId,
-    title: String,
-    markdown: String,
-    team: Option<TeamId>,
-    status: Option<StatusId>,
-    priority: Priority,
-    assignee: Option<UserId>,
-    project: Option<ProjectId>,
-    parent: Option<IssueId>,
-    // A draft from before labels were in this dialog has none.
-    #[serde(default)]
-    labels: Vec<LabelId>,
-    milestone: Option<MilestoneId>,
-    cycle: Option<CycleId>,
-    due_date: Option<Date>,
-    estimate: Option<i32>,
-}
-
+/// Where this browser keeps the team of the issue that was made last.
 const TEAM: &str = "new-issue-team";
 
-fn blank() -> Writing {
-    Writing {
+/// The issue that a person writes is a row like any other, so that the pickers and the rules of an
+/// edit serve it too. Its `id` is also the `Idempotency-Key`: a create that is sent again after a
+/// lost answer makes no second issue. [`fitted`] gives it a team and a status.
+fn blank(team: Option<TeamId>) -> IssueRow {
+    let now = Timestamp::now();
+    IssueRow {
         id: IssueId::new(),
+        team_id: team.unwrap_or(TeamId(Uuid::nil())),
+        number: 0,
         title: String::new(),
-        markdown: String::new(),
-        team: platform::stored(TEAM).and_then(|id| Some(TeamId(id.parse().ok()?))),
-        status: None,
+        description: None,
+        description_version: 0,
+        status_id: StatusId(Uuid::nil()),
         priority: Priority::None,
-        assignee: None,
-        project: None,
-        parent: None,
-        labels: Vec::new(),
-        milestone: None,
-        cycle: None,
+        assignee_id: None,
+        parent_id: None,
+        project_id: None,
+        milestone_id: None,
+        cycle_id: None,
         due_date: None,
         estimate: None,
+        rank: 0,
+        created_by_user_id: None,
+        created_by_is_agent: false,
+        created_by_client: String::new(),
+        created_at: now,
+        updated_at: now,
+        trashed_at: None,
+        times: Times::default(),
+        read: ReadMark::default(),
+        parts: Parts::default(),
     }
 }
 
-fn named(id: Option<impl ToString>) -> Given<Option<Ref>> {
-    Some(id.map(|id| id.to_string().into())).into()
+fn default_status(team: &Team) -> Option<StatusId> {
+    let mut statuses = team.statuses.iter();
+    let default = statuses.find(|status| status.name == team.default_status);
+    default.map(|status| status.id)
 }
 
-impl Writing {
-    fn request(self, team: TeamId, title: Title) -> NewIssue {
-        NewIssue {
-            r#ref: None.into(),
-            id: Some(self.id).into(),
-            team: team.to_string().into(),
-            number: None.into(),
-            title,
-            description: Some(Some(Markdown(self.markdown))).into(),
-            status: self.status.map(|id| id.to_string().into()).into(),
-            priority: Some(self.priority).into(),
-            assignee: named(self.assignee),
-            project: named(self.project),
-            milestone: named(self.milestone),
-            cycle: named(self.cycle),
-            parent: named(self.parent),
-            due_date: Some(self.due_date).into(),
-            estimate: Some(self.estimate).into(),
-            labels: Some(self.labels.iter().map(|id| id.to_string().into()).collect()).into(),
-            blocks: None.into(),
-            blocked_by: None.into(),
+/// The draft as the workspace takes it now: its team, its status or a label can be gone since it
+/// was written.
+fn fitted(mut row: IssueRow, names: &Names) -> IssueRow {
+    let known = names.team_of(row.team_id);
+    if let Some(team) = known.or_else(|| names.teams.first()) {
+        row.team_id = team.id;
+        if team
+            .statuses
+            .iter()
+            .all(|status| status.id != row.status_id)
+        {
+            row.status_id = default_status(team).unwrap_or(row.status_id);
         }
     }
+    let known = &names.labels;
+    let label_ids = &mut row.parts.label_ids;
+    label_ids.retain(|id| known.iter().any(|label| label.id == *id));
+    row
+}
 
-    fn team_in<'a>(&self, names: &'a Names) -> Option<&'a Team> {
-        let chosen = self.team.and_then(|id| names.team_of(id));
-        chosen.or_else(|| names.teams.first())
+/// Follows the rules of an edit: another team maps the status, another project drops the
+/// milestone. A status that nobody chose stays the default of whichever team.
+fn changed(row: &IssueRow, patch: IssuePatch, names: &Names) -> Option<IssueRow> {
+    let chooses_status = !patch.status.is_absent();
+    let before = names.team_of(row.team_id).and_then(default_status);
+    let mut after = patch
+        .apply(row, names, |_| None, None, row.created_at)
+        .ok()?;
+    if after.team_id != row.team_id && before == Some(row.status_id) && !chooses_status {
+        let default = names.team_of(after.team_id).and_then(default_status);
+        after.status_id = default.unwrap_or(after.status_id);
     }
-
-    /// Leaves out labels that are deleted since: the picker has no line to take them off.
-    fn checked(mut self, names: &Names) -> (Self, Option<TeamId>) {
-        let is_known = |id: &LabelId| names.labels.iter().any(|label| label.id == *id);
-        self.labels.retain(is_known);
-        let team = self.team_in(names).map(|team| team.id);
-        (self, team)
-    }
-
-    /// Another issue with the same fields.
-    fn next(self) -> Self {
-        Self {
-            id: IssueId::new(),
-            title: String::new(),
-            markdown: String::new(),
-            ..self
-        }
-    }
-
-    /// The issue as it would be in `team`, so that the pickers of an issue serve a draft too.
-    fn row(&self, team: &Team) -> Option<IssueRow> {
-        let mut statuses = team.statuses.iter();
-        let default = statuses.find(|status| status.name == team.default_status);
-        let now = Timestamp::now();
-        Some(IssueRow {
-            id: self.id,
-            team_id: team.id,
-            number: 0,
-            title: String::new(),
-            description: None,
-            description_version: 0,
-            status_id: self.status.or(default.map(|status| status.id))?,
-            priority: self.priority,
-            assignee_id: self.assignee,
-            parent_id: self.parent,
-            project_id: self.project,
-            milestone_id: self.milestone,
-            cycle_id: self.cycle,
-            due_date: self.due_date,
-            estimate: self.estimate,
-            rank: 0,
-            created_by_user_id: None,
-            created_by_is_agent: false,
-            created_by_client: String::new(),
-            created_at: now,
-            updated_at: now,
-            trashed_at: None,
-            times: Times::default(),
-            read: ReadMark::default(),
-            parts: Parts {
-                label_ids: self.labels.clone(),
-                ..Parts::default()
-            },
-        })
-    }
-
-    /// Follows the rules of an edit: another team maps the status, another project drops the milestone.
-    fn changed(self, patch: IssuePatch, names: &Names) -> Option<Self> {
-        // A status that nobody chose stays the default of whichever team.
-        let is_default = self.status.is_none() && patch.status.is_absent();
-        let before = self.row(self.team_in(names)?)?;
-        let row = patch.apply(&before, names, |_| None, None, before.created_at);
-        let row = row.ok()?;
-        Some(Self {
-            team: Some(row.team_id),
-            status: (!is_default).then_some(row.status_id),
-            priority: row.priority,
-            assignee: row.assignee_id,
-            project: row.project_id,
-            labels: row.parts.label_ids,
-            milestone: row.milestone_id,
-            cycle: row.cycle_id,
-            due_date: row.due_date,
-            estimate: row.estimate,
-            ..self
-        })
-    }
+    Some(after)
 }
 
 /// A draft keeps its words under another parent, and takes that one's team and project.
-fn begin(draft: Option<Writing>, parent: Option<&IssueRow>) -> Writing {
-    let start = draft.unwrap_or_else(blank);
+fn begin(draft: Option<IssueRow>, parent: Option<&IssueRow>, team: Option<TeamId>) -> IssueRow {
+    let start = draft.unwrap_or_else(|| blank(team));
     match parent {
-        Some(parent) if start.parent != Some(parent.id) => Writing {
-            parent: Some(parent.id),
-            team: Some(parent.team_id),
-            status: None,
-            project: parent.project_id,
-            milestone: None,
-            cycle: None,
+        Some(parent) if start.parent_id != Some(parent.id) => IssueRow {
+            parent_id: Some(parent.id),
+            team_id: parent.team_id,
+            status_id: StatusId(Uuid::nil()),
+            project_id: parent.project_id,
+            milestone_id: None,
+            cycle_id: None,
             ..start
         },
         _ => start,
     }
 }
 
-async fn create(calls: Calls, writing: Writing, team: Option<TeamId>) -> Result<Issue, String> {
-    let title = Title::try_from(writing.title.as_str()).map_err(|why| format!("Title: {why}"))?;
-    let team = team.ok_or("No teams in this workspace. Create a team in Settings.")?;
-    let key = writing.id.to_string();
-    let call = Issue::create(&writing.request(team, title)).key(key);
-    match calls.ask(call).await {
+/// Another issue with the same fields.
+fn next(row: IssueRow) -> IssueRow {
+    IssueRow {
+        id: IssueId::new(),
+        title: String::new(),
+        description: None,
+        ..row
+    }
+}
+
+fn request(row: IssueRow, title: Title) -> NewIssue {
+    fn named(id: Option<impl ToString>) -> Given<Option<Ref>> {
+        Some(id.map(|id| id.to_string().into())).into()
+    }
+    let labels = row.parts.label_ids.iter();
+    NewIssue {
+        r#ref: None.into(),
+        id: Some(row.id).into(),
+        team: row.team_id.to_string().into(),
+        number: None.into(),
+        title,
+        description: Some(row.description.map(Markdown)).into(),
+        status: Some(row.status_id.to_string().into()).into(),
+        priority: Some(row.priority).into(),
+        assignee: named(row.assignee_id),
+        project: named(row.project_id),
+        milestone: named(row.milestone_id),
+        cycle: named(row.cycle_id),
+        parent: named(row.parent_id),
+        due_date: Some(row.due_date).into(),
+        estimate: Some(row.estimate).into(),
+        labels: Some(labels.map(|id| id.to_string().into()).collect()).into(),
+        blocks: None.into(),
+        blocked_by: None.into(),
+    }
+}
+
+async fn create(form: FormRequest, row: IssueRow, has_team: bool) -> Result<Issue, String> {
+    let title = Title::try_from(row.title.as_str()).map_err(|why| format!("Title: {why}"))?;
+    if !has_team {
+        return Err("No teams in this workspace. Create a team in Settings.".to_owned());
+    }
+    let (key, team) = (row.id.to_string(), row.team_id.to_string());
+    match form.ask(Issue::create(&request(row, title)).key(key)).await {
         Ok(issue) => {
-            platform::store(TEAM, &team.to_string());
+            platform::store(TEAM, &team);
             Ok(issue)
         }
-        Err(ClientError::Refused(problem))
+        Err(RequestError::Refused(problem))
             if problem.r#type == ProblemType::IdempotencyKeyReused =>
         {
             Err(
@@ -215,42 +177,66 @@ async fn create(calls: Calls, writing: Writing, team: Option<TeamId>) -> Result<
     }
 }
 
-/// The field that is asked for, and the corner of its chip.
-type Asked = Option<(Field, f64, f64)>;
+/// The draft with what this dialog shows of it.
+#[derive(Clone, Copy, PartialEq)]
+struct NewDraft {
+    row: Memo<IssueRow>,
+    draft: Draft<IssueRow>,
+    form: FormRequest,
+    /// The dialog stays for another issue.
+    more: Signal<bool>,
+}
+
+impl NewDraft {
+    fn change(self, change: impl FnOnce(&mut IssueRow)) {
+        let mut row = self.row.peek().clone();
+        change(&mut row);
+        self.draft.set(row);
+    }
+}
 
 #[component]
 pub fn CreateIssue(parent: Option<IssueId>) -> Element {
     let workspace: Workspace = use_context();
     let commands: Commands = use_context();
     let preferences: Signal<Preferences> = use_context();
-    let draft: Draft<Writing> = use_draft(|| format!("new-issue:{}", workspace.slug()));
-    let calls = use_calls();
+    let draft: Draft<IssueRow> = use_draft(|| format!("new-issue:{}", workspace.slug()));
+    let form = use_form_request();
     let more = use_signal(|| false);
-    let asking = use_signal(|| None);
-    let start = use_signal(|| {
+    let mut start = use_signal(|| {
         let kept = draft.get();
         let replica = workspace.replica.peek();
-        let start = begin(kept.clone(), parent.and_then(|id| replica.issue(id)));
+        let team = platform::stored(TEAM).and_then(|id| id.parse().ok());
+        let team = team.map(TeamId);
+        let start = begin(kept.clone(), parent.and_then(|id| replica.issue(id)), team);
         if kept.is_some_and(|kept| kept != start) {
             draft.set(start.clone());
         }
         start
     });
-    let writing = use_memo(move || draft.get().unwrap_or_else(|| start.read().clone()));
-
+    let row = use_memo(move || {
+        let row = draft.get().unwrap_or_else(|| start.read().clone());
+        fitted(row, workspace.replica.read().names())
+    });
+    let new = NewDraft {
+        row,
+        draft,
+        form,
+        more,
+    };
     let send = move || async move {
-        if calls.busy() {
+        if form.busy() {
             return;
         }
-        let (written, team) = {
+        let written = row.peek().clone();
+        let has_team = {
             let replica = workspace.replica.peek();
-            writing.peek().clone().checked(replica.names())
+            replica.names().team_of(written.team_id).is_some()
         };
-        match create(calls, written.clone(), team).await {
+        match create(form, written.clone(), has_team).await {
             Ok(issue) if *more.peek() => {
                 workspace.say(format!("Created {}.", issue.key));
-                let mut start = start;
-                start.set(written.next());
+                start.set(next(written));
                 draft.clear();
             }
             Ok(issue) => {
@@ -262,38 +248,29 @@ pub fn CreateIssue(parent: Option<IssueId>) -> Element {
                     commands.created(issue.key);
                 }
             }
-            Err(why) => calls.fail(why),
+            Err(why) => form.fail(why),
         }
     };
     let onsend = use_callback(move |()| {
         spawn(send());
     });
     rsx! {
-        dialog {
-            class: "create",
-            "aria-label": "New issue",
-            onmounted: move |event| platform::show_modal(&event.data()),
-            oncancel: move |event| {
-                event.prevent_default();
-                commands.close();
-            },
-            Top { writing, draft }
+        Dialog { class: "create", label: "New issue", onclose: move |()| commands.close(),
+            Top { new }
             // Key on the id so that the next issue of "Create more" starts with empty inputs.
-            for id in [writing.read().id] {
-                Body { key: "{id}", writing, draft, calls, more, asking, onsend }
+            for id in [row.read().id] {
+                Body { key: "{id}", new, onsend }
             }
         }
-        // Beside the dialog, not in it: keys pressed in a picker must not bubble into the title.
-        ChipPicker { writing, draft, asking }
     }
 }
 
 #[component]
-fn Top(writing: Memo<Writing>, draft: Draft<Writing>) -> Element {
+fn Top(new: NewDraft) -> Element {
     let workspace: Workspace = use_context();
     let commands: Commands = use_context();
     let replica = workspace.replica.read();
-    let above = writing.read().parent.and_then(|id| replica.issue(id));
+    let above = new.row.read().parent_id.and_then(|id| replica.issue(id));
     rsx! {
         div { class: "top",
             if let Some(above) = above {
@@ -303,7 +280,7 @@ fn Top(writing: Memo<Writing>, draft: Draft<Writing>) -> Element {
                         r#type: "button",
                         class: "quiet",
                         "aria-label": "Remove parent",
-                        onclick: move |_| draft.set(Writing { parent: None, ..writing() }),
+                        onclick: move |_| new.change(|row| row.parent_id = None),
                         "Remove"
                     }
                 }
@@ -323,19 +300,17 @@ fn Top(writing: Memo<Writing>, draft: Draft<Writing>) -> Element {
 }
 
 #[component]
-fn Body(
-    writing: Memo<Writing>,
-    draft: Draft<Writing>,
-    calls: Calls,
-    more: Signal<bool>,
-    asking: Signal<Asked>,
-    onsend: EventHandler,
-) -> Element {
+fn Body(new: NewDraft, onsend: EventHandler) -> Element {
     let commands: Commands = use_context();
-    let mut more = more;
+    let NewDraft {
+        row,
+        draft,
+        form,
+        mut more,
+    } = new;
     let query = use_memo(move || {
-        let writing = writing.read();
-        draft_query(&writing.title, &writing.markdown)
+        let row = row.read();
+        draft_query(&row.title, row.description.as_deref().unwrap_or_default())
     });
     rsx! {
         input {
@@ -345,14 +320,12 @@ fn Body(
             autofocus: true,
             autocomplete: "off",
             maxlength: 255,
-            initial_value: "{writing.peek().title}",
+            initial_value: "{row.peek().title}",
             // `autofocus` counts only when the dialog opens, not for the next issue.
             onmounted: move |event| async move {
                 _ = event.set_focus(true).await;
             },
-            oninput: move |event| {
-                draft.set(Writing { title: event.value(), ..writing() });
-            },
+            oninput: move |event| new.change(|row| row.title = event.value()),
             onkeydown: move |event| {
                 let system = event.modifiers().intersects(Modifiers::CONTROL | Modifiers::META);
                 if system && event.key() == Key::Enter && !event.is_composing() {
@@ -364,13 +337,15 @@ fn Body(
         TextBox {
             label: "Description",
             placeholder: "Add description…",
-            text: writing.read().markdown.clone(),
+            text: row.peek().description.clone().unwrap_or_default(),
             save: "Create",
-            calls,
-            oninput: move |markdown| draft.set(Writing { markdown, ..writing() }),
+            form,
+            oninput: move |text: String| {
+                new.change(|row| row.description = (!text.is_empty()).then_some(text));
+            },
             onsave: move |()| onsend.call(()),
             onleave: move |()| commands.close(),
-            Chips { writing, asking }
+            Chips { new }
             label { class: "toggle",
                 input {
                     r#type: "checkbox",
@@ -398,195 +373,112 @@ fn Body(
     }
 }
 
-fn chip_id(field: Field) -> String {
-    format!("new-{}", fields::id(field))
-}
-
-/// `children` are the icons in front of the value.
 #[component]
-fn Chip(
-    field: Field,
-    name: &'static str,
-    value: Option<String>,
-    asking: Signal<Asked>,
-    children: Element,
-) -> Element {
-    let mut asking = asking;
-    let said = value.as_deref().unwrap_or("none");
-    rsx! {
-        button {
-            id: chip_id(field),
-            r#type: "button",
-            class: "chip",
-            title: field.title(),
-            "aria-label": "{name}: {said}",
-            "aria-haspopup": "dialog",
-            onclick: move |_| {
-                let corner = platform::corner(&chip_id(field));
-                let (x, y) = corner.unwrap_or_else(platform::middle);
-                asking.set(Some((field, x, y + 4.0)));
-            },
-            span { class: "label",
-                {children}
-                if let Some(value) = &value {
-                    "{value}"
-                } else {
-                    span { class: "quiet", "{name}" }
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn Chips(writing: Memo<Writing>, asking: Signal<Asked>) -> Element {
+fn Chips(new: NewDraft) -> Element {
     let Workspace { replica, .. } = use_context();
-    let replica = replica.read();
-    let names = replica.names();
-    let writing = writing.read();
-    let Some(team) = writing.team_in(names) else {
-        return rsx! {};
+    let NewDraft { row, .. } = new;
+    let shown = replica.read();
+    let names = shown.names();
+    let now = row.read();
+    let is_offered = |field: &Field| match field {
+        Field::Labels => !names.labels.is_empty(),
+        Field::Project => !names.projects.is_empty(),
+        _ => names.team_of(now.team_id).is_some(),
     };
-    let Some(row) = writing.row(team) else {
-        return rsx! {};
-    };
-    let status = names.status_of(row.status_id);
-    let priority = row.priority;
-    let assignee = row.assignee_id.and_then(|id| names.user_of(id));
-    let labels = names.labels.iter();
-    let labels: Vec<_> = labels
-        .filter(|label| writing.labels.contains(&label.id))
-        .collect();
-    let label_names: Vec<_> = labels.iter().map(|label| label.name.as_str()).collect();
+    let mut fields = Field::of(&now, names);
+    // The team is the last of an issue that is there, and the first to choose for a new one.
+    fields.rotate_right(1);
+    fields.retain(is_offered);
     rsx! {
         div { class: "chips line",
-            Chip { field: Field::Team, name: "Team", value: format!("{} {}", team.key, team.name), asking }
-            Chip {
-                field: Field::Status,
-                name: "Status",
-                value: status.map(|status| status.name.clone()),
-                asking,
-                if let Some(status) = status {
-                    StatusIcon { category: status.category, color: status.color.clone() }
+            for field in fields {
+                FieldButton {
+                    key: "{field:?}",
+                    id: "new-{field.id()}",
+                    title: field.title(),
+                    label: "{field.name()}: {field.value(&now, names).as_deref().unwrap_or(\"none\")}",
+                    choices: move |()| {
+                        field.choices(replica.read().names(), &[row.read().clone()])
+                    },
+                    stays_open: field.holds_several(),
+                    onpick: move |patch| {
+                        let after = changed(&row.peek(), patch, replica.peek().names());
+                        if let Some(after) = after {
+                            new.draft.set(after);
+                        }
+                    },
+                    {field.draw(&now, names, field.name())}
                 }
-            }
-            Chip {
-                field: Field::Priority,
-                name: "Priority",
-                value: (priority != Priority::None).then(|| priority_name(priority).to_owned()),
-                asking,
-                PriorityIcon { priority }
-            }
-            Chip {
-                field: Field::Assignee,
-                name: "Assignee",
-                value: assignee.map(|user| user.name.clone()),
-                asking,
-                if let Some(user) = assignee {
-                    Avatar { name: user.name.clone(), username: user.username.clone() }
-                }
-            }
-            if !names.labels.is_empty() {
-                Chip {
-                    field: Field::Labels,
-                    name: "Labels",
-                    value: (!labels.is_empty()).then(|| label_names.join(", ")),
-                    asking,
-                    for label in labels {
-                        Dot { key: "{label.id}", color: label.color.clone() }
-                    }
-                }
-            }
-            Planned { row: row.clone(), asking }
-            Chip {
-                field: Field::DueDate,
-                name: "Due date",
-                value: row.due_date.map(date),
-                asking,
-            }
-            Chip {
-                field: Field::Estimate,
-                name: "Estimate",
-                value: row.estimate.map(points),
-                asking,
             }
         }
     }
 }
 
-#[component]
-fn Planned(row: IssueRow, asking: Signal<Asked>) -> Element {
-    let Workspace { replica, .. } = use_context();
-    let replica = replica.read();
-    let names = replica.names();
-    let project = row.project_id.and_then(|id| names.project_of(id));
-    let milestone = row.milestone_id.and_then(|id| names.milestone_of(id));
-    let cycle = row.cycle_id.and_then(|id| names.cycle_of(id));
-    let team = names.team_of(row.team_id);
-    rsx! {
-        if !names.projects.is_empty() {
-            Chip {
-                field: Field::Project,
-                name: "Project",
-                value: project.map(|project| project.name.clone()),
-                asking,
-            }
-        }
-        if project.is_some_and(|project| !project.milestones.is_empty()) {
-            Chip {
-                field: Field::Milestone,
-                name: "Milestone",
-                value: milestone.map(|milestone| milestone.name.clone()),
-                asking,
-            }
-        }
-        if team.is_some_and(|team| names.cycles_of(team).next().is_some()) {
-            Chip {
-                field: Field::Cycle,
-                name: "Cycle",
-                value: cycle.map(|cycle| format!("Cycle {}", cycle.number)),
-                asking,
-            }
-        }
-    }
-}
+#[cfg(test)]
+mod tests {
+    use topos_api::{Category, Color, Status};
 
-#[component]
-fn ChipPicker(writing: Memo<Writing>, draft: Draft<Writing>, asking: Signal<Asked>) -> Element {
-    let Workspace { replica, .. } = use_context();
-    let mut asking = asking;
-    let Some((field, x, y)) = asking() else {
-        return rsx! {};
-    };
-    let rows = move |()| {
-        let replica = replica.read();
-        let writing = writing.read();
-        let team = writing.team_in(replica.names());
-        let row = team.and_then(|team| writing.row(team));
-        row.into_iter().collect::<Vec<_>>()
-    };
-    let onpick = move |patch: IssuePatch| {
-        // Keep label picker open so multiple labels can be toggled in one pass.
-        if field != Field::Labels {
-            asking.set(None);
-        }
-        let after = {
-            let replica = replica.peek();
-            writing.peek().clone().changed(patch, replica.names())
+    use super::*;
+
+    fn team(key: &str, default_status: &str) -> Team {
+        let status = |(position, name): (i32, &str)| Status {
+            id: StatusId::new(),
+            name: name.to_owned(),
+            category: Category::Unstarted,
+            position,
+            color: Color(String::new()),
+            review: false,
         };
-        if let Some(after) = after {
-            draft.set(after);
+        Team {
+            id: TeamId::new(),
+            key: key.to_owned(),
+            name: key.to_owned(),
+            default_status: default_status.to_owned(),
+            cycles: None,
+            statuses: (0..).zip(["Todo", "Ready"]).map(status).collect(),
         }
-    };
-    rsx! {
-        FieldPicker {
-            key: "{field:?}",
-            field,
-            x,
-            y,
-            rows,
-            onpick,
-            onclose: move |()| asking.set(None),
-        }
+    }
+
+    #[test]
+    fn a_draft_takes_the_default_status_of_its_team_until_a_person_chooses_one() {
+        let names = Names {
+            teams: vec![team("ENG", "Todo"), team("OPS", "Ready")],
+            ..Names::default()
+        };
+        let [eng, ops] = &names.teams[..] else {
+            panic!("two teams");
+        };
+        let gone = IssueRow {
+            team_id: TeamId::new(),
+            status_id: StatusId::new(),
+            ..begin(None, None, None)
+        };
+        let row = fitted(gone, &names);
+        assert_eq!((row.team_id, row.status_id), (eng.id, eng.statuses[0].id));
+
+        let to_ops = || IssuePatch {
+            team: Some("OPS".into()).into(),
+            ..IssuePatch::default()
+        };
+        let moved = changed(&row, to_ops(), &names).unwrap();
+        assert_eq!(
+            (moved.team_id, moved.status_id),
+            (ops.id, ops.statuses[1].id)
+        );
+
+        let chosen = IssuePatch {
+            status: Some("Ready".into()).into(),
+            ..IssuePatch::default()
+        };
+        let chosen = changed(&row, chosen, &names).unwrap();
+        let moved = changed(&chosen, to_ops(), &names).unwrap();
+        assert_eq!(moved.status_id, ops.statuses[1].id);
+        let back = IssuePatch {
+            team: Some("ENG".into()).into(),
+            status: Some("Ready".into()).into(),
+            ..IssuePatch::default()
+        };
+        let back = changed(&moved, back, &names).unwrap();
+        assert_eq!(back.status_id, eng.statuses[1].id);
     }
 }

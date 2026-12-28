@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 use topos_api::{Label, LabelPatch, Name, NewLabel, NewTeam, Ref, Team, TeamKey, TeamPatch};
 
 use crate::delete::Delete;
+use crate::inline_field::InlineField;
 use crate::session::Workspace;
 
 mod statuses;
@@ -33,35 +34,8 @@ pub fn Teams() -> Element {
     }
 }
 
-#[component]
-fn Saved(
-    label: String,
-    value: String,
-    #[props(default = "text")] kind: &'static str,
-    onsave: EventHandler<String>,
-) -> Element {
-    let workspace: Workspace = use_context();
-    // Key on `refused` count so a server refusal remounts the uncontrolled input with the confirmed `value`.
-    let refused = use_memo(move || workspace.replica.read().refusals().len());
-    rsx! {
-        for value in [value] {
-            input {
-                key: "{value} {refused}",
-                "aria-label": "{label}",
-                title: "{label}",
-                r#type: kind,
-                initial_value: "{value}",
-                onchange: move |event| {
-                    if event.value() != value {
-                        onsave.call(event.value());
-                    }
-                },
-            }
-        }
-    }
-}
-
-fn read_name(workspace: Workspace, typed: String) -> Option<Name> {
+/// The form keeps what is typed until the server has taken it.
+fn read_name(workspace: Workspace, typed: &str) -> Option<Name> {
     Name::try_from(typed)
         .map_err(|why| workspace.refuse(why))
         .ok()
@@ -70,28 +44,27 @@ fn read_name(workspace: Workspace, typed: String) -> Option<Name> {
 #[component]
 fn TeamSettings(team: Team) -> Element {
     let workspace: Workspace = use_context();
-    let of = Ref::from(team.id.to_string());
-    let change = use_callback(move |patch: TeamPatch| {
-        workspace.change(None, Team::update(&of, &patch));
-    });
+    let id = team.id;
+    let update = move |patch: &TeamPatch| Team::update(&id.to_string().into(), patch);
     rsx! {
         section { class: "team", "aria-label": "Team {team.name}",
             div { class: "line",
-                Saved {
+                InlineField {
                     label: "Team name",
                     value: team.name.clone(),
-                    onsave: move |name: String| {
-                        if let Some(name) = read_name(workspace, name) {
-                            change.call(TeamPatch { name: Some(name).into(), ..TeamPatch::default() });
-                        }
+                    onsave: move |typed: String| {
+                        workspace.save_name(&typed, |name| {
+                            update(&TeamPatch { name: Some(name).into(), ..TeamPatch::default() })
+                        }, |team| team.name)
                     },
                 }
-                Saved {
+                InlineField {
                     label: "Team key (previous keys continue to redirect)",
                     value: team.key.clone(),
-                    onsave: move |key: String| {
-                        let key = Some(TeamKey::from(key)).into();
-                        change.call(TeamPatch { key, ..TeamPatch::default() });
+                    onsave: move |typed: String| {
+                        let key = Some(TeamKey::from(typed)).into();
+                        let patch = TeamPatch { key, ..TeamPatch::default() };
+                        workspace.save(update(&patch), |team| team.key)
                     },
                 }
                 label {
@@ -99,7 +72,8 @@ fn TeamSettings(team: Team) -> Element {
                     select {
                         onchange: move |event| {
                             let default_status = Some(Ref::from(event.value())).into();
-                            change.call(TeamPatch { default_status, ..TeamPatch::default() });
+                            let patch = TeamPatch { default_status, ..TeamPatch::default() };
+                            workspace.change(None, update(&patch));
                         },
                         for status in &team.statuses {
                             option {
@@ -126,15 +100,21 @@ fn NewTeamForm() -> Element {
             class: "line new",
             onsubmit: move |event| {
                 event.prevent_default();
-                if let Some(named) = read_name(workspace, name()) {
-                    let new = NewTeam {
-                        id: None.into(),
-                        key: TeamKey::from(key.take()),
-                        name: named,
-                    };
-                    name.set(String::new());
-                    workspace.change(None, Team::create(&new));
-                }
+                let Some(named) = read_name(workspace, &name.peek()) else {
+                    return;
+                };
+                let new = NewTeam {
+                    id: None.into(),
+                    key: TeamKey::from(key()),
+                    name: named,
+                };
+                let made = workspace.write(None, Team::create(&new));
+                spawn(async move {
+                    if made.await.is_some() {
+                        name.set(String::new());
+                        key.set(String::new());
+                    }
+                });
             },
             input {
                 "aria-label": "New team name",
@@ -159,34 +139,32 @@ fn NewTeamForm() -> Element {
 #[component]
 fn LabelLine(label: Label) -> Element {
     let workspace: Workspace = use_context();
-    let of = Ref::from(label.id.to_string());
-    let gone = of.clone();
-    let change = use_callback(move |patch: LabelPatch| {
-        workspace.change(None, Label::update(&of, &patch));
-    });
+    let id = label.id;
+    let update = move |patch: &LabelPatch| Label::update(&id.to_string().into(), patch);
     rsx! {
         li { class: "line",
-            Saved {
+            InlineField {
                 label: "Color for {label.name}",
                 kind: "color",
                 value: label.color.0.clone(),
-                onsave: move |color: String| {
-                    let color = color.parse().ok().into();
-                    change.call(LabelPatch { color, ..LabelPatch::default() });
+                onsave: move |typed: String| {
+                    let color = typed.parse().ok().into();
+                    let patch = LabelPatch { color, ..LabelPatch::default() };
+                    workspace.save(update(&patch), |label| label.color.0)
                 },
             }
-            Saved {
+            InlineField {
                 label: "Label name: {label.name}",
                 value: label.name.clone(),
-                onsave: move |name: String| {
-                    if let Some(name) = read_name(workspace, name) {
-                        change.call(LabelPatch { name: Some(name).into(), ..LabelPatch::default() });
-                    }
+                onsave: move |typed: String| {
+                    workspace.save_name(&typed, |name| {
+                        update(&LabelPatch { name: Some(name).into(), ..LabelPatch::default() })
+                    }, |label| label.name)
                 },
             }
             Delete {
                 what: label.name.clone(),
-                ondelete: move |()| workspace.change(None, Label::delete(&gone)),
+                ondelete: move |()| workspace.change(None, Label::delete(&id.to_string().into())),
                 "Removed from all issues."
             }
         }
@@ -202,11 +180,16 @@ fn NewLabelForm() -> Element {
             class: "line new",
             onsubmit: move |event| {
                 event.prevent_default();
-                if let Some(named) = read_name(workspace, name()) {
-                    name.set(String::new());
-                    let new = NewLabel { id: None.into(), name: named, color: None.into() };
-                    workspace.change(None, Label::create(&new));
-                }
+                let Some(named) = read_name(workspace, &name.peek()) else {
+                    return;
+                };
+                let new = NewLabel { id: None.into(), name: named, color: None.into() };
+                let made = workspace.write(None, Label::create(&new));
+                spawn(async move {
+                    if made.await.is_some() {
+                        name.set(String::new());
+                    }
+                });
             },
             input {
                 "aria-label": "New label name",

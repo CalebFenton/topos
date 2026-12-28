@@ -4,7 +4,7 @@ use dioxus::prelude::*;
 use topos_api::replica::Replica;
 use topos_api::{CommentId, IssueId, IssueRow, MatchedIn, SearchQuery, SearchResult};
 
-use crate::call::use_calls;
+use crate::api::use_form_request;
 use crate::chooser::{Choice, Mark};
 use crate::platform;
 use crate::session::Workspace;
@@ -25,7 +25,7 @@ pub struct Asked {
 }
 
 pub fn use_asked(query: impl FnMut() -> Option<SearchQuery> + 'static) -> Asked {
-    let calls = use_calls();
+    let form = use_form_request();
     let query = use_memo(query);
     // `use_resource` cancels any in-flight debounce or request when `query` changes.
     let answer = use_resource(move || {
@@ -34,7 +34,7 @@ pub fn use_asked(query: impl FnMut() -> Option<SearchQuery> + 'static) -> Asked 
             let query = query?;
             platform::pause(REST).await;
             // Single attempt: the next key asks again, and each caller says what a failure leaves out.
-            let found = calls.ask(SearchResult::search(&query)).await;
+            let found = form.ask(SearchResult::search(&query)).await;
             Some((query, found.ok().map(|page| page.items)))
         }
     });

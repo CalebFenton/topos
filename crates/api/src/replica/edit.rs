@@ -1,15 +1,14 @@
 use crate::{
-    Client, ClientError, Issue, IssueId, IssuePatch, IssueRow, Issues, IssuesPatch, Place, Problem,
-    Ref, Request, ranks_between,
+    Issue, IssueId, IssuePatch, IssueRow, Issues, IssuesPatch, Place, Ref, Request, ranks_between,
 };
 use futures_channel::mpsc::UnboundedReceiver;
 use futures_util::StreamExt as _;
 use jiff::Timestamp;
 use rustc_hash::FxHashMap;
+use serde_json::Value;
 use uuid::Uuid;
 
-use super::sync::{ANSWER, Pause, within};
-use super::{Event, Rows};
+use super::{Api, Event, RequestError, Rows};
 
 /// Server limit per batch update request.
 pub(crate) const BATCH: usize = 50;
@@ -21,11 +20,11 @@ pub struct Edit {
     pub at: Timestamp,
     /// Non-empty.
     pub issues: Vec<IssueId>,
-    pub what: What,
+    pub kind: EditKind,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum What {
+pub enum EditKind {
     /// At most `BATCH` issues.
     Change(Box<IssuePatch>),
     /// Single issue only; the server has no batch trash or restore endpoint.
@@ -34,12 +33,12 @@ pub enum What {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Seen<'a> {
+pub(crate) struct RowsView<'a> {
     pub(crate) confirmed: &'a Rows,
     pub(crate) edited: &'a FxHashMap<IssueId, IssueRow>,
 }
 
-impl<'a> Seen<'a> {
+impl<'a> RowsView<'a> {
     fn issue(self, id: IssueId) -> Option<&'a IssueRow> {
         let edited = self.edited.get(&id);
         edited.or_else(|| self.confirmed.issues.get(&id))
@@ -51,16 +50,16 @@ impl<'a> Seen<'a> {
 }
 
 impl Edit {
-    pub(crate) fn new(issues: Vec<IssueId>, what: What) -> Self {
+    pub(crate) fn new(issues: Vec<IssueId>, kind: EditKind) -> Self {
         Self {
             key: Uuid::now_v7(),
             at: Timestamp::now(),
             issues,
-            what,
+            kind,
         }
     }
 
-    pub(crate) fn rows(&self, seen: Seen<'_>) -> Vec<IssueRow> {
+    pub(crate) fn rows(&self, seen: RowsView<'_>) -> Vec<IssueRow> {
         let rows = self.issues.iter().filter_map(|issue| seen.issue(*issue));
         let trashed = |at| {
             let rows = rows.clone().cloned();
@@ -70,10 +69,10 @@ impl Edit {
             })
             .collect()
         };
-        match &self.what {
-            What::Trash => trashed(Some(self.at)),
-            What::Restore => trashed(None),
-            What::Change(patch) => {
+        match &self.kind {
+            EditKind::Trash => trashed(Some(self.at)),
+            EditKind::Restore => trashed(None),
+            EditKind::Change(patch) => {
                 let mut ranks = ranks(&self.issues, patch, seen)
                     .unwrap_or_default()
                     .into_iter();
@@ -90,7 +89,7 @@ impl Edit {
     }
 }
 
-fn ranks(issues: &[IssueId], patch: &IssuePatch, seen: Seen<'_>) -> Option<Vec<i64>> {
+fn ranks(issues: &[IssueId], patch: &IssuePatch, seen: RowsView<'_>) -> Option<Vec<i64>> {
     let place = patch.place().ok()??;
     let others = || {
         let others = seen
@@ -125,74 +124,69 @@ fn ranks(issues: &[IssueId], patch: &IssuePatch, seen: Seen<'_>) -> Option<Vec<i
 
 /// True when the patch requests a rank move that only the server can compute
 /// (missing neighbor or exhausted rank gap).
-pub(crate) fn is_open(issues: &[IssueId], patch: &IssuePatch, seen: Seen<'_>) -> bool {
+pub(crate) fn is_open(issues: &[IssueId], patch: &IssuePatch, seen: RowsView<'_>) -> bool {
     matches!(patch.place(), Ok(Some(_))) && ranks(issues, patch, seen).is_none()
 }
 
-/// Give up after this many 500 responses so one edit does not block the queue.
-const FAULTS: u32 = 3;
+/// Gets the final answer to a write.
+type Then = Box<dyn FnOnce(Result<Value, RequestError>)>;
 
-/// Tries an edit that got no answer again after a pause, or at once when `online` ends.
-pub async fn send(
-    client: Client,
-    mut edits: UnboundedReceiver<Edit>,
-    online: impl AsyncFn(),
-    mut emit: impl FnMut(Event),
-) {
-    while let Some(Edit {
-        key, issues, what, ..
-    }) = edits.next().await
-    {
-        let issue = Ref::from(issues[0].to_string());
-        let request = match what {
-            What::Change(patch) if issues.len() == 1 => {
-                Issue::update(&issue, &patch).into_request()
+/// A write that waits for its turn, so that none overtakes one that the person made before it.
+pub struct Write {
+    /// The replica keeps the write under this key until it is final.
+    pub key: Uuid,
+    pub request: Request,
+    pub then: Option<Then>,
+}
+
+impl From<&Edit> for Write {
+    fn from(edit: &Edit) -> Self {
+        let issue = Ref::from(edit.issues[0].to_string());
+        let request = match &edit.kind {
+            EditKind::Change(patch) if edit.issues.len() == 1 => {
+                Issue::update(&issue, patch).into_request()
             }
-            What::Change(patch) => {
-                let issues = issues.iter().map(|issue| issue.to_string().into());
+            EditKind::Change(patch) => {
+                let issues = edit.issues.iter().map(|issue| issue.to_string().into());
                 let batch = IssuesPatch {
                     issues: issues.collect(),
-                    set: *patch,
+                    set: IssuePatch::clone(patch),
                 };
                 Issues::update(&batch).into_request()
             }
-            What::Trash => Issue::trash(&issue).into_request(),
-            What::Restore => Issue::restore(&issue).into_request(),
+            EditKind::Trash => Issue::trash(&issue).into_request(),
+            EditKind::Restore => Issue::restore(&issue).into_request(),
         };
-        emit(deliver(&client, key, request, &online).await);
+        Self {
+            key: edit.key,
+            request,
+            then: None,
+        }
     }
 }
 
-async fn deliver(
-    client: &Client,
-    key: Uuid,
-    mut request: Request,
-    online: &impl AsyncFn(),
-) -> Event {
-    request.key = Some(key.to_string());
-    let mut pause = Pause::default();
-    let mut faults = 0;
-    let refused = |problem: Problem| Event::Refused {
+/// Sends `writes` one after the other.
+pub async fn send(api: Api, mut writes: UnboundedReceiver<Write>, mut emit: impl FnMut(Event)) {
+    while let Some(Write {
         key,
-        detail: problem.to_string(),
-    };
-    loop {
-        match within(ANSWER, client.answer(&request)).await {
-            Some(Ok(answer)) => {
-                let seq = answer.seq.unwrap_or_default();
-                return Event::Saved { key, seq };
-            }
-            Some(Err(ClientError::Refused(problem))) => return refused(*problem),
-            Some(Err(ClientError::NoAnswer { problem, .. })) => {
-                if let Some(problem) = problem.filter(|problem| problem.status == 500) {
-                    faults += 1;
-                    if faults == FAULTS {
-                        return refused(*problem);
-                    }
-                }
-            }
-            None => {}
+        mut request,
+        then,
+    }) = writes.next().await
+    {
+        request.key = Some(key.to_string());
+        let answer = api.write(request, || {}).await;
+        emit(match &answer {
+            Ok(answer) => Event::Saved {
+                key,
+                seq: answer.seq.unwrap_or_default(),
+            },
+            Err(error) => Event::Refused {
+                key,
+                detail: error.to_string(),
+            },
+        });
+        if let Some(then) = then {
+            then(answer.map(|answer| answer.value));
         }
-        pause.wait_for(online()).await;
     }
 }

@@ -5,13 +5,13 @@ use topos_api::{
     ProjectStatus, View,
 };
 
-use crate::browse::Browse;
-use crate::fields::PAGE;
+use crate::commands::Commands;
+use crate::dialogs::Dialogs;
+use crate::filter_presets::{FilterTerms, ListScope};
 use crate::icons::{Glyph, Icon, StatusIcon};
-use crate::inbox::Here;
+use crate::inbox::InboxCursor;
 use crate::keys::{Command, shown};
-use crate::lists::Whose;
-use crate::overlay::{Commands, Overlay};
+use crate::list_cursor::ListCursor;
 use crate::platform;
 use crate::route::Route;
 use crate::session::{Notice, Workspace};
@@ -19,12 +19,15 @@ use crate::settings::WorkspaceMenu;
 
 pub const SIDEBAR: &str = "sidebar";
 
+/// Scroll container ID; focused after closing inputs so arrows and Space scroll the page.
+pub const PAGE: &str = "page";
+
 #[component]
 pub fn Shell() -> Element {
     let session: Workspace = use_context();
     // Provided above `Outlet` so list and inbox scroll/cursor survive navigating to an issue and back.
-    use_context_provider(|| Signal::new(Browse::default()));
-    use_context_provider(|| Here(Signal::new(None)));
+    use_context_provider(|| Signal::new(ListCursor::default()));
+    use_context_provider(|| InboxCursor(Signal::new(None)));
     let commands = use_context_provider(|| Commands::new(session));
     platform::use_keys(move |press| commands.press(&press));
     rsx! {
@@ -32,7 +35,7 @@ pub fn Shell() -> Element {
         div { class: "page",
             Outlet::<Route> {}
         }
-        Overlay {}
+        Dialogs {}
         Notice {}
     }
 }
@@ -101,26 +104,25 @@ fn Sidebar() -> Element {
                 .address()
                 .is_some_and(|here| here.view == Some(view.id)),
         };
-        let whose = |whose: Whose| Line {
-            to: list(names, Address::filter(&whose.first())),
-            name: whose.title(names),
-            sign: Sign::Glyph(match &whose {
-                Whose::Everyone => Glyph::Issues,
-                Whose::Mine => Glyph::Mine,
-                Whose::Agents => Glyph::Agent,
-                Whose::Team(_) => Glyph::Team,
-                Whose::Project(_) => Glyph::Project,
+        let here = scope_of(&replica, &route);
+        let whose = |scope: ListScope| Line {
+            to: list(names, Address::filter(&scope.first(names))),
+            name: scope.title(names),
+            sign: Sign::Glyph(match scope {
+                ListScope::Everyone => Glyph::Issues,
+                ListScope::Mine => Glyph::Mine,
+                ListScope::Agents => Glyph::Agent,
+                ListScope::Team(_) => Glyph::Team,
+                ListScope::Project(_) => Glyph::Project,
             }),
             waits: 0,
-            here: route.address().is_some_and(|here| {
-                here.view.is_none() && Whose::of(&here.listing(names).filter) == whose
-            }),
+            here: here == Some(scope),
         };
         let teams = names.teams.iter();
-        let teams = teams.map(|team| whose(Whose::Team(team.key.clone())));
+        let teams = teams.map(|team| whose(ListScope::Team(team.id)));
         let started = names.projects.iter();
         let started = started.filter(|project| project.status == ProjectStatus::Started);
-        let started = started.map(|project| goal(names, &route, project));
+        let started = started.map(|project| goal(names, &route, here, project));
         let all = Route::Projects {
             workspace: names.workspace.slug.clone(),
         };
@@ -138,15 +140,15 @@ fn Sidebar() -> Element {
                 "",
                 vec![
                     inbox(&replica, &route),
-                    whose(Whose::Mine),
-                    whose(Whose::Agents),
-                    whose(Whose::Everyone),
+                    whose(ListScope::Mine),
+                    whose(ListScope::Agents),
+                    whose(ListScope::Everyone),
                 ],
             ),
             (
                 "Favorites",
                 favorites
-                    .filter_map(|of| favorite(&replica, &route, of, view))
+                    .filter_map(|of| favorite(&replica, &route, here, of, view))
                     .collect(),
             ),
             ("Views", names.views.iter().map(view).collect()),
@@ -158,8 +160,8 @@ fn Sidebar() -> Element {
         nav { id: SIDEBAR, popover: "auto", "aria-label": "Navigation",
             WorkspaceMenu {}
             section { class: "asks",
-                Ask { command: Command::NewIssue, glyph: Glyph::Create, name: "Create issue", keys: "c" }
-                Ask { command: Command::Palette, glyph: Glyph::Find, name: "Search", keys: "Mod+k" }
+                CommandButton { command: Command::NewIssue, glyph: Glyph::Create, name: "Create issue", keys: "c" }
+                CommandButton { command: Command::Palette, glyph: Glyph::Find, name: "Search", keys: "Mod+k" }
             }
             for (title, lines) in lines() {
                 if !lines.is_empty() {
@@ -222,7 +224,7 @@ fn inbox(replica: &Replica, route: &Route) -> Line {
         to,
         name: "Inbox".to_owned(),
         sign: Sign::Glyph(Glyph::Inbox),
-        waits: replica.inbox().iter().filter(|told| told.waits).count(),
+        waits: replica.inbox().iter().filter(|told| told.is_unread).count(),
     }
 }
 
@@ -250,7 +252,12 @@ fn ToList(line: Line) -> Element {
 }
 
 #[component]
-fn Ask(command: Command, glyph: Glyph, name: &'static str, keys: &'static str) -> Element {
+fn CommandButton(
+    command: Command,
+    glyph: Glyph,
+    name: &'static str,
+    keys: &'static str,
+) -> Element {
     let commands: Commands = use_context();
     rsx! {
         button {
@@ -272,15 +279,19 @@ fn list(names: &Names, address: Address) -> Route {
     }
 }
 
-fn goal(names: &Names, route: &Route, project: &Project) -> Line {
+/// Whose issues the list on the page has, unless it is a saved view.
+fn scope_of(replica: &Replica, route: &Route) -> Option<ListScope> {
+    let address = route.address().filter(|address| address.view.is_none())?;
+    let filter = address.listing(replica.names()).filter;
+    Some(FilterTerms::read(replica, &filter, platform::clock())?.scope())
+}
+
+fn goal(names: &Names, route: &Route, here: Option<ListScope>, project: &Project) -> Line {
     let to = Route::ProjectPage {
         workspace: names.workspace.slug.clone(),
         project: project.id.to_string(),
     };
-    let listed = route.address().is_some_and(|here| {
-        let whose = Whose::of(&here.listing(names).filter);
-        here.view.is_none() && whose == Whose::Project(project.name.clone())
-    });
+    let listed = here == Some(ListScope::Project(project.id));
     Line {
         here: listed || *route == to,
         to,
@@ -293,6 +304,7 @@ fn goal(names: &Names, route: &Route, project: &Project) -> Line {
 fn favorite(
     replica: &Replica,
     route: &Route,
+    here: Option<ListScope>,
     of: Favorite,
     view: impl Fn(&View) -> Line,
 ) -> Option<Line> {
@@ -301,7 +313,7 @@ fn favorite(
         ObjectKind::View => names.views.iter().find(|view| view.id.0 == of.id).map(view),
         ObjectKind::Project => {
             let project = names.project_of(ProjectId(of.id))?;
-            Some(goal(names, route, project))
+            Some(goal(names, route, here, project))
         }
         ObjectKind::Issue => {
             let issue = replica.issue(IssueId(of.id))?;

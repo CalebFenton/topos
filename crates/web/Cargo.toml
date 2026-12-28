@@ -9,7 +9,6 @@ publish.workspace = true
 dioxus = { workspace = true, features = ["router", "web"] }
 futures-channel.workspace = true
 futures-timer.workspace = true
-futures-util.workspace = true
 jiff.workspace = true
 js-sys.workspace = true
 pulldown-cmark.workspace = true
@@ -17,13 +16,13 @@ serde.workspace = true
 serde_json.workspace = true
 strum.workspace = true
 topos-api = { workspace = true, features = ["replica"] }
+uuid.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys.workspace = true
 
 [dev-dependencies]
 dioxus-ssr = "=0.7.10"
-uuid.workspace = true
 
 [lints]
 workspace = true

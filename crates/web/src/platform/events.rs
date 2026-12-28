@@ -1,15 +1,12 @@
-use std::pin::pin;
 use std::rc::Rc;
-use std::time::Duration;
 
 use dioxus::prelude::*;
 use futures_channel::oneshot;
-use futures_util::future::select;
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::closure::Closure;
 use web_sys::{BeforeUnloadEvent, Element, EventTarget, KeyboardEvent};
 
-use super::{HELD, pause, window};
+use super::{HELD, window};
 use crate::keys::Press;
 
 fn is_menu_open() -> bool {
@@ -122,11 +119,6 @@ pub async fn online() {
         }
     });
     _ = told.await;
-}
-
-/// Pauses for `time`, or until the browser has the network again.
-pub async fn pause_offline(time: Duration) {
-    select(pin!(pause(time)), pin!(online())).await;
 }
 
 struct Listener {

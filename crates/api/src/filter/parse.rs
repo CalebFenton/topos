@@ -1,3 +1,6 @@
+use std::iter;
+use std::ops::Range;
+
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use strum::VariantArray as _;
@@ -43,6 +46,9 @@ enum Token {
     Close,
 }
 
+/// A token and the bytes that spell it.
+type Spelled = (Token, Range<usize>);
+
 struct Word {
     negated: bool,
     /// `None` for bare title-search terms.
@@ -57,7 +63,7 @@ impl Filter {
 
     /// Parses and conjoins multiple filter strings, reporting all validation errors.
     pub fn parse_all(texts: &[&str], scope: &Scope<'_>) -> Result<Self, Vec<FieldViolation>> {
-        let trash = |token: &Token| matches!(token, Token::Term(word) if word.field.as_deref() == Some("trashed"));
+        let trash = |(token, _): &Spelled| matches!(token, Token::Term(word) if word.field.as_deref() == Some("trashed"));
         let mut says = false;
         let (mut terms, mut errors) = (Vec::new(), Vec::new());
         for text in texts {
@@ -92,12 +98,24 @@ impl Filter {
         Ok(filter)
     }
 
+    /// The terms at the top of `text`, each with the bytes of `text` that spell it. A filter with
+    /// an `or` at the top is one term. The term about the trash that `parse` adds has no bytes, and
+    /// is not here.
+    pub fn parse_terms(
+        text: &str,
+        scope: &Scope<'_>,
+    ) -> Result<Vec<(Term, Range<usize>)>, Vec<FieldViolation>> {
+        let filter = Self::parse(text, scope)?;
+        let tokens = tokens(text).map_err(|error| vec![error])?;
+        Ok(filter.terms.into_iter().zip(top(&tokens)).collect())
+    }
+
     /// Extracts issue references from `key:` and `parent:` terms for pre-fetching before `parse`.
     pub fn issues_named(text: &str) -> Vec<Ref> {
         tokens(text)
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|token| match token {
+            .filter_map(|(token, _)| match token {
                 Token::Term(word) => Some(word),
                 Token::Or | Token::Open { .. } | Token::Close => None,
             })
@@ -108,14 +126,42 @@ impl Filter {
     }
 }
 
+/// Where the terms and groups at the top begin and end.
+fn top(tokens: &[Spelled]) -> Vec<Range<usize>> {
+    let (mut found, mut depth, mut has_or) = (Vec::<Range<usize>>::new(), 0_usize, false);
+    for (token, at) in tokens {
+        match token {
+            Token::Close => {
+                depth -= 1;
+                if depth == 0
+                    && let Some(group) = found.last_mut()
+                {
+                    group.end = at.end;
+                }
+            }
+            Token::Or => has_or |= depth == 0,
+            Token::Term(_) | Token::Open { .. } => {
+                if depth == 0 {
+                    found.push(at.clone());
+                }
+                depth += usize::from(matches!(token, Token::Open { .. }));
+            }
+        }
+    }
+    match (&found[..], has_or) {
+        ([first, .., last], true) => iter::once(first.start..last.end).collect(),
+        _ => found,
+    }
+}
+
 fn alternatives(
-    tokens: &mut std::vec::IntoIter<Token>,
+    tokens: &mut std::vec::IntoIter<Spelled>,
     scope: &Scope<'_>,
     errors: &mut Vec<FieldViolation>,
 ) -> Vec<Filter> {
     let mut done = Vec::new();
     let mut terms = Vec::new();
-    while let Some(token) = tokens.next() {
+    while let Some((token, _)) = tokens.next() {
         let (negated, test) = match token {
             Token::Close => break,
             Token::Or => {
@@ -296,7 +342,7 @@ fn invalid(message: String) -> FieldViolation {
     FieldViolation::new(FILTER, FieldCode::InvalidValue, message)
 }
 
-fn tokens(text: &str) -> Result<Vec<Token>, FieldViolation> {
+fn tokens(text: &str) -> Result<Vec<Spelled>, FieldViolation> {
     if text.chars().count() > MAX_LENGTH {
         return Err(FieldViolation::new(
             FILTER,
@@ -304,11 +350,12 @@ fn tokens(text: &str) -> Result<Vec<Token>, FieldViolation> {
             format!("The filter is longer than {MAX_LENGTH} characters."),
         ));
     }
-    let mut tokens = Vec::new();
+    let mut tokens: Vec<Spelled> = Vec::new();
     let (mut terms, mut depth) = (0, 0_usize);
     let mut rest = text.trim_start();
     while !rest.is_empty() {
-        let complete = matches!(tokens.last(), Some(Token::Term(_) | Token::Close));
+        let complete = matches!(tokens.last(), Some((Token::Term(_) | Token::Close, _)));
+        let start = text.len() - rest.len();
         let ends = |c: char| c.is_whitespace() || c == '(' || c == ')';
         let bare = rest.split(ends).next().unwrap_or_default();
         if let Some(after) = rest.strip_prefix(')') {
@@ -321,20 +368,20 @@ fn tokens(text: &str) -> Result<Vec<Token>, FieldViolation> {
                 return Err(unfinished());
             }
             depth -= 1;
-            tokens.push(Token::Close);
             rest = after;
+            tokens.push((Token::Close, start..text.len() - rest.len()));
         } else if let Some(after) = rest.strip_prefix('-').unwrap_or(rest).strip_prefix('(') {
             let negated = rest.starts_with('-');
             depth += 1;
             terms += 1;
-            tokens.push(Token::Open { negated });
             rest = after;
+            tokens.push((Token::Open { negated }, start..text.len() - rest.len()));
         } else if bare.eq_ignore_ascii_case("or") {
             if !complete {
                 return Err(unfinished());
             }
-            tokens.push(Token::Or);
             rest = &rest[bare.len()..];
+            tokens.push((Token::Or, start..text.len() - rest.len()));
         } else if bare.eq_ignore_ascii_case("and") {
             rest = &rest[bare.len()..];
         } else {
@@ -343,7 +390,9 @@ fn tokens(text: &str) -> Result<Vec<Token>, FieldViolation> {
             if word.values.len() > MAX_VALUES {
                 return Err(too_large());
             }
-            tokens.push(Token::Term(word));
+            // `word` also takes the space behind it.
+            let end = text[..text.len() - after.len()].trim_end().len();
+            tokens.push((Token::Term(word), start..end));
             rest = after;
         }
         if terms > MAX_TERMS {
@@ -354,7 +403,7 @@ fn tokens(text: &str) -> Result<Vec<Token>, FieldViolation> {
     if depth > 0 {
         return Err(invalid("A `(` has no `)`.".to_owned()));
     }
-    if matches!(tokens.last(), Some(Token::Or)) {
+    if matches!(tokens.last(), Some((Token::Or, _))) {
         return Err(unfinished());
     }
     Ok(tokens)

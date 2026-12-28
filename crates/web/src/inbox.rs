@@ -2,39 +2,38 @@ use std::iter;
 
 use dioxus::prelude::*;
 use jiff::Timestamp;
-use topos_api::replica::Told;
+use topos_api::replica::InboxItem;
 use topos_api::{
     Actor, CommentId, IssueId, NotificationReason, NotificationRow, NotificationsPatch, Priority,
 };
 
+use crate::commands::{Commands, use_commands};
+use crate::filter_presets::STAGES;
+use crate::format::{When, Who};
 use crate::icons::{PriorityIcon, StatusIcon};
-use crate::issue_page::copy;
 use crate::keys::{Command, Place, shown};
-use crate::lists::Whose;
-use crate::overlay::{Above, Commands, use_commands};
 use crate::platform;
 use crate::route::Route;
 use crate::session::{Connection, Workspace};
 use crate::shell::MenuButton;
-use crate::written::{When, Who};
 
 const SHOWN: usize = 3;
 
 /// Inbox cursor stored in `Shell` context so returning from an issue restores position.
 #[derive(Clone, Copy, PartialEq)]
-pub struct Here(pub Signal<Option<IssueId>>);
+pub struct InboxCursor(pub Signal<Option<IssueId>>);
 
 impl Workspace {
     fn mark(mut self, read: bool, issues: impl Iterator<Item = IssueId>, until: Timestamp) {
         let mark = mark_of(read, issues, until);
-        self.replica.write().marks_told(&mark);
+        self.replica.write().marks_read(&mark);
         self.say_done(String::new());
-        self.mark_told(&mark);
+        self.mark_notifications(&mark);
     }
 
     pub fn new_comments(self, issue: IssueId) -> Vec<CommentId> {
         let told = self.replica.peek().inbox().into_iter();
-        let mut told = told.filter(|told| told.waits && told.issue == issue);
+        let mut told = told.filter(|told| told.is_unread && told.issue == issue);
         let told = told.next().map_or_default(|told| told.notifications);
         let comments = told.iter().rev().filter_map(|told| told.comment_id);
         comments.collect()
@@ -48,13 +47,13 @@ pub fn use_seen(issue: IssueId) -> Callback {
     // `readAt` arrives with the sync stream, so without this each key press until then asks again.
     let mut sent = use_signal(|| None);
     let seen = use_callback(move |()| {
-        let until = workspace.replica.peek().waits_until(issue);
+        let until = workspace.replica.peek().unread_since(issue);
         if let Some(at) = until
             && until != *sent.peek()
             && platform::has_focus()
         {
             sent.set(until);
-            workspace.mark_told(&mark_of(true, iter::once(issue), at));
+            workspace.mark_notifications(&mark_of(true, iter::once(issue), at));
         }
     });
     use_hook(|| seen.call(()));
@@ -77,12 +76,11 @@ fn mark_of(
 #[derive(Clone, Copy, PartialEq)]
 struct Screen {
     workspace: Workspace,
-    commands: Commands,
-    told: Memo<Vec<Told>>,
+    told: Memo<Vec<InboxItem>>,
     here: Signal<Option<IssueId>>,
 }
 
-fn element(issue: IssueId) -> String {
+pub fn element(issue: IssueId) -> String {
     format!("told-{issue}")
 }
 
@@ -113,25 +111,25 @@ impl Screen {
             return;
         };
         self.workspace
-            .mark(told.waits, iter::once(issue), told.at());
-        if told.waits
-            && let Some(next) = self.next_waiting(issue)
+            .mark(told.is_unread, iter::once(issue), told.at());
+        if told.is_unread
+            && let Some(next) = self.next_unread(issue)
         {
             self.go(next);
         }
     }
 
-    fn next_waiting(self, issue: IssueId) -> Option<IssueId> {
+    fn next_unread(self, issue: IssueId) -> Option<IssueId> {
         let replica = self.workspace.replica.peek();
-        let below = replica.waits_beside(issue, true);
-        below.or_else(|| replica.waits_beside(issue, false))
+        let below = replica.unread_beside(issue, true);
+        below.or_else(|| replica.unread_beside(issue, false))
     }
 
     fn read_all(self) {
         let told = self.told.peek();
-        let waiting = told.iter().take_while(|told| told.waits);
+        let waiting = told.iter().take_while(|told| told.is_unread);
         // Relies on newest-first ordering: `first.at()` bounds every unread item.
-        if let Some(first) = told.first().filter(|told| told.waits) {
+        if let Some(first) = told.first().filter(|told| told.is_unread) {
             let issues = waiting.map(|told| told.issue);
             self.workspace.mark(true, issues, first.at());
             self.workspace.say_done("Marked all as read.".to_owned());
@@ -156,17 +154,6 @@ impl Screen {
 
     fn act(self, command: Command, issue: IssueId) -> bool {
         let workspace = self.workspace;
-        // An issue in the trash opens and is marked, and nothing else.
-        let is_trashed = workspace.replica.peek().issue(issue).is_none();
-        if is_trashed && !matches!(command, Command::Open | Command::ToggleRead) {
-            return false;
-        }
-        if let Some(field) = command.field() {
-            let corner = platform::corner(&element(issue));
-            let (x, y) = corner.unwrap_or_else(platform::middle);
-            self.commands.show(Above::Value { field, issue, x, y });
-            return true;
-        }
         match command {
             Command::Open => {
                 if let Some(route) = workspace.route_in_inbox(issue) {
@@ -174,12 +161,8 @@ impl Screen {
                 }
             }
             Command::ToggleRead => self.toggle_read(issue),
-            Command::AssignToMe => workspace.assign_to_me(&[issue]),
-            Command::CopyKey | Command::CopyLink => {
-                copy(workspace, issue, command == Command::CopyLink);
-            }
-            Command::Favorite => workspace.toggle_favorite(topos_api::Favorite::issue(issue)),
-            Command::Trash => {
+            // The cursor leaves the issue first, and so the line that goes away.
+            Command::Trash if workspace.replica.peek().issue(issue).is_some() => {
                 self.step(true);
                 workspace.trash(&[issue]);
             }
@@ -193,11 +176,10 @@ impl Screen {
 pub fn Inbox(workspace: String) -> Element {
     let session: Workspace = use_context();
     let commands: Commands = use_context();
-    let Here(mut here) = use_context();
+    let InboxCursor(mut here) = use_context();
     let told = use_memo(move || session.replica.read().inbox());
     let screen = Screen {
         workspace: session,
-        commands,
         told,
         here,
     };
@@ -207,9 +189,10 @@ pub fn Inbox(workspace: String) -> Element {
         // Advance cursor if returning from an issue that was marked read while open.
         let read = here.peek().filter(|issue| {
             let told = told.peek();
-            told.iter().any(|told| told.issue == *issue && !told.waits)
+            told.iter()
+                .any(|told| told.issue == *issue && !told.is_unread)
         });
-        if let Some(next) = read.and_then(|issue| screen.next_waiting(issue)) {
+        if let Some(next) = read.and_then(|issue| screen.next_unread(issue)) {
             here.set(Some(next));
         }
     });
@@ -217,7 +200,7 @@ pub fn Inbox(workspace: String) -> Element {
     let mut idle = use_signal(|| false);
     use_effect(move || {
         let told = told.read();
-        let waits = told.first().is_some_and(|first| first.waits);
+        let waits = told.first().is_some_and(|first| first.is_unread);
         // Jump cursor to the first new unread item when transitioning out of inbox zero.
         if (here.peek().is_none() || waits && *idle.peek())
             && let Some(first) = told.first()
@@ -228,7 +211,7 @@ pub fn Inbox(workspace: String) -> Element {
     });
     let loaded = use_memo(move || session.is_loaded());
     let told = told.read();
-    let (waiting, read) = told.split_at(told.iter().take_while(|told| told.waits).count());
+    let (waiting, read) = told.split_at(told.iter().take_while(|told| told.is_unread).count());
     rsx! {
         header {
             MenuButton {}
@@ -245,7 +228,7 @@ pub fn Inbox(workspace: String) -> Element {
                 }
                 if loaded() && read.is_empty() {
                     p {
-                        Link { to: Route::issues(session.slug(), &Whose::Everyone.first()),
+                        Link { to: Route::issues(session.slug(), STAGES[0].1),
                             "View active issues"
                         }
                     }
@@ -270,7 +253,7 @@ pub fn Inbox(workspace: String) -> Element {
 }
 
 #[component]
-fn Line(screen: Screen, told: Told) -> Element {
+fn Line(screen: Screen, told: InboxItem) -> Element {
     let workspace = screen.workspace;
     let issue = told.issue;
     let is_here = use_memo(move || *screen.here.read() == Some(issue));
@@ -308,7 +291,7 @@ fn Line(screen: Screen, told: Told) -> Element {
                     }
                 }
                 for told in told.notifications.iter().take(SHOWN).cloned() {
-                    Happened { key: "{told.id}", told }
+                    NotificationLine { key: "{told.id}", told }
                 }
                 if more > 0 {
                     p { class: "quiet", "+{more} more" }
@@ -319,14 +302,14 @@ fn Line(screen: Screen, told: Told) -> Element {
                 tabindex: -1,
                 title: shown("u"),
                 onclick: move |_| screen.toggle_read(issue),
-                if told.waits { "Mark as read" } else { "Mark as unread" }
+                if told.is_unread { "Mark as read" } else { "Mark as unread" }
             }
         }
     }
 }
 
 #[component]
-fn Happened(told: NotificationRow) -> Element {
+fn NotificationLine(told: NotificationRow) -> Element {
     let Workspace { replica, .. } = use_context();
     let replica = replica.read();
     let user = told

@@ -4,25 +4,24 @@ use topos_api::{
 };
 
 use crate::chooser::{At, Choice, Chooser, matching};
-use crate::details::Details;
+use crate::commands::{Commands, OpenDialog};
+use crate::dialog::Dialog;
+use crate::format::{When, Who};
 use crate::icons::{Glyph, Icon};
+use crate::issue_details::Details;
 use crate::issue_link::IssueItem;
 use crate::markdown::live;
-use crate::overlay::{Above, Commands};
-use crate::picker::plain;
-use crate::platform;
 use crate::search::{Hit, use_search};
 use crate::session::Workspace;
-use crate::written::{When, Who};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tie {
+pub enum RelationKind {
     Parent,
     Relation(RelationType),
     Merge,
 }
 
-impl Tie {
+impl RelationKind {
     const fn title(self) -> &'static str {
         match self {
             Self::Parent => "Set parent issue",
@@ -37,22 +36,22 @@ impl Tie {
 }
 
 #[component]
-pub fn TieTo(issue: IssueId, tie: Tie) -> Element {
+pub fn Relate(issue: IssueId, kind: RelationKind) -> Element {
     let commands: Commands = use_context();
     let workspace: Workspace = use_context();
     let search = use_search();
     let pick = move |Hit { issue: other, .. }| {
         commands.close();
-        match tie {
-            Tie::Merge => commands.show(Above::Merge { issue, into: other }),
-            Tie::Parent => {
+        match kind {
+            RelationKind::Merge => commands.show(OpenDialog::Merge { issue, into: other }),
+            RelationKind::Parent => {
                 let patch = IssuePatch {
                     parent: Some(Some(other.to_string().into())).into(),
                     ..IssuePatch::default()
                 };
                 workspace.edit(&[issue], &patch);
             }
-            Tie::Relation(how) => {
+            RelationKind::Relation(how) => {
                 let (named, other) = (issue.to_string().into(), other.to_string().into());
                 workspace.change(Some(issue), how.add(&named, &other));
             }
@@ -60,7 +59,7 @@ pub fn TieTo(issue: IssueId, tie: Tie) -> Element {
     };
     rsx! {
         Chooser {
-            title: tie.title(),
+            title: kind.title(),
             at: At::Middle,
             search,
             find: move |words: String| {
@@ -92,14 +91,10 @@ pub fn ConfirmMerge(issue: IssueId, into: IssueId) -> Element {
         workspace.change(Some(issue), Issue::merge(&issue.to_string().into(), &into));
     };
     rsx! {
-        dialog {
+        Dialog {
             class: "ask",
-            "aria-label": "Merge {gone} into {kept}",
-            onmounted: move |event| platform::show_modal(&event.data()),
-            oncancel: move |event| {
-                event.prevent_default();
-                commands.close();
-            },
+            label: "Merge {gone} into {kept}",
+            onclose: move |()| commands.close(),
             div {
                 h2 { "Merge {gone} into {kept}?" }
                 p { "This cannot be undone." }
@@ -184,7 +179,7 @@ pub fn Links(issue: IssueId, details: Details, adding: Signal<bool>) -> Element 
             h2 { "Links" }
             ul {
                 for link in links.iter().cloned() {
-                    WebItem { key: "{link.id}", issue, link }
+                    LinkItem { key: "{link.id}", issue, link }
                 }
             }
             if adding() {
@@ -203,7 +198,7 @@ pub fn Links(issue: IssueId, details: Details, adding: Signal<bool>) -> Element 
 }
 
 #[component]
-fn WebItem(issue: IssueId, link: WebLink) -> Element {
+fn LinkItem(issue: IssueId, link: WebLink) -> Element {
     let workspace: Workspace = use_context();
     let id = link.id;
     let remove = move |_| {
@@ -280,30 +275,32 @@ fn AddLink(onadd: EventHandler<LinkUrl>, onclose: EventHandler) -> Element {
     }
 }
 
-const RELATIONS: [(&str, Tie); 5] = [
-    ("Blocked by…", Tie::Relation(RelationType::BlockedBy)),
-    ("Blocks…", Tie::Relation(RelationType::Blocks)),
-    ("Related to…", Tie::Relation(RelationType::Related)),
-    ("Duplicate of…", Tie::Relation(RelationType::DuplicateOf)),
-    ("Merge into…", Tie::Merge),
+const RELATIONS: [(&str, RelationKind); 5] = [
+    (
+        "Blocked by…",
+        RelationKind::Relation(RelationType::BlockedBy),
+    ),
+    ("Blocks…", RelationKind::Relation(RelationType::Blocks)),
+    ("Related to…", RelationKind::Relation(RelationType::Related)),
+    (
+        "Duplicate of…",
+        RelationKind::Relation(RelationType::DuplicateOf),
+    ),
+    ("Merge into…", RelationKind::Merge),
 ];
 
 const RELATION: &str = "add-relation";
 
 #[component]
-pub fn AddTie(issue: IssueId, linking: Signal<bool>) -> Element {
+pub fn AddToIssue(issue: IssueId, linking: Signal<bool>) -> Element {
     let commands: Commands = use_context();
     let mut linking = linking;
-    let mut relating = use_signal(|| None::<(f64, f64)>);
-    let relate = move |_| {
-        let corner = platform::corner(RELATION).unwrap_or_else(platform::middle);
-        relating.set(Some(corner));
-    };
+    let mut relating = use_signal(|| None::<At>);
     rsx! {
         div { class: "add",
             button {
                 class: "quiet",
-                onclick: move |_| commands.show(Above::NewIssue(Some(issue))),
+                onclick: move |_| commands.show(OpenDialog::NewIssue(Some(issue))),
                 Icon { glyph: Glyph::Create }
                 "Sub-issue"
             }
@@ -315,19 +312,19 @@ pub fn AddTie(issue: IssueId, linking: Signal<bool>) -> Element {
                 id: RELATION,
                 class: "quiet",
                 "aria-haspopup": "dialog",
-                onclick: relate,
+                onclick: move |_| relating.set(Some(At::below(&[RELATION]))),
                 Icon { glyph: Glyph::Create }
                 "Relation"
             }
         }
-        if let Some((x, y)) = relating() {
+        if let Some(at) = relating() {
             Chooser {
                 title: "Add relation",
-                at: At::Corner { x, y: y + 4.0 },
+                at,
                 find: move |words: String| matching(&relations(), &words),
-                onpick: move |tie: Tie| {
+                onpick: move |kind: RelationKind| {
                     relating.set(None);
-                    commands.show(Above::Tie(issue, tie));
+                    commands.show(OpenDialog::Relate(issue, kind));
                 },
                 onclose: move |()| relating.set(None),
             }
@@ -335,8 +332,8 @@ pub fn AddTie(issue: IssueId, linking: Signal<bool>) -> Element {
     }
 }
 
-fn relations() -> [Choice<Tie>; 5] {
-    RELATIONS.map(|(name, tie)| plain(tie, name, String::new(), false))
+fn relations() -> [Choice<RelationKind>; 5] {
+    RELATIONS.map(|(name, kind)| Choice::plain(kind, name, "", false))
 }
 
 #[cfg(test)]

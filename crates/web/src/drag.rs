@@ -22,24 +22,24 @@ pub struct Drag {
 }
 
 /// Minimum pointer travel in px before a press becomes a drag.
-const CLICK: f64 = 5.0;
+pub const CLICK: f64 = 5.0;
 
 impl Screen {
     fn by_hand(self) -> bool {
-        self.browse.peek().list().listing.sort == Sort::Rank
+        self.cursor.peek().list().listing.sort == Sort::Rank
     }
 
     pub fn grab(mut self, issue: IssueId, event: &PointerEvent) {
         let button = event.trigger_button() == Some(MouseButton::Primary);
-        let board = self.browse.peek().list().listing.layout == Layout::Board;
+        let board = self.cursor.peek().list().listing.layout == Layout::Board;
         // Leave touch drags to native scrolling.
         if !button || event.pointer_type() == "touch" || !(board || self.by_hand()) {
             return;
         }
         let at = event.client_coordinates();
-        let browse = self.browse.peek();
-        if browse.hit(issue).is_none()
-            && let Some(pane) = browse.pane_of(issue)
+        let cursor = self.cursor.peek();
+        if cursor.hit(issue).is_none()
+            && let Some(pane) = cursor.pane_of(issue)
         {
             self.drag.set(Some(Drag {
                 issue,
@@ -86,7 +86,7 @@ impl Screen {
 
     fn row_under(self, drag: Drag) -> Option<usize> {
         let top = platform::top(&rows_id(drag.pane)).filter(|_| self.by_hand())?;
-        self.browse.peek().row_at(drag.pane, drag.at.y - top)
+        self.cursor.peek().row_at(drag.pane, drag.at.y - top)
     }
 
     pub fn drop_here(mut self) {
@@ -96,21 +96,21 @@ impl Screen {
         let row = self.row_under(drag);
         let issues = self.held(drag.issue);
         let (group, place) = {
-            let browse = self.browse.peek();
+            let cursor = self.cursor.peek();
             let (group, place) = match row {
-                Some(row) => browse.slot(drag.pane, row, &issues),
+                Some(row) => cursor.slot(drag.pane, row, &issues),
                 None => (Some(drag.pane), None),
             };
-            let group = group.and_then(|group| browse.list().groups.get(group));
+            let group = group.and_then(|group| cursor.list().groups.get(group));
             (group.cloned(), place)
         };
         self.put(&issues, drag.issue, group.as_ref(), place);
     }
 
     fn held(self, issue: IssueId) -> Vec<IssueId> {
-        let browse = self.browse.peek();
-        if browse.selected().contains(&issue) {
-            browse.targets()
+        let cursor = self.cursor.peek();
+        if cursor.selected().contains(&issue) {
+            cursor.targets()
         } else {
             vec![issue]
         }

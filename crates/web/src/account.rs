@@ -1,45 +1,45 @@
 use dioxus::prelude::*;
+use topos_api::replica::RequestError;
 use topos_api::{
-    AcceptInvitation, Account, Call, Client, CodeId, CodeRequest, Name, PendingInvitation, SignIn,
+    AcceptInvitation, Account, Call, CodeId, CodeRequest, Name, PendingInvitation, SignIn,
     SignInCode, SignOut,
 };
 
-use crate::call::{Failure, use_calls};
+use crate::api::{Failure, api, client, use_form_request};
 use crate::platform;
 use crate::route::Route;
 
 #[derive(Clone, Debug, PartialEq)]
-enum Door {
-    Opening,
+enum AuthState {
+    Loading,
     SignedOut,
-    Away(String),
+    Unreachable(String),
     SignedIn(Account),
 }
 
 #[component]
 pub fn Gate(children: Element) -> Element {
-    let mut door = use_signal(|| Door::Opening);
+    let mut state = use_signal(|| AuthState::Loading);
     use_future(move || async move {
-        let client = Client::new(&platform::server(), None);
-        door.set(match client.send(&Account::get()).await {
-            Ok(account) => Door::SignedIn(account),
-            Err(topos_api::ClientError::Refused(_)) => Door::SignedOut,
-            Err(error) => Door::Away(error.to_string()),
+        state.set(match api(client()).send(&Account::get()).await {
+            Ok(account) => AuthState::SignedIn(account),
+            Err(RequestError::Refused(_)) => AuthState::SignedOut,
+            Err(error) => AuthState::Unreachable(error.to_string()),
         });
     });
-    match door() {
-        Door::Opening => rsx! {},
-        Door::SignedOut => rsx! {
-            SignInPage { onsignedin: move |account| door.set(Door::SignedIn(account)) }
+    match state() {
+        AuthState::Loading => rsx! {},
+        AuthState::SignedOut => rsx! {
+            SignInPage { onsignedin: move |account| state.set(AuthState::SignedIn(account)) }
         },
-        Door::Away(reason) => rsx! {
+        AuthState::Unreachable(reason) => rsx! {
             main { class: "notice",
                 h1 { "Cannot reach server" }
                 p { role: "alert", "{reason}" }
                 button { onclick: move |_| platform::reload(), "Try again" }
             }
         },
-        Door::SignedIn(account) => rsx! {
+        AuthState::SignedIn(account) => rsx! {
             Inside { account, {children} }
         },
     }
@@ -60,7 +60,7 @@ fn digits(code: &str) -> String {
 
 #[component]
 fn SignInPage(onsignedin: EventHandler<Account>) -> Element {
-    let calls = use_calls();
+    let form = use_form_request();
     let mut email = use_signal(String::new);
     let mut code = use_signal(String::new);
     let mut asked = use_signal(|| None::<CodeId>);
@@ -69,14 +69,14 @@ fn SignInPage(onsignedin: EventHandler<Account>) -> Element {
         let request = CodeRequest {
             email: email.peek().trim().to_owned().into(),
         };
-        calls.send(Account::request_code(&request), move |sent| {
+        form.send(Account::request_code(&request), move |sent| {
             code.set(String::new());
             asked.set(Some(sent.id));
         });
     };
     let sign_in = move || {
         let Some(id) = *asked.peek() else { return };
-        if calls.busy() {
+        if form.busy() {
             return;
         }
         let digits = digits(&code.peek());
@@ -84,7 +84,7 @@ fn SignInPage(onsignedin: EventHandler<Account>) -> Element {
             id,
             code: SignInCode(digits),
         };
-        calls.send(Account::sign_in(&sign_in), move |account| {
+        form.send(Account::sign_in(&sign_in), move |account| {
             onsignedin.call(account);
         });
     };
@@ -108,7 +108,7 @@ fn SignInPage(onsignedin: EventHandler<Account>) -> Element {
                         value: "{email}",
                         oninput: move |event| email.set(event.value()),
                     }
-                    button { class: "main", disabled: calls.busy(), "Send sign-in code" }
+                    button { class: "main", disabled: form.busy(), "Send sign-in code" }
                 }
             } else {
                 p {
@@ -141,18 +141,18 @@ fn SignInPage(onsignedin: EventHandler<Account>) -> Element {
                             }
                         },
                     }
-                    button { class: "main", disabled: calls.busy(), "Sign in" }
+                    button { class: "main", disabled: form.busy(), "Sign in" }
                 }
                 button {
                     class: "quiet",
                     onclick: move |_| {
-                        calls.dismiss();
+                        form.dismiss();
                         asked.set(None);
                     },
                     "Change email or resend code"
                 }
             }
-            Failure { calls }
+            Failure { form }
         }
     }
 }
@@ -204,12 +204,12 @@ pub fn Home() -> Element {
 
 #[component]
 fn Invited(invitation: PendingInvitation) -> Element {
-    let calls = use_calls();
+    let form = use_form_request();
     let mut name = use_signal(String::new);
     let slug = invitation.slug.clone();
     let join = move |event: FormEvent| {
         event.prevent_default();
-        let Some(name) = calls.read::<Name>(&name.peek()) else {
+        let Some(name) = form.parse::<Name>(&name.peek()) else {
             return;
         };
         let accept = AcceptInvitation {
@@ -218,7 +218,7 @@ fn Invited(invitation: PendingInvitation) -> Element {
             username: None.into(),
         };
         let page = format!("/{slug}");
-        calls.send(Account::join(&accept), move |_| platform::open(&page));
+        form.send(Account::join(&accept), move |_| platform::open(&page));
     };
     let slug = invitation.slug.clone();
     rsx! {
@@ -234,35 +234,35 @@ fn Invited(invitation: PendingInvitation) -> Element {
                     required: true,
                     oninput: move |event| name.set(event.value()),
                 }
-                button { class: "main", disabled: calls.busy(), "Join" }
+                button { class: "main", disabled: form.busy(), "Join" }
             }
             button {
                 class: "quiet",
                 onclick: move |_| {
-                    calls.send(Account::decline(&slug), |()| platform::open("/"));
+                    form.send(Account::decline(&slug), |()| platform::open("/"));
                 },
                 "Decline"
             }
-            Failure { calls }
+            Failure { form }
         }
     }
 }
 
 #[component]
 pub fn SignOutButton(everywhere: bool) -> Element {
-    let calls = use_calls();
+    let form = use_form_request();
     let sign_out: Call<()> = Account::sign_out(&SignOut { everywhere });
     rsx! {
         button {
             class: "quiet",
             title: if everywhere { "Sign out of all browsers" },
-            onclick: move |_| calls.send(sign_out.clone(), |()| platform::open("/")),
+            onclick: move |_| form.send(sign_out.clone(), |()| platform::open("/")),
             if everywhere {
                 "Sign out everywhere"
             } else {
                 "Sign out"
             }
         }
-        Failure { calls }
+        Failure { form }
     }
 }

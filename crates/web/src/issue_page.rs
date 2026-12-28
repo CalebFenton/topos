@@ -1,27 +1,35 @@
-use dioxus::prelude::*;
-use topos_api::{Favorite, Issue, IssueId, IssuePatch, IssueRow, Ref, RelationType, Title};
+mod fields;
 
-use crate::browse::Browse;
+use dioxus::prelude::*;
+use topos_api::replica::RequestError;
+use topos_api::{
+    Favorite, Issue, IssueId, IssuePatch, IssueRow, ProblemType, Ref, RelationType, Title,
+};
+
+use crate::activity::Activity;
+use crate::chooser::At;
+use crate::commands::{Back, Commands, OpenDialog, use_commands};
 use crate::comment::NEW_COMMENT;
-use crate::description::{Description, Of};
-use crate::details::{Details, use_details};
+use crate::description::Description;
 use crate::favorites::FavoriteButton;
-use crate::fields::{self, Fields};
 use crate::files::Files;
 use crate::icons::StatusIcon;
-use crate::inbox::{Here, use_seen};
+use crate::inbox::{InboxCursor, use_seen};
+use crate::inline_field::use_inline_text;
+use crate::issue_details::{Details, use_details};
+use crate::issue_fields::Field;
 use crate::issue_link::IssueItem;
 use crate::keys::{Command, Place};
-use crate::overlay::{Above, Back, Commands, use_commands};
-use crate::picker::Field;
+use crate::list_cursor::ListCursor;
 use crate::platform;
-use crate::reader::ReadBy;
+use crate::read_mark::ReadBy;
+use crate::relations::{AddToIssue, Links, RelationKind, Relations};
 use crate::route::{Anchor, Route};
 use crate::session::{Connection, Workspace};
-use crate::shell::MenuButton;
+use crate::shell::{MenuButton, PAGE};
 use crate::similar::SimilarIssues;
-use crate::ties::{AddTie, Links, Relations, Tie};
-use crate::trail::Trail;
+use crate::text_of::TextOf;
+use fields::Fields;
 
 #[component]
 pub fn IssuePage(
@@ -58,7 +66,7 @@ pub fn IssuePage(
         }
         if known().is_none() {
             Bar {}
-            main { class: "reading", id: fields::PAGE, tabindex: -1,
+            main { class: "reading", id: PAGE, tabindex: -1,
                 if loaded() {
                     Elsewhere { issue }
                 } else {
@@ -85,7 +93,9 @@ fn Elsewhere(issue: ReadSignal<String>) -> Element {
         match &*answer {
             Some(Err(error)) => rsx! {
                 div { class: "notice",
-                    h1 { "{issue} not found" }
+                    h1 {
+                        if is_missing(error) { "{issue} not found" } else { "Could not load {issue}" }
+                    }
                     p { "{error}" }
                     Link { to: commands.list(), "Go back" }
                 }
@@ -99,6 +109,10 @@ fn Elsewhere(issue: ReadSignal<String>) -> Element {
             },
         }
     }
+}
+
+fn is_missing(error: &RequestError) -> bool {
+    matches!(error, RequestError::Refused(problem) if problem.r#type == ProblemType::NotFound)
 }
 
 #[component]
@@ -149,14 +163,14 @@ fn Bar(children: Element) -> Element {
 fn OpenIssue(issue: IssueId, comment: ReadSignal<Anchor>) -> Element {
     let workspace: Workspace = use_context();
     let commands: Commands = use_context();
-    let browse: Signal<Browse> = use_context();
+    let cursor: Signal<ListCursor> = use_context();
     let row = use_memo(move || workspace.replica.read().issue(issue).cloned());
     let details = use_details(issue);
     let page = OpenPage {
         issue,
         workspace,
         commands,
-        browse,
+        cursor,
         here: use_context(),
         writing: use_signal(|| false),
         details,
@@ -172,9 +186,9 @@ fn OpenIssue(issue: IssueId, comment: ReadSignal<Anchor>) -> Element {
         }
     });
     use_hook(|| {
-        let mut browse = browse;
-        if browse.peek().current().is_none() {
-            browse.write().go_to(issue);
+        let mut cursor = cursor;
+        if cursor.peek().current().is_none() {
+            cursor.write().go_to(issue);
         }
         waited.set(workspace.new_comments(issue));
     });
@@ -190,7 +204,7 @@ fn OpenIssue(issue: IssueId, comment: ReadSignal<Anchor>) -> Element {
         }
         main {
             class: "reading",
-            id: fields::PAGE,
+            id: PAGE,
             tabindex: -1,
             // Mark notifications arriving while this page is open as read on next interaction.
             onkeydown: move |_| seen.call(()),
@@ -207,9 +221,9 @@ fn OpenIssue(issue: IssueId, comment: ReadSignal<Anchor>) -> Element {
                     Relations { issue }
                     Links { issue, details, adding: page.linking }
                     Files { issue, details, opening: page.opening }
-                    AddTie { issue, linking: page.linking }
+                    AddToIssue { issue, linking: page.linking }
                     SimilarIssues { issue }
-                    Trail { issue, details, waited, comment }
+                    Activity { issue, details, waited, comment }
                 }
             }
         }
@@ -221,7 +235,7 @@ fn IssueText(issue: IssueId, details: Details, writing: Signal<bool>) -> Element
     let version = details.text.read().as_ref().map(|text| text.version);
     rsx! {
         Description {
-            of: Of::Issue(issue),
+            of: TextOf::Issue(issue),
             text: details.text,
             refused: details.refused,
             by: version.and_then(|version| details.text_written(issue, version)),
@@ -239,8 +253,8 @@ struct OpenPage {
     issue: IssueId,
     workspace: Workspace,
     commands: Commands,
-    browse: Signal<Browse>,
-    here: Here,
+    cursor: Signal<ListCursor>,
+    here: InboxCursor,
     writing: Signal<bool>,
     details: Details,
     linking: Signal<bool>,
@@ -250,56 +264,46 @@ struct OpenPage {
 impl OpenPage {
     fn run(mut self, command: Command) -> bool {
         let issue = self.issue;
-        if let Some(field) = command.field() {
-            self.commands.ask(field, issue);
-            return true;
-        }
         match command {
             Command::Down => self.go(1),
             Command::Up => self.go(-1),
             Command::Rename => platform::focus(TITLE),
             Command::EditDescription => self.writing.set(true),
-            Command::AssignToMe => self.workspace.assign_to_me(&[issue]),
             Command::Follow => self.workspace.toggle_follow(issue, self.details),
             Command::MarkRead => match &*self.details.text.peek() {
                 Some(text) => self.workspace.toggle_read_mark(issue, text.version),
                 None => return false,
             },
-            Command::Merge => self.tie(Tie::Merge),
+            Command::Merge => self.relate(RelationKind::Merge),
             Command::Comment => platform::write_in(NEW_COMMENT),
-            Command::SetParent => self.tie(Tie::Parent),
-            Command::AddBlocker => self.tie(Tie::Relation(RelationType::BlockedBy)),
-            Command::AddBlocked => self.tie(Tie::Relation(RelationType::Blocks)),
-            Command::AddRelated => self.tie(Tie::Relation(RelationType::Related)),
-            Command::MarkDuplicate => self.tie(Tie::Relation(RelationType::DuplicateOf)),
+            Command::SetParent => self.relate(RelationKind::Parent),
+            Command::AddBlocker => self.relate(RelationKind::Relation(RelationType::BlockedBy)),
+            Command::AddBlocked => self.relate(RelationKind::Relation(RelationType::Blocks)),
+            Command::AddRelated => self.relate(RelationKind::Relation(RelationType::Related)),
+            Command::MarkDuplicate => {
+                self.relate(RelationKind::Relation(RelationType::DuplicateOf));
+            }
             Command::AddLink => self.linking.set(true),
             Command::OpenFile => self.opening.set(true),
-            Command::NewSubIssue => self.commands.show(Above::NewIssue(Some(issue))),
-            Command::CopyKey => copy(self.workspace, issue, false),
-            Command::CopyLink => copy(self.workspace, issue, true),
-            Command::Trash => {
-                self.workspace.trash(&[issue]);
-                navigator().push(self.commands.list());
-            }
-            Command::Favorite => self.workspace.toggle_favorite(Favorite::issue(issue)),
+            Command::NewSubIssue => self.commands.show(OpenDialog::NewIssue(Some(issue))),
             _ => return false,
         }
         true
     }
 
-    fn tie(self, tie: Tie) {
-        self.commands.show(Above::Tie(self.issue, tie));
+    fn relate(self, kind: RelationKind) {
+        self.commands.show(OpenDialog::Relate(self.issue, kind));
     }
 
-    /// Steps through the frozen `Browse` snapshot from when the list was left,
+    /// Steps through the frozen `ListCursor` snapshot from when the list was left,
     /// so edits to this issue do not reshuffle j/k order.
     fn go(mut self, by: isize) {
         let next = if self.commands.is_from_inbox() {
             let replica = self.workspace.replica.peek();
-            replica.waits_beside(self.issue, by > 0)
+            replica.unread_beside(self.issue, by > 0)
         } else {
-            self.browse.write().step(by);
-            self.browse.peek().current()
+            self.cursor.write().step(by);
+            self.cursor.peek().current()
         };
         if let Some(next) = next.filter(|next| *next != self.issue)
             && let Some(to) = self.workspace.route_in_inbox(next)
@@ -313,26 +317,6 @@ impl OpenPage {
     }
 }
 
-pub fn copy(workspace: Workspace, issue: IssueId, address: bool) {
-    let replica = workspace.replica.peek();
-    if let Some(row) = replica.issue(issue) {
-        let key = replica.key_of(row);
-        let (text, copied) = if address {
-            let address = format!("{}{}", platform::server(), workspace.route(row));
-            (address, format!("Copied link to {key}"))
-        } else {
-            (key.clone(), format!("Copied {key}"))
-        };
-        spawn(async move {
-            workspace.say(if platform::copy(&text).await {
-                copied
-            } else {
-                "Could not copy to clipboard.".to_owned()
-            });
-        });
-    }
-}
-
 #[component]
 fn Heading(row: IssueRow) -> Element {
     let workspace: Workspace = use_context();
@@ -341,15 +325,6 @@ fn Heading(row: IssueRow) -> Element {
     let parent = row.parent_id.and_then(|parent| replica.issue(parent));
     let status = replica.names().status_of(row.status_id);
     let issue = row.id;
-    let onstatus = move |_| {
-        let (x, y) = platform::corner(STATUS).unwrap_or_else(platform::middle);
-        commands.show(Above::Value {
-            field: Field::Status,
-            issue,
-            x,
-            y: y + 4.0,
-        });
-    };
     rsx! {
         div { class: "heading-of-page",
             if let Some(parent) = parent {
@@ -367,13 +342,15 @@ fn Heading(row: IssueRow) -> Element {
                         class: "quiet",
                         title: "Change status (S)",
                         "aria-label": "Status: {status.name}",
-                        onclick: onstatus,
+                        onclick: move |_| {
+                            commands.ask_at(Field::Status, vec![issue], At::below(&[STATUS]));
+                        },
                         StatusIcon { category: status.category, color: status.color.clone() }
                     }
                 }
                 span { class: "key", "{replica.key_of(&row)}" }
             }
-            Titled { issue, title: row.title }
+            TitleField { issue, title: row.title }
         }
     }
 }
@@ -381,14 +358,23 @@ fn Heading(row: IssueRow) -> Element {
 const STATUS: &str = "heading-status";
 const TITLE: &str = "title";
 
-/// Always a box. Saves when the person leaves it, and not before: a half-typed title is not for
-/// the lists of others.
+/// Saves when the person leaves it, and not before: a half-typed title is not for the lists of
+/// others.
 #[component]
-fn Titled(issue: IssueId, title: String) -> Element {
+fn TitleField(issue: IssueId, title: ReadSignal<String>) -> Element {
     let workspace: Workspace = use_context();
-    let mut typed = use_signal(|| None::<String>);
-    let shown = typed().unwrap_or_else(|| title.clone());
-    let saved = title.clone();
+    let text = use_inline_text(title, move |typed| {
+        let title = Title::try_from(typed).ok();
+        // The page shows an edit before the server answers.
+        if let Some(title) = title.clone() {
+            let patch = IssuePatch {
+                title: Some(title).into(),
+                ..IssuePatch::default()
+            };
+            workspace.edit(&[issue], &patch);
+        }
+        Box::pin(async move { title.map(Title::into_inner) })
+    });
     rsx! {
         h1 {
             textarea {
@@ -400,32 +386,11 @@ fn Titled(issue: IssueId, title: String) -> Element {
                 maxlength: 255,
                 // The words of the heading, which a value alone does not give it.
                 initial_value: "{title}",
-                value: "{shown}",
+                value: "{text.shown()}",
                 // A pasted title can have line breaks.
-                oninput: move |event| typed.set(Some(event.value().replace(['\r', '\n'], " "))),
-                onblur: move |_| {
-                    let title = typed.take().map(Title::try_from);
-                    if let Some(Ok(title)) = title && title.as_str() != saved {
-                        let patch = IssuePatch {
-                            title: Some(title).into(),
-                            ..IssuePatch::default()
-                        };
-                        workspace.edit(&[issue], &patch);
-                    }
-                },
-                onkeydown: move |event| {
-                    if event.is_composing() {
-                        return;
-                    }
-                    match event.key() {
-                        Key::Enter => {}
-                        Key::Escape => typed.set(None),
-                        _ => return,
-                    }
-                    event.prevent_default();
-                    // Leaving the box saves what is typed.
-                    platform::focus(fields::PAGE);
-                },
+                oninput: move |event| text.write(event.value().replace(['\r', '\n'], " ")),
+                onblur: move |_| text.save(),
+                onkeydown: move |event| text.onkeydown(&event),
             }
         }
     }

@@ -2,17 +2,14 @@ use std::pin::pin;
 use std::time::Duration;
 
 use crate::{Client, ClientError, IssueId, ProblemType, Request, SyncEvent, SyncPage};
-use futures_timer::Delay;
 use futures_util::future::{Either, select};
 use futures_util::{Stream, StreamExt as _};
 
+use super::api::{ANSWER, Pause, within};
 use super::{Event, Rows};
 
 /// Server sends a heartbeat at least every 15 s; 45 s of silence means the stream died.
 const SILENCE: Duration = Duration::from_secs(45);
-
-/// Request timeout to recover from silent dead connections reused by the browser.
-pub(crate) const ANSWER: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Link {
@@ -119,39 +116,6 @@ async fn open(client: &Client, call: &Request) -> Result<reqwest::Response, Link
             _ => Link::Outdated,
         }),
         Some(Err(ClientError::NoAnswer { .. })) | None => Err(Link::Lost),
-    }
-}
-
-pub(crate) async fn within<T>(limit: Duration, future: impl Future<Output = T>) -> Option<T> {
-    match select(pin!(future), Delay::new(limit)).await {
-        Either::Left((value, _)) => Some(value),
-        Either::Right(_) => None,
-    }
-}
-
-pub(crate) struct Pause(Duration);
-
-impl Default for Pause {
-    fn default() -> Self {
-        Self(Duration::from_millis(500))
-    }
-}
-
-impl Pause {
-    pub async fn wait(&mut self) {
-        Delay::new(self.0).await;
-        self.0 = (self.0 * 2).min(Duration::from_secs(15));
-    }
-
-    /// Waits no longer than until `online` ends.
-    pub async fn wait_for(&mut self, online: impl Future<Output = ()>) {
-        let is_online = matches!(
-            select(pin!(self.wait()), pin!(online)).await,
-            Either::Right(_)
-        );
-        if is_online {
-            *self = Self::default();
-        }
     }
 }
 

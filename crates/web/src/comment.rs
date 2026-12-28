@@ -1,21 +1,21 @@
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, json};
-use topos_api::{
-    ClientError, Comment, CommentBody, CommentId, CommentPatch, Expect, IssueId, NewComment,
-    ProblemType, Ref, Role,
-};
+use topos_api::replica::RequestError;
+use topos_api::{Comment, CommentBody, CommentId, IssueId, NewComment, ProblemType, Ref, Role};
 
-use crate::call::{Calls, Failure, use_calls};
-use crate::details::Details;
-use crate::earlier::{Earlier, EarlierButton, Texts};
-use crate::editor::{Editor, NotSaved, Sent, Text};
-use crate::fields::PAGE;
+use crate::api::use_form_request;
+use crate::conflict::Conflict;
+use crate::draft::{Draft, use_draft};
+use crate::format::{When, Who};
+use crate::issue_details::Details;
 use crate::markdown::{Markdown, toggled};
 use crate::platform;
+use crate::saved_text::{SavedText, Status, Text, take, use_saved_text};
 use crate::session::Workspace;
-use crate::text_box::{Draft, TextBox, use_draft};
-use crate::written::{When, Who};
+use crate::shell::PAGE;
+use crate::text_box::TextBox;
+use crate::text_of::TextOf;
+use crate::version_history::{HistoryButton, VersionHistory};
 
 pub fn element(comment: CommentId) -> String {
     format!("comment-{comment}")
@@ -29,54 +29,48 @@ pub fn of_element(element: &str) -> Option<CommentId> {
 
 /// `is_new` highlights a comment that has an unread notification, or that the address names.
 #[component]
-pub fn CommentItem(issue: IssueId, comment: Comment, details: Details, is_new: bool) -> Element {
+pub fn CommentItem(issue: IssueId, comment: Comment, is_new: bool) -> Element {
     let workspace: Workspace = use_context();
-    let calls = use_calls();
     let id = comment.id;
-    let draft: Draft<Text> = use_draft(|| format!("comment:{id}"));
+    let saved = Text::from(comment.clone());
+    let here = use_signal(|| Some(saved.clone()));
+    let text = use_saved_text(TextOf::Comment(id), saved.clone(), here);
+    use_effect(use_reactive!(|saved| take(here, saved)));
     let mut writing = use_signal(|| false);
     let mut older = use_signal(|| false);
-    let send = use_callback(move |text: Text| -> Sent {
-        Box::pin(save(workspace, calls, id, details, text))
-    });
-    let replica = workspace.replica.read();
-    let me = replica
-        .names()
-        .me
-        .and_then(|me| replica.names().user_of(me));
-    let is_mine = me.is_some_and(|me| comment.created_by.user.as_ref() == Some(&me.username));
-    let is_admin = me.is_some_and(|me| me.role == Role::Admin);
-    let version = comment.version;
-    let onagain = use_callback(move |markdown: String| {
-        draft.set(Text { markdown, version });
-        older.set(false);
+    let (is_mine, is_admin) = {
+        let replica = workspace.replica.read();
+        let names = replica.names();
+        let me = names.me.and_then(|me| names.user_of(me));
+        (
+            me.is_some_and(|me| comment.created_by.user.as_ref() == Some(&me.username)),
+            me.is_some_and(|me| me.role == Role::Admin),
+        )
+    };
+    let write = use_callback(move |()| {
+        text.open(true);
         writing.set(true);
     });
-    // No question first: the trail offers to put it back for 30 days.
+    let version = comment.version;
+    let onagain = use_callback(move |markdown: String| {
+        text.write(markdown);
+        older.set(false);
+        write.call(());
+    });
+    // No question first: the activity offers to put it back for 30 days.
     let ondelete = move |()| {
         let named = Ref::from(id.to_string());
         workspace.change_then(Some(issue), Comment::delete(&named), move |()| {
             workspace.say("Comment moved to trash.".to_owned());
         });
     };
-    // Shows the tick until the answer to it comes.
-    let mut ticked = use_signal(|| None::<String>);
-    let body = comment.body.clone();
+    let status = text.status();
+    let is_draft = status.is_draft();
+    // A box that is ticked is saved at once, and would take the place of a draft.
     let ontoggle = use_callback(move |nth: usize| {
-        let Some(markdown) = toggled(&body, nth) else {
-            return;
-        };
-        ticked.set(Some(markdown.clone()));
-        spawn(async move {
-            match send.call(Text { markdown, version }).await {
-                Ok(()) => {}
-                Err(NotSaved::Overtaken) => {
-                    calls.fail("Could not save: comment was updated by someone else.".to_owned());
-                }
-                Err(NotSaved::Refused(why)) => calls.fail(format!("Could not save: {why}")),
-            }
-            ticked.set(None);
-        });
+        if let Some(markdown) = toggled(&text.peek(), nth) {
+            text.save(markdown);
+        }
     });
     rsx! {
         li { id: element(id), class: if is_new { "comment new" } else { "comment" },
@@ -84,33 +78,28 @@ pub fn CommentItem(issue: IssueId, comment: Comment, details: Details, is_new: b
                 comment: comment.clone(),
                 is_mine,
                 is_admin,
-                writing,
+                is_writing: writing(),
                 older,
-                has_draft: draft.is_some(),
+                is_draft,
+                onwrite: write,
                 ondelete: move |()| ondelete(()),
             }
             if writing() {
-                Editor {
-                    label: "Edit comment",
-                    saved: Text { markdown: comment.body, version },
-                    by: Some((comment.edited_by.unwrap_or(comment.created_by), comment.updated_at)),
-                    draft,
-                    calls,
-                    send,
+                CommentEditor {
+                    comment,
+                    text,
                     onclose: move |()| {
+                        text.open(false);
                         writing.set(false);
                         platform::focus(PAGE);
                     },
                 }
             } else {
-                Markdown {
-                    text: ticked().unwrap_or(comment.body),
-                    ontoggle: (is_mine && !calls.busy()).then_some(ontoggle),
-                }
-                Failure { calls }
+                Markdown { text: text.shown(), ontoggle: (is_mine && !is_draft).then_some(ontoggle) }
+                NotSaved { status }
                 if older() {
-                    Earlier {
-                        of: Texts::Comment(id),
+                    VersionHistory {
+                        of: TextOf::Comment(id),
                         edition: (version, 0),
                         older,
                         onagain: is_mine.then_some(onagain),
@@ -121,17 +110,90 @@ pub fn CommentItem(issue: IssueId, comment: Comment, details: Details, is_new: b
     }
 }
 
+/// Why the text on the page is not the one that the person wrote last.
+#[component]
+fn NotSaved(status: Status) -> Element {
+    match status {
+        Status::Refused(why) => rsx! {
+            p { class: "failure", role: "alert", "Could not save: {why}" }
+        },
+        Status::Conflict(_) => rsx! {
+            p { class: "failure", role: "alert", "Could not save: comment was updated by someone else." }
+        },
+        Status::Offline => rsx! {
+            p { class: "save-state quiet", role: "status", {status.words()} }
+        },
+        Status::Clean | Status::Dirty | Status::Saving | Status::Saved => rsx! {},
+    }
+}
+
+/// Saves when the person asks for it. A box that is left keeps the draft.
+#[component]
+fn CommentEditor(comment: Comment, text: SavedText, onclose: EventHandler) -> Element {
+    let form = use_form_request();
+    let status = text.status();
+    use_effect(move || {
+        if text.status() == Status::Saved {
+            onclose.call(());
+        }
+    });
+    let discard = move || {
+        text.discard();
+        onclose.call(());
+    };
+    let is_conflict = matches!(status, Status::Conflict(_));
+    let is_saving = matches!(status, Status::Saving | Status::Offline);
+    let onsave = move |()| match text.status() {
+        Status::Clean | Status::Saved => onclose.call(()),
+        Status::Conflict(_) => {
+            let why = "Updated by someone else. Choose which version to keep above.";
+            form.fail(why.to_owned());
+        }
+        Status::Dirty | Status::Refused(_) => text.flush(),
+        Status::Saving | Status::Offline => {}
+    };
+    rsx! {
+        if let Status::Conflict(saved) = &status {
+            Conflict {
+                mine: text.mine(),
+                saved: saved.clone(),
+                by: (comment.version == saved.version)
+                    .then(|| (comment.edited_by.unwrap_or(comment.created_by), comment.updated_at)),
+                onreplace: move |()| text.replace(),
+                ondiscard: move |()| discard(),
+            }
+        }
+        TextBox {
+            label: "Edit comment",
+            text: text.peek(),
+            save: "Save",
+            form,
+            is_saving,
+            focus: true,
+            oninput: move |markdown| text.write(markdown),
+            onsave,
+            onleave: onclose,
+            if status.is_draft() && !is_conflict {
+                button { r#type: "button", class: "quiet", onclick: move |_| discard(), "Discard" }
+            }
+        }
+        if !is_conflict {
+            NotSaved { status }
+        }
+    }
+}
+
 #[component]
 fn CommentHeader(
     comment: Comment,
     is_mine: bool,
     is_admin: bool,
-    writing: Signal<bool>,
+    is_writing: bool,
     older: Signal<bool>,
-    has_draft: bool,
+    is_draft: bool,
+    onwrite: EventHandler,
     ondelete: EventHandler,
 ) -> Element {
-    let mut writing = writing;
     let version = comment.version;
     rsx! {
         header {
@@ -149,15 +211,15 @@ fn CommentHeader(
                 }
             }
             span { class: "tools",
-                if version > 1 && !writing() {
-                    EarlierButton { older }
+                if version > 1 && !is_writing {
+                    HistoryButton { older }
                 }
-                if is_mine && !writing() {
+                if is_mine && !is_writing {
                     button {
                         class: "quiet",
                         "aria-label": "Edit comment",
-                        onclick: move |_| writing.set(true),
-                        if has_draft {
+                        onclick: move |_| onwrite.call(()),
+                        if is_draft {
                             "Resume draft"
                         } else {
                             "Edit"
@@ -177,35 +239,6 @@ fn CommentHeader(
     }
 }
 
-async fn save(
-    workspace: Workspace,
-    calls: Calls,
-    comment: CommentId,
-    details: Details,
-    text: Text,
-) -> Result<(), NotSaved> {
-    let body = CommentBody::try_from(text.markdown).map_err(NotSaved::Refused)?;
-    let expected = Map::from_iter([("version".to_owned(), json!(text.version))]);
-    let patch = CommentPatch {
-        body: Some(body).into(),
-        expect: Expect(expected),
-    };
-    let named = Ref::from(comment.to_string());
-    match calls.ask(Comment::update(&named, &patch)).await {
-        Ok(saved) => {
-            details.take_comment(saved);
-            Ok(())
-        }
-        Err(ClientError::Refused(problem)) if problem.r#type == ProblemType::ValueChanged => {
-            if let Ok(newer) = workspace.read(Comment::get(&named)).await {
-                details.take_comment(newer);
-            }
-            Err(NotSaved::Overtaken)
-        }
-        Err(error) => Err(NotSaved::Refused(error.to_string())),
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Writing {
     /// Reused as `Idempotency-Key` so retrying after a lost response does not
@@ -218,7 +251,7 @@ pub const NEW_COMMENT: &str = "new-comment";
 
 #[component]
 pub fn CommentBox(issue: IssueId, details: Details) -> Element {
-    let calls = use_calls();
+    let form = use_form_request();
     let draft: Draft<Writing> = use_draft(|| format!("new-comment:{issue}"));
     // Incrementing `sent` changes the section key to remount `TextBox` empty.
     let mut sent = use_signal(|| 0);
@@ -232,33 +265,33 @@ pub fn CommentBox(issue: IssueId, details: Details) -> Element {
     let is_open = has_focus() || !markdown.trim().is_empty();
     let send = move || async move {
         let Some(writing) = draft.get() else { return };
-        if calls.busy() {
+        if form.busy() {
             return;
         }
         let body = match CommentBody::try_from(writing.markdown) {
             Ok(body) => body,
-            Err(why) => return calls.fail(why),
+            Err(why) => return form.fail(why),
         };
         let new = NewComment {
             id: Some(writing.id).into(),
             body,
         };
         let call = Comment::create(&issue.to_string().into(), &new).key(writing.id.to_string());
-        match calls.ask(call).await {
+        match form.ask(call).await {
             Ok(comment) => {
                 details.take_comment(comment);
                 draft.clear();
                 sent += 1;
                 platform::focus(PAGE);
             }
-            Err(ClientError::Refused(problem))
+            Err(RequestError::Refused(problem))
                 if problem.r#type == ProblemType::IdempotencyKeyReused =>
             {
                 let why = "Comment was already posted without your latest edits. Edit the \
                            posted comment and discard this draft.";
-                calls.fail(why.to_owned());
+                form.fail(why.to_owned());
             }
-            Err(error) => calls.fail(format!("Could not post comment: {error}")),
+            Err(error) => form.fail(format!("Could not post comment: {error}")),
         }
     };
     rsx! {
@@ -286,7 +319,7 @@ pub fn CommentBox(issue: IssueId, details: Details) -> Element {
                     placeholder: "Add a comment…",
                     text,
                     save: "Comment",
-                    calls,
+                    form,
                     oninput: move |markdown| {
                         let id = draft.get().map_or_else(CommentId::new, |draft| draft.id);
                         draft.set(Writing { id, markdown });
@@ -299,7 +332,7 @@ pub fn CommentBox(issue: IssueId, details: Details) -> Element {
                             class: "quiet",
                             onclick: move |_| {
                                 draft.clear();
-                                calls.dismiss();
+                                form.dismiss();
                                 has_focus.set(false);
                                 sent += 1;
                             },

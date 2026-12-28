@@ -31,7 +31,7 @@ fn an_inbox_has_each_issue_once_and_leads_from_one_to_the_next() {
         };
         world.replica.apply(Event::Changed { seq, rows });
         let inbox = world.replica.inbox().into_iter();
-        let lines = inbox.map(|told| (told.issue, told.notifications.len(), told.waits));
+        let lines = inbox.map(|told| (told.issue, told.notifications.len(), told.is_unread));
         (lines.collect::<Vec<_>>(), world.replica.clone())
     };
     let unread = [
@@ -44,17 +44,17 @@ fn an_inbox_has_each_issue_once_and_leads_from_one_to_the_next() {
     let old = [told(&a, 95, true)];
     let (lines, replica) = take(12, [&unread[..], &old].concat());
     assert_eq!(lines, [(b.id, 2, true), (a.id, 1, true), (c.id, 1, true)]);
-    assert_eq!(replica.waits_beside(b.id, true), Some(a.id));
-    assert_eq!(replica.waits_beside(c.id, false), Some(a.id));
-    assert_eq!(replica.waits_beside(b.id, false), None);
-    assert_eq!(replica.waits_until(b.id), Some(unread[1].created_at));
+    assert_eq!(replica.unread_beside(b.id, true), Some(a.id));
+    assert_eq!(replica.unread_beside(c.id, false), Some(a.id));
+    assert_eq!(replica.unread_beside(b.id, false), None);
+    assert_eq!(replica.unread_since(b.id), Some(unread[1].created_at));
 
     let rest = [&unread[1], &unread[3], &unread[4]].map(Clone::clone);
     let (lines, replica) = take(13, [&rest[..], &[told(&a, 70, true)]].concat());
     assert_eq!(lines, [(b.id, 2, true), (c.id, 1, true), (a.id, 1, false)]);
-    assert_eq!(replica.waits_until(a.id), None);
-    assert_eq!(replica.waits_beside(a.id, true), Some(c.id));
-    assert_eq!(replica.waits_beside(a.id, false), Some(b.id));
+    assert_eq!(replica.unread_since(a.id), None);
+    assert_eq!(replica.unread_beside(a.id, true), Some(c.id));
+    assert_eq!(replica.unread_beside(a.id, false), Some(b.id));
 }
 
 #[test]

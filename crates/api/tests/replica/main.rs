@@ -1,18 +1,20 @@
 mod inbox;
 mod lists;
+mod send;
 mod undo;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use topos_api::filter::Clock;
 use topos_api::replica::{
-    Address, Edit, Event, Link, List, Listing, Replica, Row, Rows, Undone, What,
+    Address, Edit, EditKind, Event, Link, List, Listing, Replica, Row, Rows, Undone,
 };
 use topos_api::{
     Category, Color, Field, Filter, GroupBy, IssueId, IssuePatch, IssueRow, Layout, Names, Parts,
     Priority, ReadMark, Role, Sort, Status, StatusId, SyncRows, Team, TeamId, Times, User, UserId,
     View, ViewId,
 };
+use uuid::Uuid;
 
 fn teams(teams: &[&Team]) -> Box<Names> {
     Box::new(Names {

@@ -1,19 +1,19 @@
 use dioxus::prelude::*;
 use topos_api::GitHub as Connection;
 
-use crate::call::{Failure, use_calls};
+use crate::api::{Failure, use_form_request};
 use crate::delete::Delete;
+use crate::format::When;
 use crate::platform;
 use crate::settings::{day, use_admin};
-use crate::written::When;
 
 #[component]
 pub fn GitHub() -> Element {
     let admin = use_admin();
-    let calls = use_calls();
+    let form = use_form_request();
     let mut now = use_signal(|| None::<Connection>);
     let read = move || {
-        calls.send(Connection::get(), move |read| {
+        form.send(Connection::get(), move |read| {
             // Preserve the one-time secret across refreshes while `connectedAt` matches.
             let shown = now.peek().clone();
             let same = shown.filter(|shown| shown.connected_at == read.connected_at);
@@ -22,31 +22,31 @@ pub fn GitHub() -> Element {
         });
     };
     use_hook(read);
-    let connect = move |_| calls.send(Connection::connect(), move |made| now.set(Some(made)));
+    let connect = move |_| form.send(Connection::connect(), move |made| now.set(Some(made)));
     rsx! {
         section {
             h2 { "GitHub" }
             p { class: "soft",
                 "Pull requests referencing an issue key (e.g. ENG-12) in the title or branch are linked automatically. Draft PRs move issues to the first started status, open PRs to the first review status (or started status if none exists), and merged PRs to the first completed status. Fork pull requests are ignored."
             }
-            Failure { calls }
+            Failure { form }
             if let Some(github) = now() {
-                State { github: github.clone(), onlook: move |()| read() }
+                ConnectionState { github: github.clone(), onlook: move |()| read() }
                 if admin() {
                     if let Some(secret) = github.secret.clone() {
-                        SetUp { url: github.url.clone(), secret }
+                        WebhookSetup { url: github.url.clone(), secret }
                     }
                     if github.connected_at.is_none() {
                         button {
                             class: "main",
-                            disabled: calls.busy(),
+                            disabled: form.busy(),
                             onclick: connect,
                             "Connect GitHub"
                         }
                     } else {
                         Delete {
                             what: "GitHub integration",
-                            ondelete: move |()| calls.send(Connection::disconnect(), move |()| read()),
+                            ondelete: move |()| form.send(Connection::disconnect(), move |()| read()),
                             "Revokes the webhook secret. Reconnecting requires updating all GitHub webhooks."
                         }
                     }
@@ -59,7 +59,7 @@ pub fn GitHub() -> Element {
 }
 
 #[component]
-fn State(github: Connection, onlook: EventHandler) -> Element {
+fn ConnectionState(github: Connection, onlook: EventHandler) -> Element {
     rsx! {
         p { role: "status",
             match (github.connected_at, github.last_call_at) {
@@ -79,7 +79,7 @@ fn State(github: Connection, onlook: EventHandler) -> Element {
 }
 
 #[component]
-fn SetUp(url: String, secret: String) -> Element {
+fn WebhookSetup(url: String, secret: String) -> Element {
     rsx! {
         div { class: "made", role: "status",
             p {

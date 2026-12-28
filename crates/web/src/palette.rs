@@ -5,12 +5,12 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 use topos_api::{Favorite, IssueId, IssuePatch, Layout, Ref};
 
-use crate::chooser::{At, Choice, Chooser, Mark};
-use crate::find::{Query, ranked};
-use crate::keys::{BINDINGS, Binding, Command, Group, Place, shown};
-use crate::overlay::Commands;
-use crate::picker::Field;
-use crate::places;
+use crate::chooser::{At, Choice, Chooser};
+use crate::commands::Commands;
+use crate::fuzzy::{Query, ranked};
+use crate::issue_fields::{Field, rows_of, target};
+use crate::keys::{BINDINGS, Binding, Command, Group, shown};
+use crate::navigation;
 use crate::platform;
 use crate::route::Route;
 use crate::search::{Hit, use_search};
@@ -73,7 +73,7 @@ pub fn Palette() -> Element {
     let here = use_hook(|| Rc::new(commands_here(&commands, workspace, &targets)));
     let values = use_hook(|| Rc::new(values_of(workspace, &targets)));
     let named = use_memo(move || Rc::new(places_of(workspace)));
-    let target = use_hook(|| target(workspace, &targets));
+    let target = use_hook(|| target(&workspace.replica.peek(), &targets));
     rsx! {
         Chooser {
             title: "Search or run a command",
@@ -101,13 +101,7 @@ pub fn Palette() -> Element {
                         remember(command);
                         commands.run_below(command);
                     }
-                    Found::Change(patch) => {
-                        if commands.place() == Place::List {
-                            let mut browse = commands.browse;
-                            browse.write().changed(&targets);
-                        }
-                        workspace.edit(&targets, &patch);
-                    }
+                    Found::Change(patch) => commands.edit(&targets, &patch),
                     Found::Place(route) => {
                         navigator().push(route);
                     }
@@ -120,18 +114,6 @@ pub fn Palette() -> Element {
             },
             onclose: move |()| commands.close(),
         }
-    }
-}
-
-fn target(workspace: Workspace, targets: &[IssueId]) -> Option<String> {
-    let replica = workspace.replica.peek();
-    match *targets {
-        [] => None,
-        [issue] => {
-            let row = replica.issue(issue)?;
-            Some(format!("{} {}", replica.key_of(row), row.title))
-        }
-        _ => Some(format!("{} issues", targets.len())),
     }
 }
 
@@ -149,10 +131,10 @@ fn remember(command: Command) {
 
 fn places_of(workspace: Workspace) -> Vec<Line> {
     let replica = workspace.replica.read();
-    let named = places::named(replica.names()).into_iter();
-    let line = |place: places::Named| Line {
+    let named = navigation::named(replica.names()).into_iter();
+    let line = |place: navigation::Named| Line {
         phrases: vec![place.name.clone(), place.what.clone()],
-        choice: plain(Found::Place(place.route), place.name, place.what),
+        choice: Choice::plain(Found::Place(place.route), place.name, place.what, false),
         value: None,
         keys: &[],
         boost: 0,
@@ -165,8 +147,10 @@ fn values_of(workspace: Workspace, targets: &[IssueId]) -> Vec<Line> {
         return Vec::new();
     }
     let replica = workspace.replica.peek();
+    let rows = rows_of(&replica, targets);
     let lines = VALUES.into_iter().flat_map(|(field, verb)| {
-        let choices = field.choices(&replica, targets).into_iter();
+        let choices = field.choices(replica.names(), &rows);
+        let choices = choices.into_list().into_iter();
         choices.map(move |choice| {
             let value = Some(format!("{} {}", choice.name, choice.detail));
             let title = format!("{verb} {}", choice.name);
@@ -220,7 +204,7 @@ fn commands_here(commands: &Commands, workspace: Workspace, targets: &[IssueId])
         // The title in force first; the other one still finds the command.
         let others = binding.phrases().filter(|phrase| *phrase != title);
         let line = Line {
-            choice: plain(Found::Command(command), title.to_owned(), keys),
+            choice: Choice::plain(Found::Command(command), title, keys, false),
             phrases: iter::once(title).chain(others).map(str::to_owned).collect(),
             value: None,
             keys: binding.keys,
@@ -243,13 +227,13 @@ fn is_offered(
         // Of use only from the keyboard.
         Command::Palette | Command::First | Command::Last | Command::Dismiss => false,
         Command::PushLeft | Command::PushRight => !targets.is_empty() && is_board(commands),
-        Command::Project => places::leads_to(Command::Project, workspace).is_some(),
+        Command::Project => navigation::leads_to(Command::Project, workspace).is_some(),
         _ => binding.group != Group::Issue || !targets.is_empty(),
     }
 }
 
 fn is_board(commands: &Commands) -> bool {
-    commands.browse.peek().list().listing.layout == Layout::Board
+    commands.cursor.peek().list().listing.layout == Layout::Board
 }
 
 /// Whether the second title of the command is the one that applies.
@@ -260,7 +244,8 @@ fn is_on(command: Command, commands: &Commands, workspace: Workspace) -> bool {
         Command::SwitchLayout => is_board(commands),
         Command::ToggleRead => commands.current().is_some_and(|issue| {
             let told = replica.inbox();
-            told.iter().any(|told| told.issue == issue && !told.waits)
+            told.iter()
+                .any(|item| item.issue == issue && !item.is_unread)
         }),
         Command::MarkRead => {
             let row = commands.current().and_then(|issue| replica.issue(issue));
@@ -285,16 +270,5 @@ fn is_on(command: Command, commands: &Commands, workspace: Workspace) -> bool {
             favorite.is_some_and(|favorite| replica.favorites().contains(&favorite))
         }
         _ => false,
-    }
-}
-
-fn plain(value: Found, name: String, detail: String) -> Choice<Found> {
-    Choice {
-        value,
-        name,
-        detail,
-        why: None,
-        mark: Mark::None,
-        now: false,
     }
 }

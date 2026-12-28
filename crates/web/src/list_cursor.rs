@@ -1,7 +1,7 @@
 //! List and board cursor, selection, and viewport state. Kept free of `dioxus`
 //! so behavior is tested without a browser.
 
-mod order;
+mod drop_slot;
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -16,7 +16,7 @@ use crate::text_matches;
 const BEYOND: usize = 12;
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Browse {
+pub struct ListCursor {
     list: List,
     /// What the last group of `list` shows, if that is the one of `text_matches`.
     pub found: Vec<SearchResult>,
@@ -49,7 +49,7 @@ struct Changed {
     follow: bool,
 }
 
-impl Browse {
+impl ListCursor {
     pub const fn list(&self) -> &List {
         &self.list
     }

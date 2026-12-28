@@ -5,13 +5,13 @@ use topos_api::{
 };
 
 use crate::comment::{CommentBox, CommentItem, element};
-use crate::details::Details;
+use crate::format::{When, Who};
+use crate::issue_details::Details;
 use crate::markdown::Markdown;
-use crate::options::{Preferences, Switch};
 use crate::platform;
+use crate::preferences::{Preferences, Switch};
 use crate::route::Anchor;
 use crate::session::Workspace;
-use crate::written::{When, Who};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Entry {
@@ -130,7 +130,7 @@ fn use_place(details: Details, waited: ReadSignal<Vec<CommentId>>, comment: Read
 
 /// `waited` are the comments that nobody read yet, oldest first.
 #[component]
-pub fn Trail(
+pub fn Activity(
     issue: IssueId,
     details: Details,
     waited: ReadSignal<Vec<CommentId>>,
@@ -163,6 +163,10 @@ pub fn Trail(
     rsx! {
         section { class: "trail", "aria-label": "Activity",
             h2 { "{title}" }
+            // The description says why the text is not here; without one there is nobody else to.
+            if details.text.read().is_some() && let Some(why) = details.refused.read().as_ref() {
+                p { class: "failure", role: "alert", "Could not load activity: {why}" }
+            }
             if newest_first {
                 CommentBox { issue, details }
             }
@@ -175,7 +179,6 @@ pub fn Trail(
                                 issue,
                                 is_new: named == Anchor(Some(comment.id)) || waited.read().contains(&comment.id),
                                 comment,
-                                details,
                             }
                         },
                         Entry::Changed(line) => rsx! {
@@ -187,7 +190,7 @@ pub fn Trail(
                                 When { at: line.at }
                                 for part in line.parts {
                                     if let Some(gone) = part.gone {
-                                        InTrash { key: "{gone:?}", issue, what: part.phrase.to_string(), gone }
+                                        TrashedPart { key: "{gone:?}", issue, what: part.phrase.to_string(), gone }
                                     }
                                 }
                             }
@@ -204,7 +207,7 @@ pub fn Trail(
 
 /// `what` tells apart two things that one line names.
 #[component]
-fn InTrash(issue: IssueId, what: String, gone: Gone) -> Element {
+fn TrashedPart(issue: IssueId, what: String, gone: Gone) -> Element {
     let workspace: Workspace = use_context();
     let mut open = use_signal(|| false);
     let text = use_resource(move || {
@@ -216,7 +219,7 @@ fn InTrash(issue: IssueId, what: String, gone: Gone) -> Element {
             let read = workspace.read(asked?).await;
             Some(
                 read.map(|comment| comment.body)
-                    .map_err(|error| error.to_string()),
+                    .map_err(|error| format!("Could not load the comment: {error}")),
             )
         }
     });

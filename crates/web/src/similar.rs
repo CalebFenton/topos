@@ -4,8 +4,8 @@
 use dioxus::prelude::*;
 use topos_api::{IssueId, Ref, RelationType, SearchQuery, SearchResult, SimilarQuery};
 
+use crate::commands::{Commands, OpenDialog};
 use crate::issue_link::IssueItem;
-use crate::overlay::{Above, Commands};
 use crate::search::{Hit, excerpt, searchable, use_asked};
 use crate::session::Workspace;
 
@@ -70,8 +70,7 @@ pub fn SimilarIssues(issue: IssueId) -> Element {
         };
         let call = SearchResult::similar(&Ref::from(issue.to_string()), &query);
         let found = workspace.read(call).await;
-        // An offer that nobody asked for: without an answer there is none.
-        found.map_or_default(|page| page.items)
+        found.map(|page| page.items)
     });
     // Follows the replica, so an issue leaves as soon as it gets a tie or goes to the trash.
     let hits = use_memo(move || {
@@ -89,9 +88,15 @@ pub fn SimilarIssues(issue: IssueId) -> Element {
                     .issue(hit.issue)
                     .is_some_and(|row| row.parent_id != Some(issue))
         };
-        let hits = answer.iter().flatten().map(Hit::from);
+        let found = answer.as_ref().and_then(|answer| answer.as_ref().ok());
+        let hits = found.into_iter().flatten().map(Hit::from);
         hits.filter(is_untied).take(SHOWN).collect::<Vec<_>>()
     });
+    if let Some(Err(error)) = &*answer.read() {
+        return rsx! {
+            p { class: "failure", role: "alert", "Could not look for similar issues: {error}" }
+        };
+    }
     if hits.read().is_empty() {
         return rsx! {};
     }
@@ -120,7 +125,7 @@ pub fn SimilarIssues(issue: IssueId) -> Element {
                         button {
                             class: "quiet",
                             title: "Merge this issue into that one",
-                            onclick: move |_| commands.show(Above::Merge { issue, into: other }),
+                            onclick: move |_| commands.show(OpenDialog::Merge { issue, into: other }),
                             "Merge…"
                         }
                     }

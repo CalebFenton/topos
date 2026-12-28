@@ -2,25 +2,25 @@ use std::rc::Rc;
 
 use dioxus::html::geometry::{ClientPoint, PixelsVector2D};
 use dioxus::prelude::*;
-use topos_api::replica::{Group, Link as Connected, Replica, Row};
+use topos_api::replica::{Group, Link as Connected, Row};
 use topos_api::{IssueId, IssueRow, Label, Layout, Sort};
 
-use crate::drag::Held;
+use crate::commands::Commands;
+use crate::drag::{CLICK, Held};
+use crate::format::date;
 use crate::icons::{Avatar, Dot, Nobody, PriorityIcon, StatusIcon, priority_name};
+use crate::issue_fields::{Field, labels};
 use crate::issue_list::{Screen, cell, element};
-use crate::options::{Preferences, Switch};
-use crate::picker::Field;
 use crate::platform;
+use crate::preferences::{Preferences, Switch};
 use crate::route::Route;
 use crate::search::why;
-use crate::text_matches;
-use crate::written::date;
 
 #[component]
 pub fn Rows(screen: Screen) -> Element {
     let replica = screen.workspace.replica;
-    let browse = screen.browse.read();
-    let list = browse.list();
+    let cursor = screen.cursor.read();
+    let list = cursor.list();
     screen.use_drag();
     rsx! {
         main {
@@ -28,7 +28,7 @@ pub fn Rows(screen: Screen) -> Element {
             onpointermove: move |event| screen.pointed(&event),
             onpointerup: move |_| screen.drop_here(),
             Pane { screen, pane: 0, label: "Issues" }
-            if let Some(group) = browse.group_above() {
+            if let Some(group) = cursor.group_above() {
                 div { class: "above",
                     Heading { group: group.clone() }
                 }
@@ -69,13 +69,13 @@ pub fn rows_id(pane: usize) -> String {
 
 #[component]
 pub fn Pane(screen: Screen, pane: usize, label: String) -> Element {
-    let mut browse = screen.browse;
+    let mut cursor = screen.cursor;
     let mut scroller = use_signal(|| None::<Rc<MountedData>>);
     // Runs in `use_effect` after DOM updates so container height does not clamp `scrollTop`.
     use_effect(use_reactive!(|pane| {
-        let browse = browse.read();
+        let cursor = cursor.read();
         if let Some(scroller) = scroller()
-            && let Some(top) = browse.take_scroll(pane)
+            && let Some(top) = cursor.take_scroll(pane)
         {
             let to = PixelsVector2D::new(0.0, top);
             spawn(async move {
@@ -84,7 +84,7 @@ pub fn Pane(screen: Screen, pane: usize, label: String) -> Element {
         }
     }));
 
-    let shown = browse.read();
+    let shown = cursor.read();
     let list = shown.list();
     let listing = &list.listing;
     let window = shown.window(pane);
@@ -104,18 +104,18 @@ pub fn Pane(screen: Screen, pane: usize, label: String) -> Element {
             "aria-rowcount": all.len(),
             "aria-activedescendant": shown.current().map(element),
             onmounted: move |event| {
-                browse.peek().resume(pane);
+                cursor.peek().resume(pane);
                 scroller.set(Some(event.data()));
             },
             onresize: move |event| {
                 if let Ok(size) = event.get_content_box_size() {
-                    browse.write().resized(size.height);
+                    cursor.write().resized(size.height);
                 }
             },
             onscroll: move |event| {
-                if browse.peek().scrolled(pane, event.scroll_top()) {
+                if cursor.peek().scrolled(pane, event.scroll_top()) {
                     // Only marks the signal as changed; `scrolled` recorded the place.
-                    drop(browse.write());
+                    drop(cursor.write());
                 }
             },
             div {
@@ -152,21 +152,18 @@ pub fn Pane(screen: Screen, pane: usize, label: String) -> Element {
     }
 }
 
-/// Pointer travel in px that makes a press a drag, as in `drag.rs`.
-const CLICK: f64 = 5.0;
-
 impl Screen {
     /// A plain click opens the issue; `from` is where the press began.
     pub fn clicked(self, issue: IssueId, event: &MouseEvent, from: Option<ClientPoint>) {
-        let mut browse = self.browse;
+        let mut cursor = self.cursor;
         let modifiers = event.modifiers();
         if modifiers.intersects(Modifiers::CONTROL | Modifiers::META) {
-            browse.write().toggle(issue);
+            cursor.write().toggle(issue);
         } else if modifiers.contains(Modifiers::SHIFT) {
-            browse.write().extend_to(issue);
+            cursor.write().extend_to(issue);
             return;
         }
-        browse.write().go_to(issue);
+        cursor.write().go_to(issue);
         let at = event.client_coordinates();
         let dragged = from.is_some_and(|from| (at - from).length() > CLICK);
         // The link in the title prevents the default because it has navigated.
@@ -186,7 +183,8 @@ fn Cell(
     title: String,
     children: Element,
 ) -> Element {
-    let mut browse = screen.browse;
+    let commands: Commands = use_context();
+    let mut cursor = screen.cursor;
     rsx! {
         button {
             id: cell(issue, field),
@@ -195,8 +193,8 @@ fn Cell(
             title,
             onclick: move |event| {
                 event.stop_propagation();
-                browse.write().go_to(issue);
-                screen.ask(field, Some(issue));
+                cursor.write().go_to(issue);
+                commands.ask(field, Some(issue));
             },
             {children}
         }
@@ -207,8 +205,8 @@ fn Cell(
 fn Heading(group: Group) -> Element {
     rsx! {
         div { class: "heading", role: "row",
-            if !text_matches::is(&group) {
-                StatusIcon { category: group.category, color: group.color }
+            if let Some((category, color)) = group.status {
+                StatusIcon { category, color }
             }
             h2 { "{group.name}" }
             span { class: "count", "{grouped(group.count)}" }
@@ -230,9 +228,9 @@ fn IssueLine(
     let preferences: Signal<Preferences> = use_context();
     let mut pointer = use_signal(|| None);
     let mut pressed = use_signal(|| None::<ClientPoint>);
-    let mut browse = screen.browse;
+    let mut cursor = screen.cursor;
     let replica = screen.workspace.replica.read();
-    // Race window before `IssueList`'s effect removes a deleted or trashed row from `Browse`.
+    // Race window before `IssueList`'s effect removes a deleted or trashed row from `ListCursor`.
     let Some(row) = replica.issue(issue) else {
         return rsx! {};
     };
@@ -258,7 +256,7 @@ fn IssueLine(
                 let before = pointer.replace(Some(now));
                 let moved = before.is_some_and(|before| before != now);
                 if moved && !current && preferences.peek().is_on(Switch::PointerMoves) {
-                    browse.write().go_to(issue);
+                    cursor.write().go_to(issue);
                 }
             },
             input {
@@ -269,7 +267,7 @@ fn IssueLine(
                 checked: selected,
                 onclick: move |event| {
                     event.stop_propagation();
-                    browse.write().toggle(issue);
+                    cursor.write().toggle(issue);
                 },
             }
             Cell {
@@ -294,8 +292,8 @@ fn IssueLine(
                     }
                 }
             }
-            Titled { to: screen.route_to(row), title: row.title.clone(), why }
-            Labels { screen, issue, labels: labels(&replica, row) }
+            TitleCell { to: screen.route_to(row), title: row.title.clone(), why }
+            Labels { screen, issue, labels: labels(row, replica.names()).cloned().collect::<Vec<_>>() }
             Cell {
                 screen,
                 issue,
@@ -317,7 +315,7 @@ fn IssueLine(
 }
 
 #[component]
-fn Titled(to: Route, title: String, why: Option<String>) -> Element {
+fn TitleCell(to: Route, title: String, why: Option<String>) -> Element {
     rsx! {
         span { class: "title", role: "gridcell",
             // Disable native link dragging so it does not hijack pointer row drag.
@@ -327,12 +325,6 @@ fn Titled(to: Route, title: String, why: Option<String>) -> Element {
             }
         }
     }
-}
-
-fn labels(replica: &Replica, row: &IssueRow) -> Vec<Label> {
-    let all = replica.names().labels.iter();
-    let mine = all.filter(|label| row.parts.label_ids.contains(&label.id));
-    mine.cloned().collect()
 }
 
 #[component]

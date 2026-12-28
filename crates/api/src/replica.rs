@@ -2,7 +2,7 @@
 //! `cargo test`.
 
 mod address;
-mod ask;
+mod api;
 mod edit;
 mod inbox;
 mod list;
@@ -12,8 +12,9 @@ mod undo;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, VecDeque};
+use std::ops::Range;
 
-use crate::filter::{Clock, Scope};
+use crate::filter::{Clock, Scope, Term};
 use crate::{
     Favorite, FieldViolation, Filter, IssueId, IssuePatch, IssueRow, Names, Ref, SyncRows, UserId,
 };
@@ -21,15 +22,15 @@ use rustc_hash::FxHashMap;
 use uuid::Uuid;
 
 pub use address::Address;
-pub use ask::{ask, read};
-pub use edit::{Edit, What, send};
-pub use inbox::Told;
+pub use api::{Api, RequestError, value_of};
+pub use edit::{Edit, EditKind, Write, send};
+pub use inbox::InboxItem;
 pub use list::{Group, List, Listing, Row};
 pub use rows::Rows;
 pub use sync::{Link, follow};
 pub use undo::Undone;
 
-use edit::Seen;
+use edit::RowsView;
 use undo::{Act, Changed};
 
 #[derive(Clone, Debug, Default)]
@@ -45,7 +46,11 @@ pub struct Replica {
 
 #[derive(Clone, Debug)]
 struct Pending {
-    edit: Edit,
+    key: Uuid,
+    issues: Vec<IssueId>,
+    /// What it shows before the server answers. `None` for a write that shows only once the
+    /// stream brings it, such as a new relation.
+    edit: Option<Edit>,
     /// Sync seq of the saved write. Kept in `pending` until the stream reaches
     /// it so stale values do not flash back.
     saved_at: Option<i64>,
@@ -97,16 +102,16 @@ impl Replica {
                 self.reached(seq);
             }
             Event::Saved { key, seq } => {
-                if let Some(pending) = self.pending.iter_mut().find(|p| p.edit.key == key) {
+                if let Some(pending) = self.pending.iter_mut().find(|p| p.key == key) {
                     pending.saved_at = Some(seq);
                 }
                 self.reached(self.seq);
             }
             Event::Refused { key, detail } => {
-                if let Some(at) = self.pending.iter().position(|p| p.edit.key == key)
+                if let Some(at) = self.pending.iter().position(|p| p.key == key)
                     && let Some(refused) = self.pending.remove(at)
                 {
-                    let issues = refused.edit.issues;
+                    let issues = refused.issues;
                     self.refusals.push(Refusal { issues, detail });
                 }
                 self.redo();
@@ -136,16 +141,16 @@ impl Replica {
         let before: Vec<_> = before.cloned().collect();
         let places = self.places(patch, &before);
         let issues: Vec<_> = before.iter().map(|row| row.id).collect();
-        let open = edit::is_open(&issues, patch, self.seen());
-        let whole = Edit::new(issues, What::Change(Box::new(patch.clone())));
-        let after = whole.rows(self.seen());
+        let open = edit::is_open(&issues, patch, self.view());
+        let whole = Edit::new(issues, EditKind::Change(Box::new(patch.clone())));
+        let after = whole.rows(self.view());
         let touched = before.iter().zip(&after);
         let touched = touched.filter(|(before, after)| open || before != after);
         let touched: Vec<_> = touched.map(|(before, _)| before.id).collect();
         let mut patch = patch.clone();
         let mut edits = Vec::new();
         for issues in touched.chunks(edit::BATCH) {
-            let part = Edit::new(issues.to_vec(), What::Change(Box::new(patch.clone())));
+            let part = Edit::new(issues.to_vec(), EditKind::Change(Box::new(patch.clone())));
             self.push(&part);
             edits.push(part);
             // Chain `rankAfter` onto the previous chunk's last issue so chunks stay in order.
@@ -167,17 +172,29 @@ impl Replica {
     pub fn trash(&mut self, issues: &[IssueId]) -> Vec<Edit> {
         let here = issues.iter().filter(|issue| self.issue(**issue).is_some());
         let here: Vec<_> = here.copied().collect();
-        let edits = self.each(&here, &What::Trash);
+        let edits = self.each(&here, &EditKind::Trash);
         if !here.is_empty() {
             self.remember(Act::Trashed(here));
         }
         edits
     }
 
-    fn each(&mut self, issues: &[IssueId], what: &What) -> Vec<Edit> {
+    /// Keeps a write that has no edit until it is final. Send it under the key returned.
+    pub fn await_write(&mut self, issues: Vec<IssueId>) -> Uuid {
+        let key = Uuid::now_v7();
+        self.pending.push_back(Pending {
+            key,
+            issues,
+            edit: None,
+            saved_at: None,
+        });
+        key
+    }
+
+    fn each(&mut self, issues: &[IssueId], kind: &EditKind) -> Vec<Edit> {
         let edits = issues
             .iter()
-            .map(|issue| Edit::new(vec![*issue], what.clone()));
+            .map(|issue| Edit::new(vec![*issue], kind.clone()));
         let edits: Vec<_> = edits.collect();
         for edit in &edits {
             self.push(edit);
@@ -185,19 +202,21 @@ impl Replica {
         edits
     }
 
-    const fn seen(&self) -> Seen<'_> {
-        Seen {
+    const fn view(&self) -> RowsView<'_> {
+        RowsView {
             confirmed: &self.confirmed,
             edited: &self.edited,
         }
     }
 
     fn push(&mut self, edit: &Edit) {
-        let rows = edit.rows(self.seen());
+        let rows = edit.rows(self.view());
         self.edited
             .extend(rows.into_iter().map(|row| (row.id, row)));
         self.pending.push_back(Pending {
-            edit: edit.clone(),
+            key: edit.key,
+            issues: edit.issues.clone(),
+            edit: Some(edit.clone()),
             saved_at: None,
         });
     }
@@ -211,8 +230,8 @@ impl Replica {
 
     fn redo(&mut self) {
         self.edited.clear();
-        for Pending { edit, .. } in &self.pending {
-            let rows = edit.rows(Seen {
+        for edit in self.pending.iter().filter_map(|p| p.edit.as_ref()) {
+            let rows = edit.rows(RowsView {
                 confirmed: &self.confirmed,
                 edited: &self.edited,
             });
@@ -300,12 +319,24 @@ impl Replica {
     }
 
     pub fn filter(&self, text: &str, clock: Clock<'_>) -> Result<Filter, Vec<FieldViolation>> {
-        let scope = Scope {
+        self.in_scope(clock, |scope| Filter::parse(text, scope))
+    }
+
+    /// As [`Filter::parse_terms`].
+    pub fn filter_terms(
+        &self,
+        text: &str,
+        clock: Clock<'_>,
+    ) -> Result<Vec<(Term, Range<usize>)>, Vec<FieldViolation>> {
+        self.in_scope(clock, |scope| Filter::parse_terms(text, scope))
+    }
+
+    fn in_scope<T>(&self, clock: Clock<'_>, read: impl FnOnce(&Scope<'_>) -> T) -> T {
+        read(&Scope {
             names: self.names(),
             issue: &|issue| self.confirmed.named(issue),
             clock,
-        };
-        Filter::parse(text, &scope)
+        })
     }
 
     /// Returns `TEAM-…` when `number == 0` (pending server assignment after a team move).
@@ -322,9 +353,10 @@ impl Replica {
         &self.link
     }
 
-    pub fn unsaved(&self) -> impl Iterator<Item = &Edit> {
+    /// The keys of the writes that wait for an answer, oldest first.
+    pub fn unsaved(&self) -> impl Iterator<Item = Uuid> {
         let unsaved = self.pending.iter().filter(|p| p.saved_at.is_none());
-        unsaved.map(|p| &p.edit)
+        unsaved.map(|p| p.key)
     }
 
     pub fn refusals(&self) -> &[Refusal] {

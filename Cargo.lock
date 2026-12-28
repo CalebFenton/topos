@@ -4922,7 +4922,6 @@ dependencies = [
  "dioxus-ssr",
  "futures-channel",
  "futures-timer",
- "futures-util",
  "jiff 0.2.46",
  "js-sys",
  "pulldown-cmark",

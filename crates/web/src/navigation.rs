@@ -1,28 +1,32 @@
 use dioxus::prelude::*;
 use topos_api::replica::{Address, Listing};
-use topos_api::{Names, Ref};
+use topos_api::{Names, ProjectId, Ref};
 
+use crate::filter_presets::{FilterTerms, ListScope, STAGES};
 use crate::keys::Command;
-use crate::lists::{STAGES, Whose, stages};
+use crate::platform;
 use crate::route::Route;
 use crate::session::Workspace;
 use crate::settings::pages;
 
 pub fn leads_to(command: Command, workspace: Workspace) -> Option<Route> {
     let slug = workspace.slug();
-    let list = |whose: &Whose| Route::issues(workspace.slug(), &whose.first());
+    let list = |scope: ListScope| {
+        let replica = workspace.replica.peek();
+        Route::issues(workspace.slug(), &scope.first(replica.names()))
+    };
     Some(match command {
         Command::Inbox => Route::Inbox { workspace: slug },
-        Command::MyIssues => list(&Whose::Mine),
-        Command::FromAgents => list(&Whose::Agents),
-        Command::AllTeams => list(&Whose::Everyone),
+        Command::MyIssues => list(ListScope::Mine),
+        Command::FromAgents => list(ListScope::Agents),
+        Command::AllTeams => list(ListScope::Everyone),
         Command::Active => stage(0, workspace),
         Command::Backlog => stage(1, workspace),
         Command::AllIssues => stage(2, workspace),
         Command::Projects => Route::Projects { workspace: slug },
         Command::Project => Route::ProjectPage {
             workspace: slug,
-            project: project(workspace)?,
+            project: project(workspace)?.to_string(),
         },
         Command::TrashPage => Route::Trash { workspace: slug },
         Command::Settings => Route::Teams { workspace: slug },
@@ -30,13 +34,15 @@ pub fn leads_to(command: Command, workspace: Workspace) -> Option<Route> {
     })
 }
 
+/// The list that the page shows or belongs to, on another stage.
 fn stage(place: usize, workspace: Workspace) -> Route {
     let replica = workspace.replica.peek();
     let names = replica.names();
     match router().current() {
-        Route::Issues { address, .. } => {
+        Route::Issues { address, .. } if address.view.is_none() => {
             let listing = address.listing(names);
-            let stages = stages(&listing.filter, false).filter(|_| address.view.is_none());
+            let terms = FilterTerms::read(&replica, &listing.filter, platform::clock());
+            let stages = terms.and_then(|terms| terms.stages(false));
             if let Some(stage) = stages.and_then(|stages| stages.into_iter().nth(place)) {
                 let filter = stage.filter;
                 let address = Address::of(Listing { filter, ..listing });
@@ -46,8 +52,8 @@ fn stage(place: usize, workspace: Workspace) -> Route {
         }
         Route::ProjectPage { project, .. } => {
             if let Ok(project) = names.project(&Ref::from(project)) {
-                let whose = Whose::Project(project.name.clone());
-                return Route::issues(workspace.slug(), &whose.stage(place));
+                let filter = ListScope::Project(project.id).stage(place, names);
+                return Route::issues(workspace.slug(), &filter);
             }
         }
         _ => {}
@@ -55,20 +61,23 @@ fn stage(place: usize, workspace: Workspace) -> Route {
     Route::issues(workspace.slug(), STAGES[place].1)
 }
 
-fn project(workspace: Workspace) -> Option<String> {
+/// The project of the list or the issue on the page.
+fn project(workspace: Workspace) -> Option<ProjectId> {
     let replica = workspace.replica.peek();
-    let names = replica.names();
-    let project = match router().current() {
-        Route::Issues { address, .. } => match Whose::of(&address.listing(names).filter) {
-            Whose::Project(name) => names.project(&name.into()).ok()?.id,
-            _ => return None,
-        },
-        Route::IssuePage { issue, .. } => replica.issue_by_key(&issue.into())?.project_id?,
-        _ => return None,
-    };
-    Some(project.to_string())
+    match router().current() {
+        Route::Issues { address, .. } => {
+            let filter = address.listing(replica.names()).filter;
+            match FilterTerms::read(&replica, &filter, platform::clock())?.scope() {
+                ListScope::Project(id) => Some(id),
+                _ => None,
+            }
+        }
+        Route::IssuePage { issue, .. } => replica.issue_by_key(&issue.into())?.project_id,
+        _ => None,
+    }
 }
 
+/// A page that a person finds by its name.
 pub struct Named {
     pub name: String,
     pub what: String,
@@ -83,8 +92,7 @@ pub fn named(names: &Names) -> Vec<Named> {
         route,
     };
     let teams = names.teams.iter().map(|team| {
-        let whose = Whose::Team(team.key.clone());
-        let route = Route::issues(slug(), &whose.first());
+        let route = Route::issues(slug(), &ListScope::Team(team.id).first(names));
         place(&team.name, &format!("Team {}", team.key), route)
     });
     let views = names.views.iter().map(|view| {

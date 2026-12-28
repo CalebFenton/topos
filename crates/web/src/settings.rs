@@ -3,11 +3,11 @@ use jiff::Timestamp;
 use topos_api::{Account, Role};
 
 use crate::account::SignOutButton;
+use crate::commands::use_commands;
 use crate::icons::{Glyph, Icon};
 use crate::keys::Place;
-use crate::options::PreferencesPage;
-use crate::overlay::use_commands;
 use crate::platform;
+use crate::preferences::PreferencesPage;
 use crate::route::Route;
 use crate::session::{Connection, Workspace};
 use crate::shell::{Main, MenuButton};

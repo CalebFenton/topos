@@ -1,9 +1,9 @@
 use dioxus::prelude::*;
 use topos_api::{Followers as Following, Issue, IssueId, MarkRead, Ref};
 
-use crate::details::Details;
+use crate::format::When;
+use crate::issue_details::Details;
 use crate::session::Workspace;
-use crate::written::When;
 
 impl Workspace {
     pub fn toggle_read_mark(self, issue: IssueId, version: i32) {

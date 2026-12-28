@@ -3,7 +3,7 @@ use std::mem;
 use crate::{IssueId, IssuePatch, IssueRow, NotificationsPatch, SubIssues, View};
 use serde_json::{Map, Value};
 
-use super::{Edit, Replica, What};
+use super::{Edit, EditKind, Replica};
 
 const PLACE: &str = "rankAfter";
 
@@ -15,7 +15,7 @@ pub(crate) enum Act {
     Trashed(Vec<IssueId>),
     DeletedView(View),
     /// Inverse patch to restore prior read state.
-    MarkedTold(NotificationsPatch),
+    MarkedRead(NotificationsPatch),
 }
 
 #[derive(Clone, Debug)]
@@ -34,7 +34,7 @@ pub enum Undone {
         kept: usize,
     },
     View(View),
-    Told(NotificationsPatch),
+    Notifications(NotificationsPatch),
 }
 
 impl Replica {
@@ -101,10 +101,10 @@ impl Replica {
     pub fn undo(&mut self) -> Option<Undone> {
         let changes = match self.acts.pop_back()? {
             Act::DeletedView(view) => return Some(Undone::View(view)),
-            Act::MarkedTold(back) => return Some(Undone::Told(back)),
+            Act::MarkedRead(back) => return Some(Undone::Notifications(back)),
             Act::Trashed(issues) => {
                 return Some(Undone::Edits {
-                    edits: self.each(&issues, &What::Restore),
+                    edits: self.each(&issues, &EditKind::Restore),
                     issues,
                     kept: 0,
                 });
@@ -145,8 +145,8 @@ impl Replica {
         self.remember(Act::DeletedView(view));
     }
 
-    pub fn marks_told(&mut self, mark: &NotificationsPatch) {
-        self.remember(Act::MarkedTold(NotificationsPatch {
+    pub fn marks_read(&mut self, mark: &NotificationsPatch) {
+        self.remember(Act::MarkedRead(NotificationsPatch {
             read: !mark.read,
             ..mark.clone()
         }));
