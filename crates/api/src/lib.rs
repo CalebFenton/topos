@@ -29,6 +29,7 @@ pub mod replica;
 mod search;
 mod sync;
 mod team;
+mod telemetry;
 mod text;
 mod token;
 mod user;
@@ -82,6 +83,11 @@ pub use search::{MatchedIn, SearchPage, SearchQuery, SearchResult, SimilarQuery}
 pub use sync::{SyncEvent, SyncPage, SyncPageQuery, SyncRows, SyncStreamQuery};
 pub use team::{
     Category, NewStatus, NewTeam, Position, Status, StatusDelete, StatusPatch, Team, TeamPatch,
+};
+pub use telemetry::{
+    AutosaveOutcome, ClientEvent, ClientEventKind, ClientSurface, CommandTrigger,
+    ConflictResolution, DraftOutcome, LinkTelemetry, SimilarAction, TOPOS_CLIENT_COMMAND,
+    TOPOS_CLIENT_SESSION, TOPOS_CLIENT_SURFACE, TelemetryBatch,
 };
 pub use text::{Email, FileName, Name, TeamKey, Title, Username};
 pub use token::{NewToken, Token, TokenKind};
