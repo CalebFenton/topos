@@ -3,12 +3,13 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
+use sqlx::PgPool;
 use tokio::task::JoinSet;
 use topos_api::{Method, Problem};
 
+use crate::acme::field;
 use crate::github::{GitHub, tell_at_random};
 use crate::inbox::mark_what_is_read;
-use crate::lifecycle;
 use crate::parts::link_to;
 use crate::world::{Agent, Browser, Server, randomly};
 
@@ -188,7 +189,7 @@ pub async fn write_at_random(agent: &Agent, seed: u64, count: u32) {
                 agent.patch(&label, renamed).await
             }
             14 => agent.delete(&label).await,
-            16..=25 => lifecycle::write_one(agent, &issue, &mut random).await,
+            16..=25 => write_one(agent, &issue, &mut random).await,
             choice @ 26.. => plan_at_random(agent, &issue, choice, &mut random).await,
             0..=2 => {
                 let team = ["ENG", "OPS"][random(2)];
@@ -246,6 +247,62 @@ async fn move_people(server: &Server, admin: &Browser, count: u32) {
     }
 }
 
+/// Batches, moves, merges, the trash and descriptions.
+async fn write_one(
+    agent: &Agent,
+    issue: &str,
+    random: &mut impl FnMut(usize) -> usize,
+) -> Result<Value, Problem> {
+    match random(12) {
+        0 => {
+            let new = json!({ "issues": [
+                { "ref": "a", "team": "ENG", "title": "above", "estimate": random(9) },
+                { "team": "OPS", "title": "under", "parent": "ref:a" },
+            ] });
+            let path = "/issues/batch";
+            agent.request(Method::Post, path, new).await
+        }
+        1 | 2 => agent.delete(issue).await,
+        3 | 10 => {
+            // Query trashed issues directly so restores actually hit trashed rows.
+            let trashed = agent.get("/issues?filter=trashed:yes").await;
+            let trashed = field(&trashed, "key");
+            let Some(key) = trashed.get(random(trashed.len().max(1))) else {
+                return Ok(Value::Null);
+            };
+            let path = format!("/issues/{key}/restore");
+            agent.request(Method::Post, &path, Value::Null).await
+        }
+        4 | 5 => {
+            let other = if issue.contains("ENG") { "OPS" } else { "ENG" };
+            let to = json!({ "team": other });
+            agent.patch(issue, to).await
+        }
+        6 => {
+            agent
+                .patch(issue, json!({ "parent": some_key(random) }))
+                .await
+        }
+        7 => {
+            let [one, two, three] = [(); 3].map(|()| some_key(random));
+            let ranked = json!({ "issues": [one, two], "set": { "rankAfter": three } });
+            agent.patch("/issues/batch", ranked).await
+        }
+        8 | 9 => {
+            let path = format!("{issue}/merge");
+            let into = json!({ "into": some_key(random) });
+            agent.request(Method::Post, &path, into).await
+        }
+        _ => {
+            let read = agent.request(Method::Get, issue, Value::Null).await;
+            let version = read.map_or(Value::Null, |issue| issue["descriptionVersion"].clone());
+            let text =
+                json!({ "description": random(1000).to_string(), "descriptionVersion": version });
+            agent.patch(issue, text).await
+        }
+    }
+}
+
 /// Starts agents, GitHub and an admin, who all write to acme at once.
 pub async fn write_from_every_side(
     server: &Arc<Server>,
@@ -270,4 +327,20 @@ pub fn are_done(writers: &mut JoinSet<()>) -> bool {
         done.unwrap();
     }
     writers.is_empty()
+}
+
+/// Whether the random writes did each of the rare things at least once.
+pub async fn assert_all_happened(owner: &PgPool) {
+    let counts: Vec<(String, i64)> = sqlx::query_as(
+        "select object || ' ' || op, count(*) from changes where op in ('trash', 'restore') group by 1
+         union all select 'move', count(*) from changes
+           where object = 'issue' and op = 'update' and changed -> 'team' is not null
+         union all select 'merge', count(*) from comments
+           where body like '% was merged into this issue.%'",
+    )
+    .fetch_all(owner)
+    .await
+    .unwrap();
+    assert_eq!(counts.len(), 6, "{counts:?}");
+    assert!(counts.iter().all(|(_, count)| *count > 0), "{counts:?}");
 }

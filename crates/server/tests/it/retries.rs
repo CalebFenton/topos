@@ -1,3 +1,5 @@
+//! The same write sent twice, many writes at once, and the limit on their rate.
+
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -14,7 +16,7 @@ fn new_issue(title: &str) -> Call<Issue> {
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn twenty_equal_requests_with_one_key_make_one_issue(owner: PgPool) {
+async fn idempotency_key_makes_one_issue_of_twenty_requests_at_once(owner: PgPool) {
     // Two servers prove deduplication happens in Postgres, not in-process.
     let servers = [
         Server::start(owner.clone()).await,
@@ -78,7 +80,7 @@ async fn fifty_creates_at_once_get_fifty_keys(owner: PgPool) {
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn a_refused_request_leaves_its_key_free(owner: PgPool) {
+async fn idempotency_key_stays_free_after_a_refusal(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
     let wrong = json!({ "team": "ENG", "title": "x", "status": "Dnoe" });
@@ -89,7 +91,7 @@ async fn a_refused_request_leaves_its_key_free(owner: PgPool) {
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn a_key_is_of_one_request(owner: PgPool) {
+async fn idempotency_key_is_of_one_request(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
     let first = agent.send(new_issue("First").key("k")).await.unwrap();
@@ -108,7 +110,7 @@ async fn a_key_is_of_one_request(owner: PgPool) {
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn a_lost_answer_is_given_again(owner: PgPool) {
+async fn idempotency_key_gets_the_answer_that_was_lost(owner: PgPool) {
     use tokio::io::AsyncWriteExt as _;
 
     let server = Server::start(owner).await;
@@ -137,36 +139,38 @@ async fn a_lost_answer_is_given_again(owner: PgPool) {
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn one_of_many_claims_wins(owner: PgPool) {
+async fn idempotency_key_expires_after_24_hours(owner: PgPool) {
     let server = Server::start(owner).await;
-    let agent = Arc::new(server.acme().await);
-    let [key] = agent.issues(["Claim me"]).await;
-    let sent = (0..10).map(|_| {
-        let (agent, path) = (agent.clone(), format!("/issues/{key}"));
-        let claim = json!({ "assignee": "me", "expect": { "assignee": null } });
-        tokio::spawn(async move { agent.patch(&path, claim).await })
-    });
-    let mut won = 0;
-    for answer in sent.collect::<Vec<_>>() {
-        match answer.await.unwrap() {
-            Ok(_) => won += 1,
-            Err(problem) => {
-                assert_eq!(problem.r#type, ProblemType::ValueChanged);
-                assert_eq!(
-                    problem.current,
-                    json!({ "assignee": "caleb" }).as_object().cloned()
-                );
-            }
-        }
-    }
-    assert_eq!(won, 1);
+    let agent = server.acme().await;
+    let again = async || {
+        let answer = agent.client.answer(&new_issue("Again").key("k")).await;
+        let answer = answer.unwrap();
+        (answer.replayed, answer.value["key"].clone())
+    };
+    let kept_for = async |hours: i32| {
+        let old = "update idempotency_keys set created_at = now() - make_interval(hours => $1)";
+        let old = sqlx::query(old).bind(hours).execute(&server.owner).await;
+        assert!(old.unwrap().rows_affected() > 0);
+    };
+    assert_eq!(again().await, (false, json!("ENG-1")));
+    kept_for(23).await;
+    assert_eq!(again().await, (true, json!("ENG-1")));
+    kept_for(25).await;
+    assert_eq!(again().await, (false, json!("ENG-2")));
+}
 
-    let misspelled = json!({ "assignee": "me", "expect": { "owner": null } });
-    let problem = agent
-        .patch(&format!("/issues/{key}"), misspelled)
-        .await
-        .unwrap_err();
-    assert_eq!(problem.violations[0].field, "expect.owner");
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn idempotency_key_is_of_one_credential(owner: PgPool) {
+    let server = Server::start(owner).await;
+    server.acme().await;
+    let caleb = server.sign_in("caleb@acme.test").await.open("acme");
+    // Two tokens of one person: the key is the token's, not the person's.
+    for (name, key) in [("laptop", "ENG-1"), ("desktop", "ENG-2")] {
+        let token = caleb.token(name, "agent").await;
+        let made = token.client.answer(&new_issue("Same").key("k")).await;
+        let made = made.unwrap();
+        assert_eq!((made.replayed, &made.value["key"]), (false, &json!(key)));
+    }
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]

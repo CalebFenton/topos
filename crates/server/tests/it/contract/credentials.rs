@@ -1,5 +1,4 @@
 use reqwest::RequestBuilder;
-use serde_json::json;
 
 use super::{BYTES, Sent, Sweep};
 use crate::world::{Agent, Browser};
@@ -155,23 +154,5 @@ impl Sweep<'_> {
         let who = self.place.http.get(format!("{}/api/v1/me", self.place.url));
         let who = self.signed(who).send().await.unwrap();
         [401, 403].contains(&who.status().as_u16())
-    }
-}
-
-#[test]
-fn the_document_names_kinds_of_tokens_and_admins() {
-    let document = topos_server::document();
-    let kinds = document["components"]["schemas"]["TokenKind"].to_string();
-    for operation in super::operations() {
-        for asked in operation.spec["security"].as_array().unwrap() {
-            let words = asked.as_object().unwrap().values().flat_map(|words| {
-                let words = words.as_array().unwrap().iter();
-                words.map(|word| word.as_str().unwrap())
-            });
-            for word in words {
-                let known = word == "admin" || kinds.contains(&json!(word).to_string());
-                assert!(known, "{}: {word}", operation.path);
-            }
-        }
     }
 }

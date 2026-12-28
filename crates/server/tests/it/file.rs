@@ -7,7 +7,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use topos_api::{File, FileId, Method, Problem, ProblemType, SyncEvent};
 use topos_server::{Limits, StorageLimits};
 
-use crate::lifecycle::a_month_later;
+use crate::acme::a_month_later;
 use crate::world::{self, Agent, Browser, Server};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nand what follows";
@@ -94,17 +94,53 @@ async fn nothing_that_a_file_says_of_itself_makes_it_run(owner: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn a_file_over_the_limit_and_a_cut_one_leave_nothing(owner: PgPool) {
+/// With limits in bytes for one file and for all files of a workspace.
+async fn with_storage(owner: PgPool, per_file: u64, per_workspace: u64) -> (Server, Agent) {
     let storage = StorageLimits {
-        per_file: 1000,
-        per_workspace: u64::MAX,
+        per_file,
+        per_workspace,
     };
-    let server = Server::with(owner, Limits::default(), storage).await;
+    let many = 1_000_000.try_into().unwrap();
+    let limits = Limits {
+        per_second: many,
+        burst: many,
+        sign_ins: many,
+    };
+    let server = Server::with(owner, limits, storage).await;
     let agent = server.acme().await;
+    (server, agent)
+}
+
+/// The start of an upload as it goes over the wire.
+async fn begin_upload(server: &Server, agent: &Agent, length: &str) -> tokio::net::TcpStream {
+    let host = server.url.replace("http://", "");
+    let head = format!(
+        "POST /api/v1/files?name=a.log HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {}\r\n\
+         Content-Type: application/octet-stream\r\nConnection: close\r\n{length}\r\n\r\n",
+        agent.token
+    );
+    let mut connection = tokio::net::TcpStream::connect(host).await.unwrap();
+    connection.write_all(head.as_bytes()).await.unwrap();
+    connection
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_file_up_to_the_limit_is_kept_and_a_larger_one_is_not(owner: PgPool) {
+    let (server, agent) = with_storage(owner, 1000, u64::MAX).await;
     let problem = agent.upload("a.log", &[b'x'; 1001]).await.unwrap_err();
     assert_eq!(problem.r#type, ProblemType::TooLarge);
     assert!(problem.detail.contains("1000"), "{}", problem.detail);
+    assert_eq!(server.files.all().len(), 0);
+    let whole = agent.upload("a.log", &[b'x'; 1000]).await.unwrap();
+    assert_eq!(whole.size, 1000);
+    let empty = agent.upload("empty.log", b"").await.unwrap();
+    assert_eq!(read(&server, &agent, empty.id).await.2, b"");
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_file_name_is_no_path(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let agent = server.acme().await;
     for name in ["../a", "a\\b", "a\nb", " ", &"x".repeat(256)] {
         let mut call = File::upload("x".try_into().unwrap(), Vec::new());
         call.path = format!("/files?name={}", topos_api::percent_encoded(name));
@@ -112,18 +148,14 @@ async fn a_file_over_the_limit_and_a_cut_one_leave_nothing(owner: PgPool) {
         assert_eq!(refused.violations[0].field, "name", "{name}");
     }
     assert!(!server.files.0.join("a").exists());
+}
 
-    let head = |length: &str| {
-        let (token, url) = (&agent.token, server.url.replace("http://", ""));
-        format!(
-            "POST /api/v1/files?name=a.log HTTP/1.1\r\nHost: {url}\r\nAuthorization: Bearer {token}\
-             \r\nContent-Type: application/octet-stream\r\nConnection: close\r\n{length}\r\n\r\n"
-        )
-    };
-    let connect = || tokio::net::TcpStream::connect(server.url.replace("http://", ""));
-    let mut chunked = connect().await.unwrap();
-    let body = head("Transfer-Encoding: chunked") + "3\r\nabc\r\n0\r\n\r\n";
-    chunked.write_all(body.as_bytes()).await.unwrap();
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn an_upload_says_its_length_and_sends_bytes(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let agent = server.acme().await;
+    let mut chunked = begin_upload(&server, &agent, "Transfer-Encoding: chunked").await;
+    chunked.write_all(b"3\r\nabc\r\n0\r\n\r\n").await.unwrap();
     let mut answer = String::new();
     chunked.read_to_string(&mut answer).await.unwrap();
     assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
@@ -132,19 +164,17 @@ async fn a_file_over_the_limit_and_a_cut_one_leave_nothing(owner: PgPool) {
     let typed = typed.bearer_auth(&agent.token);
     let typed = typed.header("content-type", "text/html").body("x").send();
     assert_eq!(typed.await.unwrap().status(), 415);
+}
 
-    let mut cut = connect().await.unwrap();
-    let half = head("Content-Length: 900") + &"x".repeat(500);
-    cut.write_all(half.as_bytes()).await.unwrap();
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn an_upload_that_is_cut_leaves_nothing(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let agent = server.acme().await;
+    let mut cut = begin_upload(&server, &agent, "Content-Length: 900").await;
+    cut.write_all(&[b'x'; 500]).await.unwrap();
     until(|| server.files.0.exists() && server.files.all().len() == 1).await;
     drop(cut);
     until(|| server.files.all().is_empty()).await;
-
-    let whole = agent.upload("a.log", &[b'x'; 1000]).await.unwrap();
-    assert_eq!(whole.size, 1000);
-    let empty = agent.upload("empty.log", b"").await.unwrap();
-    assert_eq!(read(&server, &agent, empty.id).await.2, b"");
-    assert_eq!(server.files.all().len(), 2);
 }
 
 async fn until(so: impl Fn() -> bool) {
@@ -158,7 +188,7 @@ async fn until(so: impl Fn() -> bool) {
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn an_upload_that_is_sent_again_makes_one_file(owner: PgPool) {
+async fn idempotency_key_makes_one_file_of_an_upload_that_is_sent_again(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
     let upload = |name: &str, bytes: &[u8]| {
@@ -182,37 +212,41 @@ async fn an_upload_that_is_sent_again_makes_one_file(owner: PgPool) {
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn the_files_of_a_workspace_have_a_limit_together(owner: PgPool) {
-    let storage = StorageLimits {
-        per_file: 10,
-        per_workspace: 10,
-    };
-    let many = 1_000_000.try_into().unwrap();
-    let limits = Limits {
-        per_second: many,
-        burst: many,
-        sign_ins: many,
-    };
-    let server = Server::with(owner, limits, storage).await;
-    let agent = server.acme().await;
+async fn file_quota_is_of_all_files_of_a_workspace(owner: PgPool) {
+    let (server, agent) = with_storage(owner, 10, 10).await;
     let other = server.workspace("other", "ann").await;
-    let six = || File::upload("six.log".try_into().unwrap(), b"6 byte".to_vec());
-    let first = agent.send(six().key("one")).await.unwrap();
+    agent.upload("six.log", b"6 byte").await.unwrap();
     let refused = agent.upload("five.log", b"12345").await.unwrap_err();
     assert_eq!(refused.r#type, ProblemType::TooLarge);
     assert!(refused.detail.contains("10 bytes"), "{}", refused.detail);
-    assert_eq!(agent.send(six().key("one")).await.unwrap(), first);
     assert_eq!(server.files.all().len(), 1);
     other.upload("ten.log", b"0123456789").await.unwrap();
+}
 
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn file_quota_does_not_stop_the_answer_to_an_upload_that_is_sent_again(owner: PgPool) {
+    let (_server, agent) = with_storage(owner, 10, 10).await;
+    let six = || File::upload("six.log".try_into().unwrap(), b"6 byte".to_vec());
+    let first = agent.send(six().key("one")).await.unwrap();
+    assert_eq!(agent.send(six().key("one")).await.unwrap(), first);
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn file_quota_holds_for_uploads_at_once(owner: PgPool) {
+    let (_server, agent) = with_storage(owner, 10, 5).await;
     let two = || agent.upload("2", b"xx");
     let (a, b, c) = tokio::join!(two(), two(), two());
     let kept = [a, b, c].iter().filter(|answer| answer.is_ok()).count();
     assert_eq!(kept, 2);
+}
 
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn file_quota_counts_the_trash_until_it_is_erased(owner: PgPool) {
+    let (server, agent) = with_storage(owner, 10, 10).await;
+    let first = agent.upload("six.log", b"6 byte").await.unwrap();
     agent.delete(&format!("/files/{}", first.id)).await.unwrap();
     clean_up(&server).await;
-    assert!(agent.upload("five.log", b"12345").await.is_err());
+    assert!(agent.upload("six.log", b"6 byte").await.is_err());
     a_month_later(&server.owner).await;
     clean_up(&server).await;
     agent.upload("six.log", b"6 byte").await.unwrap();

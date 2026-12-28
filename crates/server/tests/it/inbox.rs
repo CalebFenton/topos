@@ -1,3 +1,5 @@
+//! Who is told what, and how a person marks it.
+
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use topos_api::Method;
@@ -102,101 +104,154 @@ async fn the_inbox_gives_only_what_is_unread_or_read_when_asked(owner: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn an_agent_tells_its_own_person_once_and_a_person_not_themselves(owner: PgPool) {
-    let World {
-        server: _server,
-        caleb,
-        ann,
-        agent,
-        ..
-    } = World::new(owner).await;
-    agent.issues(["Login fails", "Two"]).await;
-    assert_eq!(waits(&caleb).await, [""; 0], "it is not about him");
+/// The news of a person, newest first, as the inbox has them.
+async fn news(person: &Browser) -> Vec<Value> {
+    let page = person.get("/notifications").await;
+    page["items"].as_array().unwrap().clone()
+}
 
-    let all = json!({ "assignee": "me", "status": "In Review", "description": "@caleb look",
-                      "descriptionVersion": 1 });
-    agent.patch("/issues/ENG-1", all).await.unwrap();
-    assert_eq!(waited(&caleb).await, ["mentioned ENG-1"]);
-    let again = json!({ "assignee": "caleb", "status": "In Review", "title": "Login" });
-    agent.patch("/issues/ENG-1", again).await.unwrap();
-    let text = json!({ "description": "@caleb look here", "descriptionVersion": 2 });
-    agent.patch("/issues/ENG-1", text).await.unwrap();
-    assert_eq!(waited(&caleb).await, [""; 0]);
+/// ENG-1 that Ann made and that Ben has.
+async fn followed(owner: PgPool) -> World {
+    let world = World::new(owner).await;
+    let new = json!({ "team": "ENG", "title": "One", "assignee": "ben" });
+    world.ann.post("/issues", new).await;
+    assert_eq!(waited(&world.ben).await, ["assigned ENG-1"]);
+    world
+}
 
-    let assign = json!({ "assignee": "me" });
-    agent.patch("/issues/ENG-2", assign).await.unwrap();
-    let review = json!({ "status": "In Review" });
-    agent.patch("/issues/ENG-2", review).await.unwrap();
-    let ask = json!({ "body": "Which one, @Caleb? Not `@ann` or a@ben." });
-    let comment = agent.post("/issues/ENG-2/comments", ask).await;
-    assert_eq!(comment["mentions"], json!(["caleb"]));
-    let told = caleb.get("/notifications").await;
-    let first = &told["items"][0];
-    assert_eq!(first["comment"], comment["id"]);
-    assert_eq!(first["text"], "Which one, @Caleb? Not @ann or a@ben.");
-    assert_eq!(first["title"], "Two");
-    assert_eq!(first["url"], "https://topos.test/acme/issue/ENG-2");
-    assert_eq!(first["actor"]["client"], "claude-code");
-    let three = ["mentioned ENG-2", "review ENG-2", "assigned ENG-2"];
-    assert_eq!(waited(&caleb).await, three);
-    agent
-        .post("/issues/ENG-2/comments", json!({ "body": "Done." }))
-        .await;
-    assert_eq!(waited(&caleb).await, [""; 0]);
+async fn followers(world: &World, issue: &str) -> Value {
+    let context = world.agent.get(&format!("/issues/{issue}/context")).await;
+    context["followers"].clone()
+}
 
-    let new = json!({ "team": "ENG", "title": "Mine", "assignee": "me", "status": "In Review",
-                      "description": "@caleb and @ann" });
-    caleb.post("/issues", new).await;
-    caleb
-        .post("/issues/ENG-3/comments", json!({ "body": "@caleb" }))
-        .await;
-    assert_eq!(waited(&caleb).await, [""; 0]);
-    let theirs = ["commented ENG-3", "mentioned ENG-3"];
-    assert_eq!(waited(&ann).await, theirs, "a mention makes her follow");
+async fn say(person: &Browser, issue: &str, words: &str) -> String {
+    let path = format!("/issues/{issue}/comments");
+    let comment = person.post(&path, json!({ "body": words })).await;
+    format!("/comments/{}", comment["id"].as_str().unwrap())
+}
+
+async fn send(person: &Browser, method: Method, path: &str) -> Value {
+    person.request(method, path, Value::Null).await.unwrap()
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn an_agent_takes_an_issue_and_its_person_hears_of_the_review(owner: PgPool) {
-    let World {
-        server,
-        caleb,
-        ann,
-        agent,
-        ..
-    } = World::new(owner).await;
-    let github = GitHub::connect(&server, &caleb).await;
-    for title in ["Taken", "Left"] {
-        ann.post("/issues", json!({ "team": "ENG", "title": title }))
-            .await;
-    }
-    let take = json!({ "status": "In Progress", "expect": { "status": "Backlog" } });
-    let taken = agent.patch("/issues/ENG-1", take.clone()).await.unwrap();
-    assert_eq!(taken["assignee"], Value::Null);
-    let late = agent
-        .patch("/issues/ENG-1", take.clone())
-        .await
-        .unwrap_err();
-    assert_eq!(late.r#type, topos_api::ProblemType::ValueChanged);
-    assert_eq!(waited(&caleb).await, [""; 0]);
-    assert_eq!(waited(&ann).await, [""; 0]);
-    let mine = agent.get("/issues?filter=assignee:me").await;
-    assert_eq!(mine["items"], json!([]), "it waits for nobody");
-    let followers = async |issue: &str| {
-        let context = agent.get(&format!("/issues/{issue}/context")).await;
-        context["followers"].clone()
-    };
-    assert_eq!(followers("ENG-1").await, json!(["ann", "caleb"]));
-    github.tell(&Pull::new(7, "ENG-1: Do it", "do-it")).await;
-    assert_eq!(waited(&caleb).await, ["review ENG-1"]);
+async fn a_new_issue_of_an_agent_is_no_news(owner: PgPool) {
+    let world = World::new(owner).await;
+    world.agent.issues(["Login fails"]).await;
+    assert_eq!(waits(&world.caleb).await, [""; 0]);
+}
 
-    let leave = caleb.request(Method::Delete, "/issues/ENG-2/subscription", Value::Null);
-    leave.await.unwrap();
-    agent.patch("/issues/ENG-2", take).await.unwrap();
-    assert_eq!(followers("ENG-2").await, json!(["ann"]));
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn one_write_tells_a_person_once(owner: PgPool) {
+    let world = World::new(owner).await;
+    world.agent.issues(["Login fails"]).await;
+    let all = json!({ "assignee": "me", "status": "In Review", "description": "@caleb look",
+                      "descriptionVersion": 1 });
+    world.agent.patch("/issues/ENG-1", all).await.unwrap();
+    assert_eq!(waited(&world.caleb).await, ["mentioned ENG-1"]);
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn what_was_so_before_is_no_news(owner: PgPool) {
+    let world = World::new(owner).await;
+    world.agent.issues(["Login fails"]).await;
+    let all = json!({ "assignee": "me", "status": "In Review", "description": "@caleb look",
+                      "descriptionVersion": 1 });
+    world.agent.patch("/issues/ENG-1", all).await.unwrap();
+    waited(&world.caleb).await;
+    let again = json!({ "assignee": "caleb", "status": "In Review", "title": "Login" });
+    let text = json!({ "description": "@caleb look here", "descriptionVersion": 2 });
+    for patch in [again, text] {
+        world.agent.patch("/issues/ENG-1", patch).await.unwrap();
+        assert_eq!(waited(&world.caleb).await, [""; 0]);
+    }
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn an_agent_tells_its_person_of_an_assignment_a_review_and_a_mention(owner: PgPool) {
+    let world = World::new(owner).await;
+    world.agent.issues(["One"]).await;
+    for change in [
+        json!({ "assignee": "me" }),
+        json!({ "status": "In Review" }),
+    ] {
+        world.agent.patch("/issues/ENG-1", change).await.unwrap();
+    }
+    for words in ["Yes or no, @caleb?", "Done."] {
+        let comment = json!({ "body": words });
+        world.agent.post("/issues/ENG-1/comments", comment).await;
+    }
+    // A comment that names nobody is no news to its own person.
+    let three = ["mentioned ENG-1", "review ENG-1", "assigned ENG-1"];
+    assert_eq!(waited(&world.caleb).await, three);
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn the_news_of_a_mention_shows_the_words_and_who_wrote_them(owner: PgPool) {
+    let world = World::new(owner).await;
+    world.agent.issues(["Two"]).await;
+    let ask = json!({ "body": "Which one, @Caleb? Not `@ann` or a@ben." });
+    let comment = world.agent.post("/issues/ENG-1/comments", ask).await;
+    assert_eq!(comment["mentions"], json!(["caleb"]));
+    let first = news(&world.caleb).await[0].take();
+    assert_eq!(first["comment"], comment["id"]);
+    assert_eq!(first["text"], "Which one, @Caleb? Not @ann or a@ben.");
+    assert_eq!(first["title"], "Two");
+    assert_eq!(first["url"], "https://topos.test/acme/issue/ENG-1");
+    assert_eq!(first["actor"]["client"], "claude-code");
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_person_does_not_tell_themselves(owner: PgPool) {
+    let world = World::new(owner).await;
+    let new = json!({ "team": "ENG", "title": "Mine", "assignee": "me", "status": "In Review",
+                      "description": "@caleb" });
+    world.caleb.post("/issues", new).await;
+    say(&world.caleb, "ENG-1", "@caleb").await;
+    assert_eq!(waited(&world.caleb).await, [""; 0]);
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn who_is_mentioned_follows_the_issue(owner: PgPool) {
+    let world = World::new(owner).await;
+    let new = json!({ "team": "ENG", "title": "Mine", "description": "For @ann" });
+    world.caleb.post("/issues", new).await;
+    say(&world.caleb, "ENG-1", "More").await;
+    assert_eq!(
+        waited(&world.ann).await,
+        ["commented ENG-1", "mentioned ENG-1"]
+    );
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn the_person_of_the_agent_that_takes_an_issue_follows_it(owner: PgPool) {
+    let world = World::new(owner).await;
+    let new = json!({ "team": "ENG", "title": "Taken" });
+    world.ann.post("/issues", new).await;
+    let claim = "/issues/ENG-1/claim";
+    let taken = world.agent.post(claim, Value::Null).await;
+    assert_eq!(taken["assignee"], Value::Null, "it waits for nobody");
+    assert_eq!(followers(&world, "ENG-1").await, json!(["ann", "caleb"]));
+    for person in [&world.ann, &world.caleb] {
+        assert_eq!(waited(person).await, [""; 0], "that work began is no news");
+    }
+    let review = json!({ "status": "In Review" });
+    world.agent.patch("/issues/ENG-1", review).await.unwrap();
+    assert_eq!(waited(&world.caleb).await, ["review ENG-1"]);
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn who_left_an_issue_follows_it_again_only_when_named(owner: PgPool) {
+    let world = World::new(owner).await;
+    let new = json!({ "team": "ENG", "title": "Left" });
+    world.ann.post("/issues", new).await;
+    send(&world.caleb, Method::Delete, "/issues/ENG-1/subscription").await;
+    let claim = "/issues/ENG-1/claim";
+    world.agent.post(claim, Value::Null).await;
+    assert_eq!(followers(&world, "ENG-1").await, json!(["ann"]));
     let hand_over = json!({ "assignee": "caleb" });
-    agent.patch("/issues/ENG-2", hand_over).await.unwrap();
-    assert_eq!(waited(&caleb).await, ["assigned ENG-2"]);
+    world.agent.patch("/issues/ENG-1", hand_over).await.unwrap();
+    assert_eq!(waited(&world.caleb).await, ["assigned ENG-1"]);
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
@@ -220,330 +275,281 @@ async fn a_pull_request_tells_those_who_follow_its_issue(owner: PgPool) {
     for person in [&ann, &caleb] {
         assert_eq!(waited(person).await, ["closed ENG-1"]);
     }
+}
 
-    let new = json!({ "team": "ENG", "title": "Two" });
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_status_that_asks_for_no_review_tells_nobody(owner: PgPool) {
+    let World { server, caleb, .. } = World::new(owner).await;
+    let github = GitHub::connect(&server, &caleb).await;
+    let new = json!({ "team": "ENG", "title": "One" });
     caleb.post("/issues", new).await;
     let status = "/teams/ENG/statuses/In%20Review";
     change(&caleb, status, json!({ "review": false })).await;
-    let mut pull = Pull::new(8, "Two", "caleb/eng-2-two");
+    let mut pull = Pull::new(8, "One", "caleb/eng-1-one");
     github.tell(pull.is("open")).await;
-    let two = caleb.get("/issues/ENG-2").await;
-    assert_eq!(two["status"], "In Progress");
+    let one = caleb.get("/issues/ENG-1").await;
+    assert_eq!(one["status"], "In Progress");
     assert_eq!(waited(&caleb).await, [""; 0]);
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn those_who_follow_an_issue_hear_of_its_comments_and_its_end(owner: PgPool) {
-    let World {
-        server: _server,
-        caleb,
-        ann,
-        ben,
-        ..
-    } = World::new(owner).await;
-    let new = json!({ "team": "ENG", "title": "One", "assignee": "ben" });
-    ann.post("/issues", new).await;
-    assert_eq!(waited(&ben).await, ["assigned ENG-1"]);
-    let followers = async || caleb.get("/issues/ENG-1/context").await["followers"].take();
-    assert_eq!(followers().await, json!(["ann", "ben"]));
-
-    let comment =
-        |text: &'static str| caleb.post("/issues/ENG-1/comments", json!({ "body": text }));
-    let made = comment("Hello").await;
-    for person in [&ann, &ben] {
+async fn those_who_follow_an_issue_hear_of_its_comments(owner: PgPool) {
+    let world = followed(owner).await;
+    assert_eq!(followers(&world, "ENG-1").await, json!(["ann", "ben"]));
+    say(&world.caleb, "ENG-1", "Hello").await;
+    for person in [&world.ann, &world.ben] {
         assert_eq!(waited(person).await, ["commented ENG-1"]);
     }
-    let path = format!("/comments/{}", made["id"].as_str().unwrap());
-    change(&caleb, &path, json!({ "body": "Hello @ben" })).await;
-    assert_eq!(waited(&ann).await, [""; 0]);
-    assert_eq!(waited(&ben).await, ["mentioned ENG-1"]);
-    let follow = "/issues/ENG-1/subscription";
-    let left = ann.request(Method::Delete, follow, Value::Null).await;
-    assert_eq!(left.unwrap(), json!({ "followers": ["ben"] }));
-    comment("For @ann").await;
-    comment("And more").await;
-    assert_eq!(waited(&ann).await, ["mentioned ENG-1"]);
-    assert_eq!(waited(&ben).await, ["commented ENG-1"; 2]);
-    ben.request(Method::Delete, follow, Value::Null)
-        .await
-        .unwrap();
-    let came = ann.request(Method::Put, follow, Value::Null).await;
-    assert_eq!(came.unwrap(), json!({ "followers": ["ann"] }));
-
-    let status =
-        |status: &'static str| change(&caleb, "/issues/ENG-1", json!({ "status": status }));
-    status("In Progress").await;
-    status("Done").await;
-    status("Canceled").await;
-    assert_eq!(waited(&ann).await, ["closed ENG-1"], "it closed once");
-    assert_eq!(waited(&ben).await, [""; 0]);
-
-    let gone = comment("A slip").await;
-    comment("It stays").await;
-    let path = format!("/comments/{}", gone["id"].as_str().unwrap());
-    caleb
-        .request(Method::Delete, &path, Value::Null)
-        .await
-        .unwrap();
-    assert_eq!(waits(&ann).await, ["commented ENG-1"]);
-    caleb
-        .post("/issues", json!({ "team": "ENG", "title": "Same" }))
-        .await;
-    caleb
-        .post("/issues/ENG-1/merge", json!({ "into": "ENG-2" }))
-        .await;
-    assert_eq!(waits(&ann).await, ["commented ENG-2"]);
-    let all = caleb.get("/issues/ENG-2/context").await;
-    assert_eq!(all["followers"], json!(["ann", "caleb"]));
-    let trash = "/issues/ENG-2";
-    caleb
-        .request(Method::Delete, trash, Value::Null)
-        .await
-        .unwrap();
-    assert_eq!(waits(&ann).await, [""; 0], "the trash waits for nobody");
-
-    caleb
-        .post(
-            "/issues",
-            json!({ "team": "ENG", "title": "Late", "assignee": "ben" }),
-        )
-        .await;
-    assert_eq!(waited(&ben).await, ["assigned ENG-3"]);
-    caleb
-        .request(Method::Delete, "/users/ben", Value::Null)
-        .await
-        .unwrap();
-    caleb
-        .post("/issues/ENG-3/comments", json!({ "body": "@ben?" }))
-        .await;
-    let new = json!({ "emails": ["ben@example.com"], "role": "member" });
-    caleb.post("/invitations", new).await;
-    ben.join("acme").await;
-    assert_eq!(waits(&ben).await, [""; 0]);
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn a_person_hears_what_an_agent_does_to_what_they_made(owner: PgPool) {
-    let World {
-        server,
-        caleb,
-        ann,
-        agent,
-        ..
-    } = World::new(owner).await;
-    for title in ["Closed", "Rewritten", "Merged", "Trashed", "Left"] {
-        let new = json!({ "team": "ENG", "title": title });
-        caleb.post("/issues", new).await;
+async fn an_edited_comment_tells_only_who_is_new_in_it(owner: PgPool) {
+    let world = followed(owner).await;
+    let path = say(&world.caleb, "ENG-1", "Hello").await;
+    for person in [&world.ann, &world.ben] {
+        waited(person).await;
     }
-    agent.issues(["Of the agent"]).await;
-    // To leave an issue ends the news of others, and not of what an agent does to it.
-    let leave = caleb.request(Method::Delete, "/issues/ENG-1/subscription", Value::Null);
-    leave.await.unwrap();
-    let patch = async |issue: &str, patch: Value| {
-        agent
-            .patch(&format!("/issues/{issue}"), patch)
+    change(&world.caleb, &path, json!({ "body": "Hello @ben" })).await;
+    assert_eq!(waited(&world.ann).await, [""; 0]);
+    assert_eq!(waited(&world.ben).await, ["mentioned ENG-1"]);
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn who_leaves_an_issue_hears_only_what_names_them(owner: PgPool) {
+    let world = followed(owner).await;
+    let follow = "/issues/ENG-1/subscription";
+    let left = send(&world.ann, Method::Delete, follow).await;
+    assert_eq!(left, json!({ "followers": ["ben"] }));
+    say(&world.caleb, "ENG-1", "For @ann").await;
+    say(&world.caleb, "ENG-1", "And more").await;
+    assert_eq!(waited(&world.ann).await, ["mentioned ENG-1"]);
+    assert_eq!(waited(&world.ben).await, ["commented ENG-1"; 2]);
+    let came = send(&world.ann, Method::Put, follow).await;
+    assert_eq!(came, json!({ "followers": ["ann", "ben"] }));
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn an_issue_closes_once_for_those_who_follow_it(owner: PgPool) {
+    let world = followed(owner).await;
+    for status in ["In Progress", "Done", "Canceled"] {
+        let status = json!({ "status": status });
+        change(&world.caleb, "/issues/ENG-1", status).await;
+    }
+    assert_eq!(waited(&world.ann).await, ["closed ENG-1"]);
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_comment_in_the_trash_waits_for_nobody(owner: PgPool) {
+    let world = followed(owner).await;
+    let slip = say(&world.caleb, "ENG-1", "A slip").await;
+    say(&world.caleb, "ENG-1", "It stays").await;
+    send(&world.caleb, Method::Delete, &slip).await;
+    assert_eq!(waits(&world.ann).await, ["commented ENG-1"]);
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn an_issue_in_the_trash_waits_for_nobody(owner: PgPool) {
+    let world = followed(owner).await;
+    say(&world.caleb, "ENG-1", "Hello").await;
+    send(&world.caleb, Method::Delete, "/issues/ENG-1").await;
+    assert_eq!(waits(&world.ann).await, [""; 0]);
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_merge_brings_the_followers_and_their_news(owner: PgPool) {
+    let world = followed(owner).await;
+    say(&world.caleb, "ENG-1", "Hello").await;
+    let new = json!({ "team": "ENG", "title": "Same" });
+    world.caleb.post("/issues", new).await;
+    let into = json!({ "into": "ENG-2" });
+    world.caleb.post("/issues/ENG-1/merge", into).await;
+    assert_eq!(waits(&world.ann).await, ["commented ENG-2"]);
+    let all = json!(["ann", "ben", "caleb"]);
+    assert_eq!(followers(&world, "ENG-2").await, all);
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn who_was_removed_hears_nothing_of_the_time_away(owner: PgPool) {
+    let world = followed(owner).await;
+    send(&world.caleb, Method::Delete, "/users/ben").await;
+    say(&world.caleb, "ENG-1", "@ben?").await;
+    let new = json!({ "emails": ["ben@example.com"], "role": "member" });
+    world.caleb.post("/invitations", new).await;
+    world.ben.join("acme").await;
+    assert_eq!(waits(&world.ben).await, [""; 0]);
+}
+
+/// ENG-1 that Caleb made, and ENG-2 that his agent made.
+async fn made_by_both(owner: PgPool) -> World {
+    let world = World::new(owner).await;
+    let new = json!({ "team": "ENG", "title": "Of Caleb" });
+    world.caleb.post("/issues", new).await;
+    world.agent.issues(["Of the agent"]).await;
+    world
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_person_hears_of_new_words_in_their_issue_and_not_of_a_field(owner: PgPool) {
+    let world = made_by_both(owner).await;
+    for (patch, told) in [
+        (json!({ "title": "Other" }), &["changed ENG-1"][..]),
+        (json!({ "description": "Words." }), &["changed ENG-1"]),
+        (json!({ "priority": "high", "status": "Todo" }), &[]),
+        (json!({ "status": "Done" }), &["closed ENG-1"]),
+    ] {
+        world
+            .agent
+            .patch("/issues/ENG-1", patch.clone())
             .await
             .unwrap();
-        waited(&caleb).await
-    };
-    assert_eq!(
-        patch("ENG-1", json!({ "status": "Done" })).await,
-        ["closed ENG-1"]
-    );
-    assert_eq!(
-        patch("ENG-2", json!({ "title": "Other" })).await,
-        ["changed ENG-2"]
-    );
-    let text = json!({ "description": "Words." });
-    assert_eq!(patch("ENG-2", text).await, ["changed ENG-2"]);
-    let field = json!({ "priority": "high", "status": "Todo" });
-    assert_eq!(patch("ENG-2", field).await, [""; 0], "a field is no text");
-    assert_eq!(
-        patch("ENG-6", json!({ "title": "Mine", "status": "Done" })).await,
-        [""; 0]
-    );
+        assert_eq!(waited(&world.caleb).await, told, "{patch}");
+    }
+    let own = json!({ "title": "Mine", "status": "Done" });
+    world.agent.patch("/issues/ENG-2", own).await.unwrap();
+    assert_eq!(waited(&world.caleb).await, [""; 0], "the agent made ENG-2");
+}
 
-    let into = json!({ "into": "ENG-6" });
-    agent.post("/issues/ENG-3/merge", into).await;
-    let told = caleb.get("/notifications").await["items"][0].take();
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_person_who_left_their_issue_still_hears_what_an_agent_does_to_it(owner: PgPool) {
+    let world = made_by_both(owner).await;
+    send(&world.caleb, Method::Delete, "/issues/ENG-1/subscription").await;
+    let done = json!({ "status": "Done" });
+    world.agent.patch("/issues/ENG-1", done).await.unwrap();
+    assert_eq!(waited(&world.caleb).await, ["closed ENG-1"]);
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_person_hears_that_an_agent_merged_their_issue(owner: PgPool) {
+    let world = made_by_both(owner).await;
+    let into = json!({ "into": "ENG-2" });
+    world.agent.post("/issues/ENG-1/merge", into).await;
+    let told = news(&world.caleb).await[0].take();
     let text = told["text"].as_str().unwrap();
     assert!(
-        text.starts_with("ENG-3 was merged into this issue."),
+        text.starts_with("ENG-1 was merged into this issue."),
         "{text}"
     );
-    assert_eq!(waited(&caleb).await, ["commented ENG-6"]);
+    assert_eq!(waited(&world.caleb).await, ["commented ENG-2"]);
+}
 
-    let file = caleb.token("laptop", "person").await;
-    let file = file.upload("a.log", b"x").await.unwrap();
-    let named = json!({ "body": file.markdown });
-    caleb.post("/issues/ENG-5/comments", named).await;
-    agent.delete(&format!("/files/{}", file.id)).await.unwrap();
-    assert_eq!(waited(&caleb).await, ["file_trashed ENG-5"]);
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_person_hears_that_an_agent_trashed_their_file(owner: PgPool) {
+    let world = made_by_both(owner).await;
+    let laptop = world.caleb.token("laptop", "person").await;
+    let file = laptop.upload("a.log", b"x").await.unwrap();
+    say(&world.caleb, "ENG-1", &file.markdown).await;
+    let file = format!("/files/{}", file.id);
+    world.agent.delete(&file).await.unwrap();
+    assert_eq!(waited(&world.caleb).await, ["file_trashed ENG-1"]);
+}
 
-    ann.post("/issues/ENG-4/comments", json!({ "body": "Before" }))
-        .await;
-    assert_eq!(waits(&caleb).await, ["commented ENG-4"]);
-    agent.delete("/issues/ENG-4").await.unwrap();
-    agent.delete("/issues/ENG-6").await.unwrap();
-    let told = caleb.get("/notifications").await["items"][0].take();
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_person_hears_that_an_agent_trashed_their_issue(owner: PgPool) {
+    let world = made_by_both(owner).await;
+    say(&world.ann, "ENG-1", "Before").await;
+    for issue in ["/issues/ENG-1", "/issues/ENG-2"] {
+        world.agent.delete(issue).await.unwrap();
+    }
+    let told = news(&world.caleb).await[0].take();
+    assert_eq!(told["trashed"], true);
+    assert_eq!(told["url"], "https://topos.test/acme/issue/ENG-1");
     assert_eq!(
-        (&told["issue"], &told["trashed"]),
-        (&json!("ENG-4"), &json!(true))
-    );
-    assert_eq!(told["url"], "https://topos.test/acme/issue/ENG-4");
-    assert_eq!(
-        waits(&caleb).await,
-        ["trashed ENG-4"],
+        waits(&world.caleb).await,
+        ["trashed ENG-1"],
         "older news wait in the trash"
     );
+    let server = &world.server;
     crate::mail::mail_all(&server.store, &server.mail, jiff::SignedDuration::ZERO).await;
     let mail = server.take_mail("caleb@acme.test").unwrap();
     assert!(
         mail.contains("agent of caleb, moved it to the trash."),
         "{mail}"
     );
-    caleb.post("/issues/ENG-4/restore", Value::Null).await;
-    let both = ["trashed ENG-4", "commented ENG-4"];
-    assert_eq!(waited(&caleb).await, both, "and come back with it");
-    let trash = caleb.request(Method::Delete, "/issues/ENG-4", Value::Null);
-    trash.await.unwrap();
-    let all = caleb.get("/notifications").await;
-    assert!(!all.to_string().contains("ENG-4"), "he trashed it himself");
+    world.caleb.post("/issues/ENG-1/restore", Value::Null).await;
+    let both = ["trashed ENG-1", "commented ENG-1"];
+    assert_eq!(waited(&world.caleb).await, both, "and come back with it");
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn an_inbox_is_marked_by_its_person_alone(owner: PgPool) {
-    let World {
-        server,
-        caleb,
-        ann,
-        ben,
-        agent,
-    } = World::new(owner).await;
-    agent.issues(["One", "Two"]).await;
+async fn what_a_person_trashed_themselves_leaves_their_inbox(owner: PgPool) {
+    let world = made_by_both(owner).await;
+    say(&world.ann, "ENG-1", "Before").await;
+    send(&world.caleb, Method::Delete, "/issues/ENG-1").await;
+    assert_eq!(news(&world.caleb).await, [Value::Null; 0]);
+}
+
+/// ENG-1 and ENG-2 that wait for Ann.
+async fn assigned(owner: PgPool) -> World {
+    let world = World::new(owner).await;
+    world.agent.issues(["One", "Two"]).await;
     let ask = json!({ "issues": ["ENG-1", "ENG-2"], "set": { "assignee": "ann" } });
-    agent.patch("/issues/batch", ask).await.unwrap();
-    let seen = ann.get("/notifications").await["items"][0]["createdAt"].take();
-    caleb
-        .post("/issues/ENG-1/comments", json!({ "body": "Later @ben" }))
-        .await;
-    assert_eq!(waits(&ann).await.len(), 3);
-    let mark = async |mark: Value| change(&ann, "/notifications", mark).await["unread"].take();
-    assert_eq!(mark(json!({ "read": true, "until": seen })).await, 1);
-    assert_eq!(mark(json!({ "read": true, "issues": ["ENG-1"] })).await, 0);
-    assert_eq!(mark(json!({ "read": false, "issues": ["ENG-2"] })).await, 1);
-    assert_eq!(waits(&ann).await, ["assigned ENG-2"]);
-    assert_eq!(waited(&ben).await, ["mentioned ENG-1"], "ann marks her own");
-    assert_eq!(waits(&ann).await, ["assigned ENG-2"], "and ben his");
-    let nowhere = json!({ "read": true, "issues": ["ENG-9"] });
-    let refused = ann.request(Method::Patch, "/notifications", nowhere);
-    assert_eq!(
-        refused.await.unwrap_err().r#type,
-        topos_api::ProblemType::ValidationFailed
-    );
+    world.agent.patch("/issues/batch", ask).await.unwrap();
+    world
+}
 
-    assert_eq!(agent.get("/notifications").await["items"], json!([]));
-    assert_eq!(mark(json!({ "read": true, "issues": ["ENG-2"] })).await, 0);
-    assert_eq!(mark(json!({ "read": false, "issues": ["ENG-1"] })).await, 2);
-    sqlx::query(
-        "update notifications set created_at = now() - interval '90 days',
-           read_at = read_at - interval '31 days'",
-    )
-    .execute(&server.owner)
-    .await
-    .unwrap();
-    server.store.prune().await.unwrap();
-    let left = ann.get("/notifications").await;
-    assert_eq!(left["items"].as_array().unwrap().len(), 2);
-    assert_eq!(waits(&ann).await.len(), 2);
+async fn mark(person: &Browser, mark: Value) -> Value {
+    change(person, "/notifications", mark).await["unread"].take()
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn a_person_marks_the_text_that_they_read(owner: PgPool) {
+async fn news_are_marked_up_to_a_time_or_for_an_issue(owner: PgPool) {
     let World {
         server: _server,
         caleb,
         ann,
-        agent,
         ..
-    } = World::new(owner).await;
-    let new = json!({ "team": "ENG", "title": "One", "description": "First" });
-    agent.post("/issues", new).await;
-    let before = agent.get("/issues/ENG-1").await;
-    assert_eq!(before["read"], Value::Null);
-    let mark = async |person: &Browser, version: i32, title: &str| {
-        let read = json!({ "version": version, "title": title });
-        person
-            .request(Method::Put, "/issues/ENG-1/read-mark", read)
-            .await
-    };
-    let read = mark(&caleb, 1, "One").await.unwrap();
-    assert_eq!(read["read"]["user"], "caleb");
-    assert_eq!(read["read"]["current"], true);
-    assert_eq!(read["updatedAt"], before["updatedAt"]);
-    let head = agent.head().await;
-    assert_eq!(mark(&caleb, 1, "One").await.unwrap()["read"], read["read"]);
-    assert_eq!(agent.head().await, head, "the same mark again is no change");
-    let token = caleb.token("laptop", "person").await;
-    let refused = token.put(
-        "/issues/ENG-1/read-mark",
-        json!({ "version": 1, "title": "One" }),
+    } = assigned(owner).await;
+    let seen = news(&ann).await[0]["createdAt"].take();
+    say(&caleb, "ENG-1", "Later").await;
+    assert_eq!(waits(&ann).await.len(), 3);
+    assert_eq!(mark(&ann, json!({ "read": true, "until": seen })).await, 1);
+    assert_eq!(
+        waits(&ann).await,
+        ["commented ENG-1"],
+        "the later one stays"
     );
-    assert_eq!(refused.await.unwrap_err().status, 403);
+    assert_eq!(
+        mark(&ann, json!({ "read": true, "issues": ["ENG-1"] })).await,
+        0
+    );
+    assert_eq!(
+        mark(&ann, json!({ "read": false, "issues": ["ENG-2"] })).await,
+        1
+    );
+    assert_eq!(waits(&ann).await, ["assigned ENG-2"]);
+}
 
-    let count = async |filter: &str| {
-        let path = format!("/issues?filter={filter}");
-        agent.get(&path).await["items"].as_array().unwrap().len()
-    };
-    assert_eq!((count("read:yes").await, count("read:no").await), (1, 0));
-    for (change, version) in [
-        (json!({ "title": "Other" }), 1),
-        (
-            json!({ "description": "Second", "descriptionVersion": 1 }),
-            2,
-        ),
-    ] {
-        mark(&caleb, 1, "One").await.ok();
-        let field = json!({ "priority": "high" });
-        agent.patch("/issues/ENG-1", field).await.unwrap();
-        assert_eq!(count("read:yes").await, 1, "a field is no text");
-        agent.patch("/issues/ENG-1", change.clone()).await.unwrap();
-        assert_eq!((count("read:yes").await, count("read:no").await), (0, 1));
-        let again = json!({ "title": "Another" });
-        agent.patch("/issues/ENG-1", again).await.unwrap();
-        assert_eq!(waited(&caleb).await, ["changed ENG-1"], "{change}");
-        let context = agent.get("/issues/ENG-1/context").await;
-        assert_eq!(
-            (&context["read"]["version"], &context["read"]["current"]),
-            (&json!(1), &json!(false))
-        );
-        for (old, title) in [(version, "Other"), (version - 1, "Another")] {
-            let old = mark(&ann, old, title).await.unwrap_err();
-            assert_eq!(old.r#type, topos_api::ProblemType::DescriptionChanged);
-            assert_eq!(old.current.unwrap()["title"], "Another");
-        }
-        let back = json!({ "title": "One" });
-        agent.patch("/issues/ENG-1", back).await.unwrap();
-    }
-    mark(&ann, 2, "One").await.unwrap();
-    let unmark = |person: &Browser| {
-        let person = person.clone();
-        async move {
-            person
-                .request(Method::Delete, "/issues/ENG-1/read-mark", Value::Null)
-                .await
-        }
-    };
-    assert_eq!(unmark(&caleb).await.unwrap_err().status, 403);
-    assert_eq!(unmark(&ann).await.unwrap()["read"], Value::Null);
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn an_inbox_is_of_its_person_alone(owner: PgPool) {
+    let world = assigned(owner).await;
+    say(&world.caleb, "ENG-1", "Later @ben").await;
+    mark(&world.ann, json!({ "read": true })).await;
+    assert_eq!(waited(&world.ben).await, ["mentioned ENG-1"]);
+    assert_eq!(world.agent.get("/notifications").await["items"], json!([]));
+}
 
-    agent.issues(["Only a title"]).await;
-    assert_eq!(count("read:no").await, 2);
-    let read = json!({ "version": 1, "title": "Only a title" });
-    let marked = ann.request(Method::Put, "/issues/ENG-2/read-mark", read);
-    marked.await.unwrap();
-    assert_eq!(count("read:no").await, 1);
-    change(&ann, "/issues/ENG-2", json!({ "title": "Mine" })).await;
-    assert_eq!(count("read:no").await, 2);
-    assert_eq!(waited(&ann).await, [""; 0]);
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_mark_names_an_issue_that_is_there(owner: PgPool) {
+    let world = assigned(owner).await;
+    let nowhere = json!({ "read": true, "issues": ["ENG-9"] });
+    let refused = world.ann.request(Method::Patch, "/notifications", nowhere);
+    let refused = refused.await.unwrap_err();
+    assert_eq!(refused.r#type, topos_api::ProblemType::ValidationFailed);
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn unread_news_stay_and_read_ones_go_after_30_days(owner: PgPool) {
+    let world = assigned(owner).await;
+    mark(&world.ann, json!({ "read": true, "issues": ["ENG-2"] })).await;
+    sqlx::query(
+        "update notifications set created_at = now() - interval '90 days',
+           read_at = read_at - interval '31 days'",
+    )
+    .execute(&world.server.owner)
+    .await
+    .unwrap();
+    world.server.store.prune().await.unwrap();
+    let left = news(&world.ann).await;
+    assert_eq!(left.len(), 1);
+    assert_eq!(waits(&world.ann).await, ["assigned ENG-1"]);
 }

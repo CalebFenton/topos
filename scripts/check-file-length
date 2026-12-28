@@ -8,7 +8,6 @@ limit=600
 
 declare -A ceilings
 while read -r lines path; do ceilings[$path]=$lines; done <<'END'
-804 crates/server/tests/it/lifecycle.rs
 1088 crates/web/assets/app.css
 1044 crates/web/assets/issue.css
 END

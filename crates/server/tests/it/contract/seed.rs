@@ -1,4 +1,7 @@
-use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
+
+use serde_json::{Value, json};
 
 use crate::world::{Agent, Browser};
 
@@ -46,7 +49,10 @@ pub async fn seed(
     let link = agent.post("/issues/ENG-1/links", link).await;
     let link = link["id"].as_str().unwrap().to_owned();
     let file = agent.upload("shot.png", b"\x89PNG\r\n\x1a\n").await;
-    [("file", file.unwrap().id.to_string()), ("link", link)]
+    let file = file.unwrap();
+    let shown = json!({ "body": file.markdown });
+    agent.post("/issues/ENG-1/comments", shown).await;
+    [("file", file.id.to_string()), ("link", link)]
 }
 
 async fn run_cycles(agent: &Agent, team: &str) {
@@ -61,62 +67,94 @@ async fn run_cycles(agent: &Agent, team: &str) {
         .unwrap();
 }
 
-pub async fn seed_foreign(agent: &Agent) -> Vec<String> {
+/// The names and ids of one object of every kind that a path can name.
+pub async fn seed_foreign(agent: &Agent, owner: &Browser) -> Vec<String> {
+    let mut made = BTreeMap::new();
+    for (kind, path, new) in [
+        ("label", "/labels", json!({ "name": "zebra label" })),
+        (
+            "team",
+            "/teams",
+            json!({ "key": "ZEBRA", "name": "zebra team" }),
+        ),
+        (
+            "status",
+            "/teams/ZEBRA/statuses",
+            json!({ "name": "zebra status", "category": "started" }),
+        ),
+        (
+            "issue",
+            "/issues",
+            json!({ "team": "ZEBRA", "title": "zebra issue" }),
+        ),
+        ("view", "/views", json!({ "name": "zebra view" })),
+        (
+            "project",
+            "/projects",
+            json!({ "name": "zebra project", "teams": ["ZEBRA"] }),
+        ),
+        (
+            "milestone",
+            "/projects/zebra%20project/milestones",
+            json!({ "name": "zebra milestone" }),
+        ),
+        (
+            "comment",
+            "/issues/ZEBRA-1/comments",
+            json!({ "body": "zebra text" }),
+        ),
+        (
+            "link",
+            "/issues/ZEBRA-1/links",
+            json!({ "url": "https://zebra.test/pull/1" }),
+        ),
+    ] {
+        made.insert(kind, agent.post(path, new).await);
+    }
     let file = agent.upload("zebra.log", b"zebra bytes").await.unwrap();
-    let created = [
-        json!(file),
-        agent
-            .post("/labels", json!({ "name": "zebra label" }))
-            .await,
-        agent
-            .post("/teams", json!({ "key": "ZEBRA", "name": "zebra team" }))
-            .await,
-        agent
-            .post(
-                "/teams/ZEBRA/statuses",
-                json!({ "name": "zebra status", "category": "started" }),
-            )
-            .await,
-        agent
-            .post(
-                "/issues",
-                json!({ "team": "ZEBRA", "title": "zebra issue" }),
-            )
-            .await,
-        agent.post("/views", json!({ "name": "zebra view" })).await,
-        agent.get("/users/me").await,
-        agent
-            .post(
-                "/projects",
-                json!({ "name": "zebra project", "teams": ["ZEBRA"] }),
-            )
-            .await,
-        agent
-            .post(
-                "/projects/zebra%20project/milestones",
-                json!({ "name": "zebra milestone" }),
-            )
-            .await,
-        agent
-            .post("/issues/ZEBRA-1/comments", json!({ "body": "zebra text" }))
-            .await,
-        agent
-            .post(
-                "/issues/ZEBRA-1/links",
-                json!({ "url": "https://zebra.test/pull/1" }),
-            )
-            .await,
-    ];
+    made.insert("file", json!(file));
+    made.insert("user", agent.get("/users/me").await);
+    made.insert("workspace", agent.get("/workspace").await);
+    let guest = json!({ "emails": ["zebra-guest@example.com"], "role": "member" });
+    let guest = owner.post("/invitations", guest).await["items"][0].take();
+    made.insert("invitation", guest);
+    // Its name is no secret, and tokens of other people have the same.
+    let token = agent.get("/tokens").await["items"][0]["id"].take();
+    made.insert("token", json!({ "id": token }));
     run_cycles(agent, "ZEBRA").await;
-    // Omit cycle number because every team with cycles shares numbers 1..N.
-    let cycle = agent.get("/teams/ZEBRA/cycles/active").await;
-    let mut handles = vec![cycle["id"].as_str().unwrap().to_owned()];
-    for object in &created {
-        let handle = ["key", "username", "name"]
-            .iter()
-            .find_map(|field| object[field].as_str());
-        handles.push(object["id"].as_str().unwrap().to_owned());
-        handles.extend(handle.map(str::to_owned));
+    // Every team with cycles has the numbers 1 to N.
+    let cycle = agent.get("/teams/ZEBRA/cycles/active").await["id"].take();
+    made.insert("cycle", json!({ "id": cycle }));
+    let kinds: BTreeSet<_> = made.keys().copied().collect();
+    assert_eq!(
+        kinds,
+        kinds_in_paths(),
+        "a kind of object has no foreign one"
+    );
+
+    let mut handles = Vec::new();
+    for object in made.values() {
+        let named = ["id", "key", "slug", "username", "email", "name"];
+        let named = named.iter().filter_map(|field| object[field].as_str());
+        // The id, and the first of its names, which is its handle.
+        handles.extend(named.take(2).map(str::to_owned));
     }
     handles
+}
+
+/// What the path parameters of the document name. A `version` is a number, and of a text.
+fn kinds_in_paths() -> BTreeSet<&'static str> {
+    static DOCUMENT: LazyLock<Value> = LazyLock::new(topos_server::document);
+    let parameters = DOCUMENT["components"]["parameters"].as_object().unwrap();
+    let handles = parameters.values().filter(|parameter| {
+        parameter["in"] == "path" && parameter["schema"]["$ref"] == "#/components/schemas/Ref"
+    });
+    let names = handles.map(|parameter| parameter["name"].as_str().unwrap());
+    let kinds = names.filter(|name| *name != "version");
+    let kinds = kinds.map(|name| match name {
+        "relatedIssue" => "issue",
+        "workspaceSlug" => "workspace",
+        other => other,
+    });
+    kinds.collect()
 }

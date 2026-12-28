@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use topos_api::{ObjectKind, Op};
 
-use crate::lifecycle;
-use crate::random_writes::{are_done, write_from_every_side};
+use crate::acme::two_teams;
+use crate::random_writes::{are_done, assert_all_happened, write_from_every_side};
 use crate::world::{Agent, Server};
 
 #[derive(Default)]
@@ -189,7 +189,7 @@ fn assert_same(follower: &Follower, kind: &str, server: &BTreeMap<String, Value>
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_follower_ends_with_what_the_server_has(owner: PgPool) {
-    let (server, agent) = lifecycle::world(owner).await;
+    let (server, agent) = two_teams(owner).await;
     let (server, agent) = (Arc::new(server), Arc::new(agent));
     let mut writers = write_from_every_side(&server, &agent, 0).await;
     let mut follower = Follower::default();
@@ -200,7 +200,7 @@ async fn a_follower_ends_with_what_the_server_has(owner: PgPool) {
     while follower.read(&agent, 200, 0).await > 0 {}
     assert_eq!(follower.after, agent.head().await);
 
-    lifecycle::assert_all_happened(&server.owner).await;
+    assert_all_happened(&server.owner).await;
     let mut whole = Whole::read(&agent).await;
     whole.add_trashed(&agent, &follower).await;
     let beside = [
@@ -213,38 +213,50 @@ async fn a_follower_ends_with_what_the_server_has(owner: PgPool) {
         "followers",
         "files",
     ];
-    assert_same(&follower, "issue", &logged(&whole.issues, &beside));
-    assert_same(&follower, "link", &logged(&whole.links, &[]));
-    assert_same(
-        &follower,
-        "comment",
-        &logged(&whole.comments, &["body", "mentions", "editedBy"]),
-    );
-    for kind in [&whole.links, &whole.comments] {
-        assert!(kind.len() > 3, "the writers made too few of a kind");
+    let mut server_has = BTreeMap::from([
+        ("issue", logged(&whole.issues, &beside)),
+        ("link", logged(&whole.links, &[])),
+        (
+            "comment",
+            logged(&whole.comments, &["body", "mentions", "editedBy"]),
+        ),
+        ("cycle", listed(&agent, "/teams/ENG/cycles").await),
+        ("workspace", logged(&[agent.get("/workspace").await], &[])),
+    ]);
+    for kind in ["link", "comment"] {
+        let made = server_has[kind].len();
+        assert!(made > 3, "the writers left {made} of {kind}");
+    }
+    for (kind, path) in [
+        ("team", "/teams"),
+        ("label", "/labels"),
+        ("view", "/views"),
+        ("user", "/users"),
+        ("project", "/projects"),
+    ] {
+        server_has.insert(kind, listed(&agent, path).await);
     }
     let mut statuses = listed(&agent, "/teams/ENG/statuses").await;
     statuses.extend(listed(&agent, "/teams/OPS/statuses").await);
-    assert_same(&follower, "status", &statuses);
-    assert_same(&follower, "team", &listed(&agent, "/teams").await);
-    assert_same(&follower, "label", &listed(&agent, "/labels").await);
-    assert_same(&follower, "view", &listed(&agent, "/views").await);
-    assert_same(&follower, "user", &listed(&agent, "/users").await);
-    let projects = listed(&agent, "/projects").await;
-    assert_same(&follower, "project", &projects);
+    server_has.insert("status", statuses);
     let mut milestones = BTreeMap::new();
-    for id in projects.keys() {
+    for id in server_has["project"].keys() {
         milestones.extend(listed(&agent, &format!("/projects/{id}/milestones")).await);
     }
-    assert_same(&follower, "milestone", &milestones);
-    assert_same(
-        &follower,
-        "cycle",
-        &listed(&agent, "/teams/ENG/cycles").await,
-    );
-    // Random deletes can leave zero projects or milestones; check the log saw both.
-    for kind in ["project", "milestone"] {
-        assert!(follower.seen.contains(kind), "the writers made no {kind}");
+    server_has.insert("milestone", milestones);
+
+    // A kind that nobody writes, or that nobody compares, would prove nothing.
+    let compared: BTreeSet<_> = server_has.keys().map(ToString::to_string).collect();
+    assert_eq!(follower.seen, compared, "written, and compared");
+    // Nobody here writes a file: the log has no row of one until it is trashed (`file.rs`).
+    let document = topos_server::document();
+    let kinds = &document["components"]["schemas"]["ObjectKind"]["enum"];
+    let kinds = kinds.as_array().unwrap().iter();
+    let kinds = kinds.map(|kind| kind.as_str().unwrap().to_owned());
+    let kinds: BTreeSet<_> = kinds.filter(|kind| kind != "file").collect();
+    assert_eq!(follower.seen, kinds, "written, and there are");
+    for (kind, objects) in &server_has {
+        assert_same(&follower, kind, objects);
     }
 }
 

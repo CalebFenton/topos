@@ -7,9 +7,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use topos_api::replica::{Event, Link, Rows, follow};
 use topos_api::{Client, Parts, SyncEvent};
+use topos_server::store::workspace;
 
-use crate::lifecycle;
-use crate::random_writes::{are_done, write_from_every_side};
+use crate::acme::two_teams;
+use crate::random_writes::{are_done, assert_all_happened, write_from_every_side};
 use crate::world::{self, Agent, Server};
 
 #[derive(Default)]
@@ -83,7 +84,7 @@ async fn wire(to: &str, cut: watch::Receiver<u32>) -> String {
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_copy_that_is_cut_off_at_random_ends_with_what_the_server_has(owner: PgPool) {
-    let (server, agent) = lifecycle::world(owner).await;
+    let (server, agent) = two_teams(owner).await;
     let (server, agent) = (Arc::new(server), Arc::new(agent));
     let (cut, cuts) = watch::channel(0);
     let copy = keep(&wire(&server.url, cuts).await, &agent);
@@ -96,7 +97,7 @@ async fn a_copy_that_is_cut_off_at_random_ends_with_what_the_server_has(owner: P
         tokio::time::sleep(Duration::from_millis(pause)).await;
         cut.send_modify(|cut| *cut += 1);
     }
-    lifecycle::assert_all_happened(&server.owner).await;
+    assert_all_happened(&server.owner).await;
     agent
         .patch("/teams/ENG", json!({ "key": "CORE", "name": "Core" }))
         .await
@@ -223,4 +224,23 @@ async fn a_number_that_leads_nowhere_loads_again(owner: PgPool) {
         let answer = agent.client.open(&SyncEvent::stream(after)).await.unwrap();
         assert_eq!(answer.text().await.unwrap(), "\"reset\"\n");
     }
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_copy_loads_again_after_a_restore(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let agent = server.acme().await;
+    agent.issues(["Kept"]).await;
+    let copy = keep(&server.url, &agent);
+    until(&copy, |copy| copy.loads == 1).await;
+    workspace::after_restore(&server.owner).await.unwrap();
+    agent.issues(["After it"]).await;
+    let head = agent.head().await;
+    until(&copy, |copy| copy.seq == head).await;
+    let fresh = keep(&server.url, &agent);
+    until(&fresh, |copy| copy.loads == 1).await;
+    let (copy, fresh) = (copy.lock().unwrap(), fresh.lock().unwrap());
+    assert_eq!(copy.loads, 2, "it went on from what was before the restore");
+    assert_eq!(copy.rows.issues.len(), 2);
+    assert_eq!(copy.rows, fresh.rows);
 }

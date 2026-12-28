@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
@@ -5,7 +6,7 @@ use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use strum::VariantArray as _;
-use topos_api::filter::Clock;
+use topos_api::filter::{Clock, FIELDS};
 use topos_api::replica::{Link, List, Listing, Replica, Row, follow};
 use topos_api::{GroupBy, Issue, IssueQuery, Layout, Method, Sort};
 
@@ -311,8 +312,12 @@ async fn the_database_and_the_browser_agree(owner: PgPool) {
         usize::try_from(state >> 33).unwrap() % below
     };
     let mut matched = 0;
+    let mut tried = BTreeSet::new();
     for _ in 0..400 {
         let filter = random_filter(&mut random);
+        let words = filter.split([' ', '(', ')', '-']);
+        let fields = words.filter_map(|word| word.split_once(':'));
+        tried.extend(fields.map(|(field, _)| field.to_owned()));
         let sort = Sort::VARIANTS[random(Sort::VARIANTS.len())];
         let query = IssueQuery {
             filter: Some(filter.clone()),
@@ -330,6 +335,8 @@ async fn the_database_and_the_browser_agree(owner: PgPool) {
         matched += usize::from(!from_database.is_empty());
     }
     assert!(matched > 100, "only {matched} filters matched anything");
+    let known = FIELDS.iter().map(ToString::to_string).collect();
+    assert_eq!(tried, known, "a field that no filter had is not compared");
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]

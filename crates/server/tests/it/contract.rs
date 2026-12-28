@@ -122,16 +122,15 @@ fn lanes() -> BTreeMap<String, Vec<Operation>> {
 async fn every_operation_keeps_the_contract(owner: PgPool) {
     let server = Arc::new(Server::start(owner).await);
     let zebra = server.workspace("zebra-space", "zebra-user").await;
-    let handles = seed_foreign(&zebra).await;
     let owner = server.sign_in("zebra-user@zebra-space.test").await;
     let owner = owner.open("zebra-space");
+    let handles = seed_foreign(&zebra, &owner).await;
     let hook = owner
         .request(Method::Put, "/integrations/github", Value::Null)
         .await;
-    let token = &zebra.get("/tokens").await["items"][0]["id"];
-    let secret = [&hook.unwrap()["secret"], token].map(|text| text.as_str().unwrap().to_owned());
+    let secret = hook.unwrap()["secret"].as_str().unwrap().to_owned();
     let foreign = Arc::new(Foreign {
-        secrets: secret.into_iter().chain([zebra.token.clone()]).collect(),
+        secrets: vec![secret, zebra.token.clone()],
         handles,
     });
     server.workspace("acme", "boss").await;
@@ -282,7 +281,7 @@ impl Sweep<'_> {
             "{}: a refused request changed something",
             self.name
         );
-        // `createSession` needs a live emailed code; `people.rs` covers its success path.
+        // `createSession` needs a live emailed code; `sign_in.rs` covers its success path.
         if self.operation.id != "createSession" {
             self.does_what_it_says(&valid).await;
         }
@@ -526,6 +525,10 @@ impl Sweep<'_> {
         let what = &self.name;
         let key = &*self.operation.id;
         self.saves_nothing_when_dry(valid).await;
+        let showed = match self.operation.method.as_str() {
+            "DELETE" => self.reads_that_show(&valid.path).await,
+            _ => Vec::new(),
+        };
         let answer = self
             .request(valid)
             .header(IDEMPOTENCY_KEY, key)
@@ -550,6 +553,9 @@ impl Sweep<'_> {
             self.is_documented(schema, &serde_json::from_str(&first).unwrap(), what);
         }
         self.is_where_it_says(&headers, status, &first).await;
+        if self.operation.method == "DELETE" {
+            self.is_out_of_sight(valid, &showed).await;
+        }
         assert!(headers.contains_key("ratelimit"), "{what}");
         if self.needs() != Needs::Workspace {
             return;
