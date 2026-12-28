@@ -12,7 +12,6 @@ use axum::extract::{FromRequest, MatchedPath, Request};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use governor::clock::{Clock as _, DefaultClock};
 use jiff::tz::TimeZone;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -25,13 +24,14 @@ use topos_api::{
 use uuid::Uuid;
 
 use crate::App;
-use crate::contract::{Fields, Query, decode_query};
-use crate::outer::{Refusal, Sender, request_id};
+use crate::contract::{Fields, Operation, Query, decode_query};
+use crate::document::Location;
+use crate::middleware::{ApiError, RequestContext, limited, request_id};
 use crate::session;
 
 pub use self::upload::Upload;
 
-pub type Answer = Result<Reply, Refusal>;
+pub type HandlerResult = Result<ApiResponse, ApiError>;
 
 #[derive(Debug, Deserialize)]
 pub struct Nothing {}
@@ -49,6 +49,8 @@ pub struct Write<B> {
     query: Value,
     request: Checked,
     success: u16,
+    /// Path of the collection that gets the new object.
+    location: Option<String>,
     retry: Option<Retry>,
     dry_run: bool,
     leave_out: &'static [&'static str],
@@ -72,14 +74,14 @@ impl<Q> Read<Q> {
     pub async fn run<T: Serialize>(
         self,
         work: impl AsyncFnOnce(&mut Tx, &Q) -> Result<T, Error>,
-    ) -> Answer {
+    ) -> HandlerResult {
         Ok(self.value(work).await?.1)
     }
 
     pub async fn value<T: Serialize>(
         &self,
         work: impl AsyncFnOnce(&mut Tx, &Q) -> Result<T, Error>,
-    ) -> Result<(T, Reply), Refusal> {
+    ) -> Result<(T, ApiResponse), ApiError> {
         let Checked { app, caller, .. } = &self.request;
         let read = app
             .store
@@ -92,18 +94,17 @@ impl<Q> Read<Q> {
         } else {
             serde_json::to_vec(&value)
         };
-        let reply = Reply {
+        let reply = ApiResponse {
             status: 200,
             body: body.expect("an API object serializes to JSON"),
             seq: Some(seq),
-            replayed: false,
-            cookie: None,
+            ..ApiResponse::default()
         };
         Ok((value, reply))
     }
 
     /// Re-authenticate the caller for long-lived requests that may outlive the credential.
-    pub async fn renew(&mut self) -> Result<(), Refusal> {
+    pub async fn renew(&mut self) -> Result<(), ApiError> {
         let Checked {
             app,
             caller,
@@ -151,7 +152,7 @@ impl<B> Write<B> {
     pub async fn run<T: Serialize>(
         self,
         work: impl AsyncFnOnce(&mut WriteTx, B) -> Result<T, Error>,
-    ) -> Answer {
+    ) -> HandlerResult {
         let (body, shape) = self.commit(work).await?;
         Ok(shape.reply(body))
     }
@@ -168,12 +169,13 @@ impl<B> Write<B> {
     pub async fn commit<T: Serialize>(
         self,
         work: impl AsyncFnOnce(&mut WriteTx, B) -> Result<T, Error>,
-    ) -> Result<(Vec<u8>, Shape), Refusal> {
+    ) -> Result<(Vec<u8>, Shape), ApiError> {
         let Self {
             input,
             query: _,
             request,
             success,
+            location,
             retry,
             dry_run,
             leave_out,
@@ -186,6 +188,8 @@ impl<B> Write<B> {
         let shape = Shape {
             fields: request.fields,
             leave_out,
+            // A dry run leaves nothing to look at.
+            location: location.filter(|_| !dry_run),
             status: answer.status,
             seq: answer.seq,
             replayed: answer.replayed,
@@ -197,13 +201,15 @@ impl<B> Write<B> {
 pub struct Shape {
     fields: Fields,
     leave_out: &'static [&'static str],
+    location: Option<String>,
     status: u16,
     seq: i64,
     replayed: bool,
 }
 
 impl Shape {
-    pub fn reply(self, body: Vec<u8>) -> Reply {
+    pub fn reply(self, body: Vec<u8>) -> ApiResponse {
+        let location = self.location.map(|collection| created(&collection, &body));
         // Stored idempotency bodies are unfiltered because retries may request different `fields`.
         let body = match serde_json::from_slice(&body) {
             Ok(whole) if self.fields.chosen() || !self.leave_out.is_empty() => {
@@ -212,11 +218,12 @@ impl Shape {
             }
             _ => body,
         };
-        Reply {
+        ApiResponse {
             status: self.status,
             body,
             seq: Some(self.seq),
             replayed: self.replayed,
+            location,
             cookie: None,
         }
     }
@@ -225,10 +232,10 @@ impl Shape {
 pub async fn in_time<T>(
     limit: Duration,
     work: impl Future<Output = Result<T, Error>>,
-) -> Result<T, Refusal> {
+) -> Result<T, ApiError> {
     match tokio::time::timeout(limit, work).await {
         Ok(done) => Ok(done?),
-        Err(_) => Err(Refusal(Problem::new(
+        Err(_) => Err(ApiError(Problem::new(
             Code::Unavailable,
             "Topos did not finish in time. A write may be saved: send it again with the same \
              Idempotency-Key.",
@@ -236,31 +243,38 @@ pub async fn in_time<T>(
     }
 }
 
-#[derive(Debug)]
-pub struct Reply {
+#[derive(Debug, Default)]
+pub struct ApiResponse {
     status: u16,
     body: Vec<u8>,
     /// Present on workspace responses; `None` outside a workspace.
     seq: Option<i64>,
     replayed: bool,
+    location: Option<String>,
     cookie: Option<HeaderValue>,
 }
 
-impl Reply {
+impl ApiResponse {
     pub fn outside(status: u16, value: &impl Serialize) -> Self {
         let body = serde_json::to_vec(value).expect("an API object serializes to JSON");
         Self {
             status,
             body: if body == b"null" { Vec::new() } else { body },
-            seq: None,
-            replayed: false,
-            cookie: None,
+            ..Self::default()
         }
     }
 
     pub fn with_cookie(self, cookie: HeaderValue) -> Self {
         Self {
             cookie: Some(cookie),
+            ..self
+        }
+    }
+
+    /// With the `Location` of the object that is the body, when it is in a `collection`.
+    pub fn located(self, collection: Option<&String>) -> Self {
+        Self {
+            location: collection.map(|collection| created(collection, &self.body)),
             ..self
         }
     }
@@ -274,19 +288,19 @@ impl Reply {
     }
 }
 
-impl From<crate::store::Answer> for Reply {
+impl From<crate::store::Answer> for ApiResponse {
     fn from(answer: crate::store::Answer) -> Self {
         Self {
             status: answer.status,
             body: answer.body,
             seq: Some(answer.seq),
             replayed: answer.replayed,
-            cookie: None,
+            ..Self::default()
         }
     }
 }
 
-impl IntoResponse for Reply {
+impl IntoResponse for ApiResponse {
     fn into_response(self) -> Response {
         let status = StatusCode::from_u16(self.status).expect("the document has HTTP statuses");
         let mut response = if self.body.is_empty() {
@@ -302,6 +316,10 @@ impl IntoResponse for Reply {
         if let Some(cookie) = self.cookie {
             headers.insert(header::SET_COOKIE, cookie);
         }
+        if let Some(location) = self.location {
+            let location = HeaderValue::from_str(&location).expect("a path is ASCII");
+            headers.insert(header::LOCATION, location);
+        }
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         if self.replayed {
             headers.insert(IDEMPOTENCY_REPLAYED, HeaderValue::from_static("true"));
@@ -311,9 +329,9 @@ impl IntoResponse for Reply {
 }
 
 impl<Q: DeserializeOwned> FromRequest<App> for Read<Q> {
-    type Rejection = Refusal;
+    type Rejection = ApiError;
 
-    async fn from_request(request: Request, app: &App) -> Result<Self, Refusal> {
+    async fn from_request(request: Request, app: &App) -> Result<Self, ApiError> {
         let (parts, _) = request.into_parts();
         let caller = authenticate(&parts, app).await?;
         let operation = app.contract.operation(&parts.method, matched(&parts));
@@ -332,9 +350,9 @@ impl<Q: DeserializeOwned> FromRequest<App> for Read<Q> {
 }
 
 impl<B: DeserializeOwned> FromRequest<App> for Write<B> {
-    type Rejection = Refusal;
+    type Rejection = ApiError;
 
-    async fn from_request(request: Request, app: &App) -> Result<Self, Refusal> {
+    async fn from_request(request: Request, app: &App) -> Result<Self, ApiError> {
         let (parts, body) = request.into_parts();
         let caller = authenticate(&parts, app).await?;
         let Input {
@@ -342,6 +360,7 @@ impl<B: DeserializeOwned> FromRequest<App> for Write<B> {
             query,
             fields,
             success,
+            location,
             retry,
             dry_run,
         } = input(&parts, body, app).await?;
@@ -349,6 +368,7 @@ impl<B: DeserializeOwned> FromRequest<App> for Write<B> {
             input: value,
             query,
             success,
+            location,
             request: Checked {
                 app: app.clone(),
                 caller,
@@ -367,6 +387,7 @@ pub struct Input<B> {
     query: Value,
     fields: Fields,
     pub success: u16,
+    pub location: Option<String>,
     retry: Option<Retry>,
     dry_run: bool,
 }
@@ -375,7 +396,7 @@ pub async fn input<B: DeserializeOwned>(
     parts: &Parts,
     body: Body,
     app: &App,
-) -> Result<Input<B>, Refusal> {
+) -> Result<Input<B>, ApiError> {
     let body = read_body(parts, body, app).await?;
     let operation = app.contract.operation(&parts.method, matched(parts));
     let Query {
@@ -403,8 +424,27 @@ pub async fn input<B: DeserializeOwned>(
         query,
         fields,
         success: operation.success(),
+        location: collection(operation, parts),
         retry,
         dry_run,
+    })
+}
+
+fn created(collection: &str, body: &[u8]) -> String {
+    #[derive(Deserialize)]
+    struct Created {
+        id: Uuid,
+    }
+    let Created { id } = serde_json::from_slice(body).expect("what has a location has an `id`");
+    format!("{collection}/{id}")
+}
+
+/// Path of the collection that an object which `parts` creates is in.
+fn collection(operation: &Operation, parts: &Parts) -> Option<String> {
+    Some(match operation.location()? {
+        // `nest` took the prefix away.
+        Location::Below => format!("/api/v1{}", parts.uri.path()),
+        Location::In(collection) => collection.clone(),
     })
 }
 
@@ -457,7 +497,7 @@ fn no_credential() -> Problem {
     Problem::new(Code::Unauthenticated, detail)
 }
 
-async fn look_up(method: &Method, headers: &HeaderMap, app: &App) -> Result<Caller, Refusal> {
+async fn look_up(method: &Method, headers: &HeaderMap, app: &App) -> Result<Caller, ApiError> {
     let workspace = text_header(headers, TOPOS_WORKSPACE)?;
     if let Some(token) = token(headers)? {
         let caller = app.store.authenticate_token(token).await?;
@@ -477,24 +517,13 @@ async fn look_up(method: &Method, headers: &HeaderMap, app: &App) -> Result<Call
     Ok(app.store.session_in(secret, workspace).await?)
 }
 
-async fn authenticate(parts: &Parts, app: &App) -> Result<Caller, Refusal> {
+async fn authenticate(parts: &Parts, app: &App) -> Result<Caller, ApiError> {
     let caller = look_up(&parts.method, &parts.headers, app).await?;
-    if let Some(sender) = parts.extensions.get::<Sender>() {
-        sender.set(caller.workspace().0, caller.credential());
+    if let Some(context) = parts.extensions.get::<RequestContext>() {
+        context.set_caller(caller.workspace().0, caller.credential());
     }
-    limited(app, caller.credential())?;
+    limited(parts, &app.limiter, &caller.credential())?;
     Ok(caller.in_request(request_id(parts)))
-}
-
-pub fn limited(app: &App, credential: Uuid) -> Result<(), Refusal> {
-    let counted = app.limiter.check_key(&credential);
-    counted.map_err(|full| too_many(full.wait_time_from(DefaultClock::default().now())))
-}
-
-pub fn too_many(wait: Duration) -> Refusal {
-    let seconds = wait.as_secs() + 1;
-    let detail = format!("Too many requests. Wait {seconds} s.");
-    Refusal(Problem::new(Code::RateLimited, detail).with("retry_after", seconds))
 }
 
 /// Build an idempotency record; omits `fields` because it only shapes the response.

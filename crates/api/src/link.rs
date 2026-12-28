@@ -16,7 +16,6 @@ pub struct Link {
     pub url: String,
     pub title: Option<String>,
     /// GitHub pull request state, or `null` for non-PR links.
-    #[serde(default)]
     pub pull_request: Option<PullRequestState>,
     pub created_by: Actor,
     pub created_at: Timestamp,

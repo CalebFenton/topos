@@ -28,13 +28,11 @@ pub struct Found {
 pub struct SearchPage {
     pub items: Vec<Found>,
     /// Always `null`.
-    #[serde(default)]
     pub next_cursor: Option<String>,
     /// Latest workspace change sequence when the page was read.
     pub head: i64,
     /// Descriptions and comments whose present text is not yet found by meaning, such as after a
     /// large batch. While it is not 0, a missing issue may exist.
-    #[serde(default)]
     pub pending_vectors: u64,
 }
 

@@ -14,7 +14,6 @@ pub struct User {
     /// False for former members.
     pub active: bool,
     /// True if unread inbox notifications are emailed as a digest.
-    #[serde(default)]
     pub mail: bool,
 }
 

@@ -112,9 +112,9 @@ Use `label.rs` across crates as the reference implementation (or `comment.rs` fo
 4. **`crates/server/src/store/<resource>.rs`.** Implement `Logged` and one function per operation. Load `Names`, destructure request structs exhaustively (`let LabelPatch { name, color, expect } = patch;`) so forgotten fields fail clippy/check, call `expect.check`, write, and call `tx.record` for each changed row. Issue parts pass their team and issue to `tx.record` so changes update `updated_at`, history, and browser streams.
 5. **`crates/server/src/<resource>.rs` and `lib.rs`.** Add one handler per operation, register it in `api()`, and declare `person`, `admin`, or `browser` in `security` when restricting callers beyond the HTTP method default.
 6. **Agent surfaces.** `toposctl call` and `toposctl mcp` read handler and field doc comments from OpenAPI automatically; document every caller rule there. Add a CLI module (`crates/cli/src/<resource>.rs`) with the verbs `list`, `get`, `create`, `update`, and `delete`, register it in `main.rs`, and name it in `help.txt`; `Sure` (`input.rs`) asks for `--yes` where nothing brings the object back, and `heeds` (`parse.rs`) says which global flags a new verb takes.
-7. **Contract sweep (`crates/server/tests/it/contract.rs`).** Seed objects referenced by examples in `seed`, one foreign object in `seed_foreign`, and any new path parameter in `PATH_EXAMPLES` (`document.rs`). Add resource-specific tests beside `contract.rs`.
+7. **Contract sweep (`crates/server/tests/it/contract.rs`).** Seed objects referenced by examples in `seed`, one foreign object in `seed_foreign`, and any new path parameter in `PATH_PARAMETERS` (`document/components.rs`). Add resource-specific tests beside `contract.rs`.
 8. **Random-write sync tests (`crates/server/tests/it/changes.rs`).** Add creates, updates, and deletes to `write_at_random` (or `move_people` for non-agent operations) and an `assert_same` check below it. Without this manual step, neither `/changes` nor `/sync` follower tests exercise the new resource.
-9. **Generated files.** Run `mise run sqlx-prepare` and commit `crates/server/.sqlx/` and `crates/server/schema.generated.sql`.
+9. **Generated files.** Run `mise run sqlx-prepare` and commit `crates/server/.sqlx/` and `crates/server/schema.generated.sql`. Run `mise run openapi` and commit `docs/openapi.json`.
 
 ### Add a field to an issue
 
@@ -182,6 +182,7 @@ Tests exercise real entry points against the full router, migrated PostgreSQL, t
 
 Key automated proofs (extend each when adding a resource):
 
+- **OpenAPI document** (`server/tests/openapi_document.rs`): the committed `docs/openapi.json` is what the server serves, it is valid OpenAPI 3.2, and every operation documents its errors. It needs no database. In every other server and CLI test, `server/tests/it/world/documented.rs` fails a test that meets an error status or a conflict that its operation does not document.
 - **Contract sweep** (`server/tests/it/contract.rs`): reads the OpenAPI document and exercises every operation across six caller classes, cross-workspace IDs/handles (no answer, refused or not, holds a name, ID, or secret of another workspace), unknown fields, missing auth, and idempotent replays. What an extractor refuses before the handler runs (wrong types, oversized bodies, unknown parameters and sessions) is tried once per extractor (`EXTRACTORS`), not on every operation.
 - **Catalog test** (`server/tests/catalog.rs`): verifies RLS policies, composite foreign keys, change-log triggers, an index for each foreign key, leakproof key columns, the functions and rights of the owner and of `topos_app`, and that `IssueRow` has a field for each column of `issues`.
 - **Schema snapshot** (`server/tests/schema_snapshot.rs`): checks names, schemas, `search_path` and deletes in `schema.generated.sql`, and the joins in `.sqlx/`, without a database. `mise run check` fails when either is stale.

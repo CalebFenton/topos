@@ -4,8 +4,8 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::App;
-use crate::request::{Answer, Nothing, Reply};
-use crate::session::{SignedIn, Stranger, cookie};
+use crate::request::{ApiResponse, HandlerResult, Nothing};
+use crate::session::{Anonymous, SignedIn, cookie};
 
 pub fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -22,9 +22,9 @@ pub fn routes() -> OpenApiRouter<App> {
 /// Unknown addresses receive the same 202 response and timing with no mail sent.
 /// Returns 503 for every address if the mail server is unreachable. Limited to
 /// four codes per address in 10 minutes.
-#[utoipa::path(post, path = "/auth/code", operation_id = "request_code", tag = "account",
+#[utoipa::path(post, path = "/auth/code", operation_id = "request_code", tag = "sign-in",
     security(()), request_body = CodeRequest, responses((status = 202, body = CodeSent)))]
-async fn request_code(asked: Stranger<CodeRequest>) -> Answer {
+async fn request_code(asked: Anonymous<CodeRequest>) -> HandlerResult {
     // Check mail reachability first so outages return 503 uniformly without consuming a code.
     asked.app.mail.check().await?;
     let email = asked.input.email.clone();
@@ -50,9 +50,9 @@ async fn request_code(asked: Stranger<CodeRequest>) -> Answer {
 /// or five attempts; wrong or expired codes return 422 on `code`. Sessions expire
 /// after 30 days without use. The `__Host-` cookie is `Secure` and `HttpOnly`, so
 /// HTTPS is required except on localhost.
-#[utoipa::path(post, path = "/auth/sign-in", operation_id = "sign_in", tag = "account",
+#[utoipa::path(post, path = "/auth/sign-in", operation_id = "sign_in", tag = "sign-in",
     security(()), request_body = SignIn, responses((status = 200, body = Account)))]
-async fn sign_in(asked: Stranger<SignIn>) -> Answer {
+async fn sign_in(asked: Anonymous<SignIn>) -> HandlerResult {
     let store = &asked.app.store;
     let secret = store.sign_in(&asked.input).await?;
     let session = store.authenticate_session(&secret).await?;
@@ -61,9 +61,9 @@ async fn sign_in(asked: Stranger<SignIn>) -> Answer {
 }
 
 /// End the current browser session, or all sessions for the account.
-#[utoipa::path(post, path = "/auth/sign-out", operation_id = "sign_out", tag = "account",
+#[utoipa::path(post, path = "/auth/sign-out", operation_id = "sign_out", tag = "sign-in",
     security(("session" = [])), request_body = SignOut, responses((status = 204)))]
-async fn sign_out(asked: SignedIn<SignOut>) -> Answer {
+async fn sign_out(asked: SignedIn<SignOut>) -> HandlerResult {
     let SignOut { everywhere } = &asked.input;
     let everywhere = everywhere.0.unwrap_or_default();
     asked.app.store.sign_out(&asked.session, everywhere).await?;
@@ -76,7 +76,7 @@ async fn sign_out(asked: SignedIn<SignOut>) -> Answer {
 /// workspaces.
 #[utoipa::path(get, path = "/account", operation_id = "get_account", tag = "account",
     security(("session" = [])), responses((status = 200, body = Account)))]
-async fn account(asked: SignedIn<Nothing>) -> Answer {
+async fn account(asked: SignedIn<Nothing>) -> HandlerResult {
     let account = asked.app.store.account(&asked.session).await?;
     Ok(asked.reply(&account))
 }
@@ -87,16 +87,19 @@ async fn account(asked: SignedIn<Nothing>) -> Answer {
 /// member who rejoins gets the role from the new invitation.
 #[utoipa::path(post, path = "/account/invitations/{workspace}/accept",
     operation_id = "accept_invitation", tag = "account", security(("session" = [])),
-    request_body = Join, responses((status = 201, body = User)))]
-async fn join(Path(workspace): Path<String>, asked: SignedIn<Join>) -> Answer {
+    request_body = Join,
+    extensions(("x-topos-conflicts" = json!(["name_taken"]))),
+    responses((status = 201, body = User)))]
+async fn join(Path(workspace): Path<String>, asked: SignedIn<Join>) -> HandlerResult {
     let SignedIn {
         input,
         session,
         app,
+        location,
         ..
     } = asked;
     let joined = app.store.join(&session, &workspace, input).await?;
-    Ok(Reply::from(joined))
+    Ok(ApiResponse::from(joined).located(location.as_ref()))
 }
 
 /// Decline a workspace invitation.
@@ -105,7 +108,7 @@ async fn join(Path(workspace): Path<String>, asked: SignedIn<Join>) -> Answer {
 #[utoipa::path(delete, path = "/account/invitations/{workspace}",
     operation_id = "decline_invitation", tag = "account", security(("session" = [])),
     responses((status = 204)))]
-async fn decline(Path(workspace): Path<String>, asked: SignedIn<Nothing>) -> Answer {
+async fn decline(Path(workspace): Path<String>, asked: SignedIn<Nothing>) -> HandlerResult {
     let declined = asked.app.store.decline(&asked.session, &workspace).await?;
-    Ok(Reply::from(declined))
+    Ok(ApiResponse::from(declined))
 }

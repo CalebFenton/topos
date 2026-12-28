@@ -16,6 +16,7 @@ pub struct Invitation {
     pub expires_at: Timestamp,
     /// Present only in the creation response. False if email delivery failed; the invitation still holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schema(value_type = bool, required = false))]
     pub email_sent: Option<bool>,
 }
 

@@ -17,7 +17,7 @@ use tokio::io::AsyncWriteExt as _;
 use topos_api::{Code, FileId, Problem, WorkspaceId};
 use uuid::Uuid;
 
-use crate::outer::Refusal;
+use crate::middleware::ApiError;
 
 #[derive(Clone, Debug)]
 pub struct Disk {
@@ -96,7 +96,7 @@ impl Disk {
         workspace: WorkspaceId,
         length: u64,
         body: Body,
-    ) -> Result<(Result<Stored, Problem>, [u8; 32]), Refusal> {
+    ) -> Result<(Result<Stored, Problem>, [u8; 32]), ApiError> {
         let id = FileId::new();
         let disk = self.clone();
         let room = tokio::task::spawn_blocking(move || disk.take_room(workspace, id, length));
@@ -216,15 +216,15 @@ impl Drop for Unfinished {
     }
 }
 
-pub fn cut() -> Refusal {
+pub fn cut() -> ApiError {
     let detail = "The body did not arrive whole.";
-    Refusal(Problem::new(Code::MalformedRequest, detail))
+    ApiError(Problem::new(Code::MalformedRequest, detail))
 }
 
-fn failed(error: &io::Error) -> Refusal {
+fn failed(error: &io::Error) -> ApiError {
     tracing::error!(%error, "a file cannot be stored");
     let detail = "Topos cannot store the file now. Send it again with the same Idempotency-Key.";
-    Refusal(Problem::new(Code::Unavailable, detail))
+    ApiError(Problem::new(Code::Unavailable, detail))
 }
 
 /// Sniffs content type from the streamed bytes; user filename and headers are ignored.

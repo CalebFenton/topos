@@ -1,6 +1,8 @@
 //! Shared test harness; also imported by `crates/cli/tests`.
 
-// With a path, because `crates/cli/tests` has another directory for the modules of this file.
+// With paths, because `crates/cli/tests` has another directory for the modules of this file.
+#[path = "world/documented.rs"]
+mod documented;
 #[path = "world/mails.rs"]
 pub mod mails;
 
@@ -10,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use axum::middleware::from_fn_with_state;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -21,6 +24,7 @@ use topos_server::store::Store;
 use topos_server::store::workspace::{self, NewWorkspace};
 use topos_server::{Disk, Limits, Mail, Model, StorageLimits, read_issues};
 
+use self::documented::Undocumented;
 use self::mails::Mails;
 
 /// Load the embedding model once per test binary from `.model` (created by `scripts/setup`).
@@ -62,6 +66,7 @@ pub struct Server {
     pub mail: Mail,
     pub disk: Disk,
     pub files: FilesDir,
+    undocumented: Undocumented,
     stopping: CancellationToken,
     _stop: DropGuard,
 }
@@ -167,6 +172,9 @@ impl Server {
         let (kept, stop) = (store.clone(), stopping.clone());
         let app =
             topos_server::router(kept, model(), mail.clone(), disk.clone(), limits, web, stop);
+        let undocumented = Undocumented::default();
+        let note = from_fn_with_state(undocumented.clone(), documented::note);
+        let app = app.layer(note);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { listening.listen().await });
@@ -183,6 +191,7 @@ impl Server {
             store,
             disk,
             files,
+            undocumented,
             _stop: stopping.clone().drop_guard(),
             stopping,
         }
@@ -266,6 +275,7 @@ impl Drop for Server {
     fn drop(&mut self) {
         let (store, owner) = (self.store.clone(), self.owner.clone());
         tokio::spawn(async move { tokio::join!(store.close(), owner.close()) });
+        self.undocumented.assert_none();
     }
 }
 

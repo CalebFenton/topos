@@ -95,7 +95,8 @@ impl Operation {
         let sent = &spec["requestBody"]["content"];
         let answers = spec["responses"].as_object().into_iter().flatten();
         let good = answers.filter(|(status, _)| status.starts_with('2'));
-        let got: Vec<_> = good.map(|(_, answer)| &answer["content"]).collect();
+        let got = good.map(|(_, answer)| &resolve(document, answer)["content"]);
+        let got: Vec<_> = got.filter(|content| !content.is_null()).collect();
         let gives_file = got.iter().any(|content| !content[BYTES].is_null());
         let known = |content: &&Value| {
             content.is_null() || !content["application/json"].is_null() || !content[BYTES].is_null()
@@ -106,7 +107,8 @@ impl Operation {
         let mut properties = Map::new();
         let mut required = Vec::new();
         let mut in_query = Vec::new();
-        for parameter in spec["parameters"].as_array().into_iter().flatten() {
+        let parameters = spec["parameters"].as_array().into_iter().flatten();
+        for parameter in parameters.map(|one| resolve(document, one)) {
             let name = parameter["name"].as_str()?;
             match parameter["in"].as_str()? {
                 "path" => {}
@@ -114,13 +116,7 @@ impl Operation {
                 // Skip header parameters; the HTTP client supplies them.
                 _ => continue,
             }
-            let mut schema = plain(document, &parameter["schema"]);
-            for about in ["description", "example"] {
-                if let Some(text) = parameter.get(about) {
-                    schema[about] = text.clone();
-                }
-            }
-            properties.insert(name.to_owned(), schema);
+            properties.insert(name.to_owned(), argument(document, parameter));
             if parameter["required"] == true {
                 required.push(name.into());
             }
@@ -345,6 +341,27 @@ impl Operation {
     }
 }
 
+/// The schema of a parameter, with what the parameter says of itself.
+fn argument(document: &Value, parameter: &Value) -> Value {
+    let mut schema = plain(document, &parameter["schema"]);
+    for about in ["description", "example"] {
+        if let Some(text) = parameter.get(about) {
+            schema[about] = text.clone();
+        }
+    }
+    schema
+}
+
+/// What the `$ref` of `value` points at. `None` without one.
+fn referred<'a>(document: &'a Value, value: &Value) -> Option<&'a Value> {
+    document.pointer(value["$ref"].as_str()?.strip_prefix('#')?)
+}
+
+/// The document shares parameters and responses: the value itself, or what its `$ref` points at.
+fn resolve<'a>(document: &'a Value, value: &'a Value) -> &'a Value {
+    referred(document, value).unwrap_or(value)
+}
+
 fn json(schema: &Value) -> String {
     match schema["properties"].as_object() {
         Some(fields) => {
@@ -406,12 +423,11 @@ pub fn compact(value: Value) -> Value {
 
 /// Inlines `$ref`s, simplifies nullable `oneOf`s, and strips noisy schema
 /// keywords.
-fn plain(document: &Value, schema: &Value) -> Value {
-    let Value::Object(schema) = schema else {
-        return schema.clone();
+fn plain(document: &Value, whole: &Value) -> Value {
+    let Value::Object(schema) = whole else {
+        return whole.clone();
     };
-    let reference = schema.get("$ref").and_then(Value::as_str);
-    if let Some(found) = reference.and_then(|name| document.pointer(name.strip_prefix('#')?)) {
+    if let Some(found) = referred(document, whole) {
         let mut found = plain(document, found);
         if let Some(about) = schema.get("description") {
             found["description"] = about.clone();

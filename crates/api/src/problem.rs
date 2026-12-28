@@ -14,13 +14,14 @@ pub struct Problem {
     pub code: Code,
     /// Present when `code` is `conflict`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schema(value_type = Reason, required = false))]
     pub reason: Option<Reason>,
     /// Handle (or `id` if handleless) of the conflicting object.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schema(value_type = String, required = false))]
     pub existing: Option<String>,
     pub detail: String,
     /// Matches `X-Request-Id` and the server request log.
-    #[serde(default)]
     pub request_id: Uuid,
     /// Nearest valid handles when a path parameter fails to resolve.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -107,9 +108,11 @@ open_enum!(Code {
     Forbidden,
     NotFound,
     MethodNotAllowed,
+    NotAcceptable,
     Conflict,
     TooLarge,
     UnsupportedMediaType,
+    RangeNotSatisfiable,
     ValidationFailed,
     IdempotencyKeyReused,
     RateLimited,
@@ -164,9 +167,11 @@ impl Code {
             Self::Forbidden => 403,
             Self::NotFound => 404,
             Self::MethodNotAllowed => 405,
+            Self::NotAcceptable => 406,
             Self::Conflict => 409,
             Self::TooLarge => 413,
             Self::UnsupportedMediaType => 415,
+            Self::RangeNotSatisfiable => 416,
             Self::ValidationFailed | Self::IdempotencyKeyReused => 422,
             Self::RateLimited => 429,
             Self::Internal | Self::Unknown => 500,
@@ -181,9 +186,11 @@ impl Code {
             Self::Forbidden => "This caller may not do this",
             Self::NotFound => "Not found",
             Self::MethodNotAllowed => "The path does not take this method",
+            Self::NotAcceptable => "No answer of a type that the request accepts",
             Self::Conflict => "The request conflicts with current state",
             Self::TooLarge => "The body is too large",
             Self::UnsupportedMediaType => "The body is of another type",
+            Self::RangeNotSatisfiable => "The file has no such part",
             Self::ValidationFailed => "The request is not valid",
             Self::IdempotencyKeyReused => "The key was used for a different request",
             Self::RateLimited => "Too many requests",

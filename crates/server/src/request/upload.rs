@@ -7,10 +7,13 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use topos_api::{Code, Problem};
 
-use super::{Answer, Checked, Write, authenticate, check_media_type, matched, retry, text_header};
+use super::{
+    Checked, HandlerResult, Write, authenticate, check_media_type, collection, matched, retry,
+    text_header,
+};
 use crate::App;
 use crate::contract::{Query, decode_query};
-use crate::outer::Refusal;
+use crate::middleware::ApiError;
 
 /// Write extractor that streams the file body to disk before opening a database transaction.
 pub struct Upload<Q> {
@@ -24,7 +27,7 @@ impl<Q> Upload<Q> {
     pub async fn run<T: Serialize>(
         self,
         work: impl AsyncFnOnce(&mut WriteTx, &Stored, Q) -> Result<T, Error>,
-    ) -> Answer {
+    ) -> HandlerResult {
         let Self { write, stored } = self;
         let disk = write.request.app.disk.clone();
         let workspace = write.request.caller.workspace();
@@ -35,7 +38,7 @@ impl<Q> Upload<Q> {
         // Leave the file on 5xx because the row may have committed; `sweep` handles it.
         let unused = match &answer {
             Ok(reply) => reply.replayed,
-            Err(Refusal(problem)) => problem.status < 500,
+            Err(ApiError(problem)) => problem.status < 500,
         };
         if let Some(id) = id.filter(|_| unused) {
             disk.erase(workspace, id).await;
@@ -45,10 +48,10 @@ impl<Q> Upload<Q> {
 }
 
 impl<Q: DeserializeOwned + Send> FromRequest<App> for Upload<Q> {
-    type Rejection = Refusal;
+    type Rejection = ApiError;
 
     /// Validate auth, query, media type, and `Content-Length` before reading the body.
-    async fn from_request(request: Request, app: &App) -> Result<Self, Refusal> {
+    async fn from_request(request: Request, app: &App) -> Result<Self, ApiError> {
         let (parts, body) = request.into_parts();
         let caller = authenticate(&parts, app).await?;
         caller.may_write()?;
@@ -67,6 +70,7 @@ impl<Q: DeserializeOwned + Send> FromRequest<App> for Upload<Q> {
             input,
             query: Value::Null,
             success: operation.success(),
+            location: collection(operation, &parts),
             retry: retry(&parts, &query, &hash)?,
             dry_run,
             request: Checked {

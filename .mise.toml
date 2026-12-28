@@ -152,6 +152,20 @@ exec scripts/timed "drill ${1:-both}" "scripts/drill $*"
 description = "Clippy over every crate, for the host and for the browser"
 run = "scripts/clippy"
 
+[tasks.openapi]
+description = "Rewrite docs/openapi.json from the handlers (`mise run check` fails when it is stale)"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+unset RUSTUP_TOOLCHAIN
+SQLX_OFFLINE=true cargo build --locked --workspace --bin topos-server
+target/debug/topos-server openapi >docs/openapi.json
+"""
+
+[tasks.api-docs]
+description = "Read docs/openapi.json in a browser on http://127.0.0.1:${TOPOS_DOCS_PORT:-7311} (Scalar, from a CDN)"
+run = "scripts/api-docs"
+
 # `--check` compares instead of writing, and changes nothing: `mise run sqlx-prepare -- --check`.
 [tasks.sqlx-prepare]
 description = "Rewrite what is generated from the migrations and the queries: crates/server/schema.generated.sql and crates/server/.sqlx/"

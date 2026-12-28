@@ -17,15 +17,15 @@ use utoipa_axum::routes;
 
 use crate::App;
 use crate::disk::TEXT;
-use crate::outer::Refusal;
-use crate::request::{Answer, Nothing, Read, Upload, Write};
+use crate::middleware::ApiError;
+use crate::request::{HandlerResult, Nothing, Read, Upload, Write};
 
 pub fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(content))
         .layer(map_request(name_workspace))
         .routes(routes!(upload))
-        .routes(routes!(trash))
+        .routes(routes!(get, trash))
         .routes(routes!(restore))
 }
 
@@ -39,9 +39,17 @@ pub fn routes() -> OpenApiRouter<App> {
 #[utoipa::path(post, path = "/files", operation_id = "upload_file", tag = "files",
     params(NewFile), request_body(content = Vec<u8>, content_type = "application/octet-stream"),
     responses((status = 201, body = File)))]
-async fn upload(upload: Upload<NewFile>) -> Answer {
+async fn upload(upload: Upload<NewFile>) -> HandlerResult {
     upload
         .run(async |tx, stored, NewFile { name }| file::create(tx, stored, name).await)
+        .await
+}
+
+/// Get what Topos knows about a file, also when it is in the trash.
+#[utoipa::path(get, path = "/files/{file}", operation_id = "get_file", tag = "files",
+    responses((status = 200, body = File)))]
+async fn get(Path(file): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
+    read.run(async |tx, Nothing {}| file::metadata(tx, &file).await)
         .await
 }
 
@@ -52,14 +60,23 @@ async fn upload(upload: Upload<NewFile>) -> Answer {
 /// A trashed file returns 404 until somebody restores it.
 #[utoipa::path(get, path = "/files/{file}/content", operation_id = "get_file_content",
     tag = "files", params(FileQuery),
-    responses((status = 200, body = Vec<u8>, content_type = "application/octet-stream")))]
+    responses(
+        (status = 200, description = "The whole file.", content(
+            (Vec<u8> = "application/octet-stream"), (Vec<u8> = "image/gif"),
+            (Vec<u8> = "image/jpeg"), (Vec<u8> = "image/png"), (Vec<u8> = "image/webp"),
+            (Vec<u8> = "text/plain"))),
+        (status = 206, description = "The part that `Range` asks for."),
+        (status = 304, description = "The file is as `If-Modified-Since` says that you have it.")
+    ))]
 async fn content(
     Path(file): Path<Ref>,
     method: Method,
     headers: HeaderMap,
     read: Read<FileQuery>,
-) -> Result<Response, Refusal> {
-    let (file, reply) = read.value(async |tx, _| file::get(tx, &file).await).await?;
+) -> Result<Response, ApiError> {
+    let (file, reply) = read
+        .value(async |tx, _| file::readable(tx, &file).await)
+        .await?;
     let mut asked = Request::new(Body::empty());
     *asked.method_mut() = method;
     *asked.headers_mut() = headers;
@@ -133,7 +150,7 @@ async fn name_workspace(mut request: Request) -> Request {
 /// 14 days, and count towards the workspace's limit until then.
 #[utoipa::path(delete, path = "/files/{file}", operation_id = "delete_file", tag = "files",
     responses((status = 204)))]
-async fn trash(Path(file): Path<Ref>, write: Write<Nothing>) -> Answer {
+async fn trash(Path(file): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
     write
         .run(async |tx, Nothing {}| file::trash(tx, &file).await)
         .await
@@ -142,7 +159,7 @@ async fn trash(Path(file): Path<Ref>, write: Write<Nothing>) -> Answer {
 /// Restore a trashed file. Whoever may delete it may restore it.
 #[utoipa::path(post, path = "/files/{file}/restore", operation_id = "restore_file", tag = "files",
     responses((status = 200, body = File)))]
-async fn restore(Path(file): Path<Ref>, write: Write<Nothing>) -> Answer {
+async fn restore(Path(file): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
     write
         .run(async |tx, Nothing {}| file::restore(tx, &file).await)
         .await

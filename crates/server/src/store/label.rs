@@ -25,6 +25,11 @@ pub async fn list(tx: &mut Tx) -> Result<Page<Label>, Error> {
     Ok(whole(tx, names.labels))
 }
 
+pub async fn get(tx: &mut Tx, label: &Ref) -> Result<Label, Error> {
+    let names = names::load(tx).await?;
+    Ok(names.label(label).map_err(UnresolvedRef::in_path)?.clone())
+}
+
 pub async fn create(tx: &mut WriteTx, new: NewLabel) -> Result<Label, Error> {
     let NewLabel { id, name, color } = new;
     let label = Label {

@@ -12,8 +12,8 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::App;
-use crate::outer::Refusal;
-use crate::request::{Answer, Read};
+use crate::middleware::ApiError;
+use crate::request::{HandlerResult, Read};
 
 pub fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -24,7 +24,7 @@ pub fn routes() -> OpenApiRouter<App> {
 /// Return one page of workspace rows for initial sync.
 #[utoipa::path(get, path = "/sync/rows", operation_id = "sync_rows", tag = "sync",
     params(SyncPageQuery), responses((status = 200, description = "A `SyncPage`")))]
-async fn rows(read: Read<SyncPageQuery>) -> Answer {
+async fn rows(read: Read<SyncPageQuery>) -> HandlerResult {
     read.run(async |tx, query| sync::page(tx, query.after).await)
         .await
 }
@@ -38,7 +38,7 @@ const PAUSE: Duration = Duration::from_millis(200);
 /// detect dead connections.
 #[utoipa::path(get, path = "/sync/stream", operation_id = "sync_stream", tag = "sync",
     params(SyncStreamQuery), responses((status = 200, description = "A `SyncEvent` per line")))]
-async fn follow(mut read: Read<SyncStreamQuery>) -> Result<Response, Refusal> {
+async fn follow(mut read: Read<SyncStreamQuery>) -> Result<Response, ApiError> {
     let subscription = read.subscribe();
     // Fetch the first event before starting the stream so errors return a Problem.
     let first = look(&mut read).await?;
@@ -80,7 +80,7 @@ async fn next(
     look(read).await.ok()
 }
 
-async fn look(read: &mut Read<SyncStreamQuery>) -> Result<Line, Refusal> {
+async fn look(read: &mut Read<SyncStreamQuery>) -> Result<Line, ApiError> {
     let (event, reply) = read
         .value(async |tx, query| sync::changes(tx, query.after).await)
         .await?;

@@ -45,6 +45,20 @@ pub(super) async fn mine(tx: &mut Tx) -> Result<Option<MyToken>, Error> {
     }))
 }
 
+pub async fn get(tx: &mut Tx, token: &Ref) -> Result<Token, Error> {
+    let itself = TokenId(tx.caller.credential);
+    let named = |found: &Token| {
+        (token.as_str().eq_ignore_ascii_case("me") && found.id == itself)
+            || token.names(found.id.0, &found.name)
+    };
+    let found = own(tx).await?.into_iter().find(named);
+    let missing = || {
+        let detail = format!("You have no token \"{token}\". `GET /tokens` has them all.");
+        Problem::new(Code::NotFound, detail)
+    };
+    Ok(found.ok_or_else(missing)?)
+}
+
 /// Tokens cannot mint new tokens so a leaked token cannot outlive its own revocation.
 pub async fn create(tx: &mut WriteTx, by: &Person, new: NewToken) -> Result<Token, Error> {
     let NewToken {
@@ -93,17 +107,8 @@ pub async fn create(tx: &mut WriteTx, by: &Person, new: NewToken) -> Result<Toke
 }
 
 pub async fn delete(tx: &mut WriteTx, token: &Ref) -> Result<(), Error> {
-    let itself = TokenId(tx.caller.credential);
-    let named = |found: &Token| {
-        (token.as_str().eq_ignore_ascii_case("me") && found.id == itself)
-            || token.names(found.id.0, &found.name)
-    };
-    let found = own(tx).await?.into_iter().find(named);
-    let found = found.ok_or_else(|| {
-        let detail = format!("You have no token \"{token}\". `GET /tokens` has them all.");
-        Problem::new(Code::NotFound, detail)
-    })?;
-    if found.id != itself {
+    let found = get(tx, token).await?;
+    if found.id.0 != tx.caller.credential {
         tx.person()?;
     }
     sqlx::query!("delete from tokens where id = $1", found.id.0)

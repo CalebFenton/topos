@@ -15,7 +15,6 @@ pub struct Team {
     /// Status name assigned to new issues when none is specified.
     pub default_status: String,
     /// `null` when cycles are disabled for this team.
-    #[serde(default)]
     pub cycles: Option<CycleSchedule>,
     /// Ordered by position; omitted from list responses.
     #[serde(default)]
@@ -33,7 +32,6 @@ pub struct Status {
     pub position: i32,
     pub color: Color,
     /// When true, moving an issue here with an agent token notifies the token's user.
-    #[serde(default)]
     pub review: bool,
 }
 

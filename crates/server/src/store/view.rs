@@ -26,6 +26,11 @@ pub async fn list(tx: &mut Tx) -> Result<Page<View>, Error> {
     Ok(whole(tx, names.views))
 }
 
+pub async fn get(tx: &mut Tx, view: &Ref) -> Result<View, Error> {
+    let names = names::load(tx).await?;
+    Ok(names.view(view).map_err(UnresolvedRef::in_path)?.clone())
+}
+
 pub async fn create(tx: &mut WriteTx, new: NewView) -> Result<View, Error> {
     let view = whole_view(new);
     let names = names::load(tx).await?;

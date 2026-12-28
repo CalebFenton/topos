@@ -12,7 +12,7 @@ use utoipa_axum::routes;
 
 use crate::App;
 use crate::mail::Mail;
-use crate::request::{Answer, Nothing, Read, Write};
+use crate::request::{HandlerResult, Nothing, Read, Write};
 
 pub fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -31,7 +31,7 @@ pub fn routes() -> OpenApiRouter<App> {
 /// not notify. Read notifications are deleted after 30 days.
 #[utoipa::path(get, path = "/notifications", operation_id = "list_notifications", tag = "inbox",
     responses((status = 200, body = Page<Notification>)))]
-async fn list(read: Read<Nothing>) -> Answer {
+async fn list(read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| notification::list(tx).await)
         .await
 }
@@ -40,7 +40,7 @@ async fn list(read: Read<Nothing>) -> Answer {
 #[utoipa::path(patch, path = "/notifications", operation_id = "update_notifications",
     tag = "inbox", security(("person" = [])), request_body = NotificationsPatch,
     responses((status = 200, body = InboxState)))]
-async fn update(write: Write<NotificationsPatch>) -> Answer {
+async fn update(write: Write<NotificationsPatch>) -> HandlerResult {
     write
         .run(async |tx, patch| {
             let by = tx.person()?;
@@ -57,7 +57,7 @@ async fn update(write: Write<NotificationsPatch>) -> Answer {
 #[utoipa::path(put, path = "/issues/{issue}/follow", operation_id = "follow_issue", tag = "inbox",
     security(("person" = [])),
     responses((status = 200, body = Followers)))]
-async fn follow(Path(issue): Path<Ref>, write: Write<Nothing>) -> Answer {
+async fn follow(Path(issue): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
     write
         .run(async |tx, Nothing {}| {
             let by = tx.person()?;
@@ -71,7 +71,7 @@ async fn follow(Path(issue): Path<Ref>, write: Write<Nothing>) -> Answer {
 /// Direct mentions still notify you without re-following the issue.
 #[utoipa::path(delete, path = "/issues/{issue}/follow", operation_id = "unfollow_issue",
     tag = "inbox", security(("person" = [])), responses((status = 200, body = Followers)))]
-async fn unfollow(Path(issue): Path<Ref>, write: Write<Nothing>) -> Answer {
+async fn unfollow(Path(issue): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
     write
         .run(async |tx, Nothing {}| {
             let by = tx.person()?;

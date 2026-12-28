@@ -67,7 +67,12 @@ pub async fn create(tx: &mut WriteTx, stored: &Stored, name: FileName) -> Result
     Ok(file.ok_or(sqlx::Error::RowNotFound)?.0)
 }
 
-pub async fn get(tx: &mut Tx, file: &Ref) -> Result<File, Error> {
+pub async fn metadata(tx: &mut Tx, file: &Ref) -> Result<File, Error> {
+    Ok(find(tx, file).await?.0)
+}
+
+/// A file whose bytes may be read, which those of a trashed one may not.
+pub async fn readable(tx: &mut Tx, file: &Ref) -> Result<File, Error> {
     let (file, _) = find(tx, file).await?;
     if file.trashed_at.is_some() {
         let File { id, name, .. } = file;

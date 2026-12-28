@@ -17,6 +17,7 @@ pub struct Token {
     pub expires_at: Option<Timestamp>,
     /// Bearer secret; returned only in the creation response.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schema(value_type = String, required = false))]
     pub secret: Option<String>,
 }
 

@@ -29,6 +29,11 @@ pub async fn list(tx: &mut Tx, project: &Ref) -> Result<Page<Milestone>, Error> 
     Ok(whole(tx, project.milestones.clone()))
 }
 
+pub async fn get(tx: &mut Tx, project: &Ref, milestone: &Ref) -> Result<Milestone, Error> {
+    let names = names::load(tx).await?;
+    Ok(named(&names, project, milestone)?.1.clone())
+}
+
 pub async fn create(
     tx: &mut WriteTx,
     project: &Ref,

@@ -25,7 +25,6 @@ pub struct File {
     pub markdown: String,
     /// Set while in the trash, where nobody reads its bytes; modify via `DELETE /files/{file}` or
     /// `POST /files/{file}/restore`.
-    #[serde(default)]
     pub trashed_at: Option<Timestamp>,
 }
 

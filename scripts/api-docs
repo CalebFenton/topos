@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Serves docs/openapi.json with a page that shows it. The page takes Scalar from
+# a CDN, so that neither the repository nor `topos-server` carries it.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+exec node - "${TOPOS_DOCS_PORT:-7311}" <<'JS'
+const { createServer } = require("node:http");
+const { readFile } = require("node:fs/promises");
+const port = Number(process.argv[2]);
+const page = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Topos API</title>
+<body>
+<script id="api-reference" data-url="/openapi.json"></script>
+<script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1"></script>
+</body>
+</html>`;
+createServer(async (request, response) => {
+  // Read anew each time: `mise run openapi` and a reload show a change.
+  const [type, body] =
+    request.url === "/openapi.json"
+      ? ["application/json", await readFile("docs/openapi.json")]
+      : ["text/html; charset=utf-8", page];
+  response.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" });
+  response.end(body);
+}).listen(port, "127.0.0.1", () => {
+  console.log(`The API document is on http://127.0.0.1:${port}`);
+});
+JS

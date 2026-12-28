@@ -53,7 +53,7 @@ pub async fn forget_callers(app: App) {
     let stopping = app.stopping.clone();
     let work = every(Duration::from_hours(1), "forgetting callers", || {
         app.limiter.retain_recent();
-        app.strangers.retain_recent();
+        app.anonymous_limiter.retain_recent();
         std::future::ready(Ok(()))
     });
     stopping.run_until_cancelled(work).await;

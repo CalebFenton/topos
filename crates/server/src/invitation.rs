@@ -6,7 +6,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::App;
-use crate::request::{Answer, Nothing, Read, Write};
+use crate::request::{HandlerResult, Nothing, Read, Write};
 
 pub fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -17,7 +17,7 @@ pub fn routes() -> OpenApiRouter<App> {
 /// List pending invitations by email address.
 #[utoipa::path(get, path = "/invitations", operation_id = "list_invitations", tag = "invitations",
     responses((status = 200, body = Page<Invitation>)))]
-async fn list(read: Read<Nothing>) -> Answer {
+async fn list(read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| invitation::list(tx).await)
         .await
 }
@@ -28,7 +28,7 @@ async fn list(read: Read<Nothing>) -> Answer {
 #[utoipa::path(post, path = "/invitations", operation_id = "create_invitations",
     tag = "invitations", security(("admin" = [])), request_body = NewInvitations,
     responses((status = 201, body = Invitations)))]
-async fn create(write: Write<NewInvitations>) -> Answer {
+async fn create(write: Write<NewInvitations>) -> HandlerResult {
     let app = write.app().clone();
     let mut workspace = String::new();
     let (body, shape) = write
@@ -62,7 +62,7 @@ async fn create(write: Write<NewInvitations>) -> Answer {
 /// Withdraw a pending invitation. Admin only.
 #[utoipa::path(delete, path = "/invitations/{invitation}", operation_id = "delete_invitation",
     tag = "invitations", security(("admin" = [])), responses((status = 204)))]
-async fn delete(Path(email): Path<Ref>, write: Write<Nothing>) -> Answer {
+async fn delete(Path(email): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
     write
         .run(async |tx, Nothing {}| {
             let by = tx.admin()?;

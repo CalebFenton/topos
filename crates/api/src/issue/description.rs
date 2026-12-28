@@ -23,7 +23,6 @@ pub struct DescriptionVersion {
     pub version: i32,
     /// Key of the merged issue that this text was written for; `null` for the issue's own
     /// texts. That key as `{issue}` gets its versions: `/issues/ENG-2/description-versions/1`.
-    #[serde(default)]
     pub from_issue: Option<String>,
     pub actor: Actor,
     pub at: Timestamp,

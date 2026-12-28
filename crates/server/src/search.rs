@@ -12,9 +12,9 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::App;
+use crate::middleware::ApiError;
 use crate::model::Model;
-use crate::outer::Refusal;
-use crate::request::{Answer, Read};
+use crate::request::{HandlerResult, Read};
 
 pub fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -36,7 +36,7 @@ pub fn routes() -> OpenApiRouter<App> {
 /// unresolved after a large batch. Results are not paginated.
 #[utoipa::path(get, path = "/search", operation_id = "search", tag = "search",
     params(SearchQuery), responses((status = 200, body = SearchPage)))]
-async fn find(State(app): State<App>, read: Read<SearchQuery>) -> Answer {
+async fn find(State(app): State<App>, read: Read<SearchQuery>) -> HandlerResult {
     let zone = read.time_zone()?;
     let named = Ref::from(read.input.q.trim());
     let is_key = named.issue_key().is_some()
@@ -68,7 +68,7 @@ async fn similar(
     State(app): State<App>,
     Path(issue): Path<Ref>,
     read: Read<SimilarQuery>,
-) -> Answer {
+) -> HandlerResult {
     let zone = read.time_zone()?;
     let near = async |meaning: Option<&Meaning>| {
         read.value(async |tx, query| search::similar(tx, &issue, query, meaning, &zone).await)
@@ -89,9 +89,9 @@ async fn similar(
     Ok(near(Some(&meaning)).await?.1)
 }
 
-fn cannot_read(error: &anyhow::Error) -> Refusal {
+fn cannot_read(error: &anyhow::Error) -> ApiError {
     tracing::error!(?error, "the model cannot read a text");
-    Refusal(Problem::new(
+    ApiError(Problem::new(
         Code::Internal,
         "The model that searches by meaning failed. `GET /issues?filter=` finds words in titles.",
     ))

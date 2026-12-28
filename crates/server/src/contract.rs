@@ -9,6 +9,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use topos_api::{Code, FieldCode, FieldError, IDEMPOTENCY_KEY, Problem, SignInCode};
 
+use crate::document::{Location, location, resolve};
+
 pub struct Contract {
     document: Value,
     operations: HashMap<(Method, String), Operation>,
@@ -22,6 +24,10 @@ pub struct Operation {
     /// The same for boolean schemas.
     booleans: Vec<String>,
     success: u16,
+    /// Media types of the answer; empty when it has no body.
+    media_types: Vec<String>,
+    /// Where what it creates is.
+    location: Option<Location>,
     replays: bool,
     /// Response object (or list-item) field schemas for `fields` selection and read-only hints.
     fields: Map<String, Value>,
@@ -44,7 +50,7 @@ impl Contract {
                     .to_uppercase()
                     .parse()
                     .expect("the document has methods");
-                let operation = Operation::new(&document, operation);
+                let operation = Operation::new(&document, path, operation);
                 operations.insert((method, path.clone()), operation);
             }
         }
@@ -59,19 +65,23 @@ impl Contract {
     }
 
     pub fn operation(&self, method: &Method, route: &str) -> &Operation {
+        self.find(method, route)
+            .expect("every route is in the document")
+    }
+
+    /// `None` for a method that the route does not have.
+    pub fn find(&self, method: &Method, route: &str) -> Option<&Operation> {
         let method = if method == Method::HEAD {
             &Method::GET
         } else {
             method
         };
-        self.operations
-            .get(&(method.clone(), route.to_owned()))
-            .expect("every route is in the document")
+        self.operations.get(&(method.clone(), route.to_owned()))
     }
 }
 
 impl Operation {
-    fn new(document: &Value, operation: &Value) -> Self {
+    fn new(document: &Value, path: &str, operation: &Value) -> Self {
         let validator = |mut schema: Value| {
             schema["components"] = document["components"].clone();
             jsonschema::options()
@@ -83,7 +93,8 @@ impl Operation {
                                 "additionalProperties": false });
         let (mut numbers, mut booleans) = (Vec::new(), Vec::new());
         let parameters = operation["parameters"].as_array().into_iter().flatten();
-        for parameter in parameters.filter(|parameter| parameter["in"] == "query") {
+        let parameters: Vec<_> = parameters.map(|one| resolve(document, one)).collect();
+        for parameter in parameters.iter().filter(|one| one["in"] == "query") {
             let name = parameter["name"].as_str().expect("a parameter has a name");
             let schema = &parameter["schema"];
             if schema["type"].to_string().contains("integer") {
@@ -100,8 +111,7 @@ impl Operation {
                     .push(json!(name));
             }
         }
-        let mut parameters = operation["parameters"].as_array().into_iter().flatten();
-        let replays = parameters.any(|parameter| parameter["name"] == IDEMPOTENCY_KEY);
+        let replays = parameters.iter().any(|one| one["name"] == IDEMPOTENCY_KEY);
         let body = &operation["requestBody"]["content"]["application/json"]["schema"];
         let (success, answer) = operation["responses"]
             .as_object()
@@ -109,13 +119,18 @@ impl Operation {
             .flatten()
             .find(|(status, _)| status.starts_with('2'))
             .expect("every operation documents its success");
-        let answer = &answer["content"]["application/json"]["schema"];
+        let content = &resolve(document, answer)["content"];
+        let media_types = content.as_object().into_iter().flatten();
+        let media_types = media_types.map(|(name, _)| name.clone()).collect();
+        let answer = &content["application/json"]["schema"];
         Self {
             body: (!body.is_null()).then(|| validator(body.clone())),
             query: validator(query),
             numbers,
             booleans,
             success: success.parse().expect("a status is a number"),
+            media_types,
+            location: location(&document["paths"], path).filter(|_| success == "201"),
             replays,
             fields: answer_fields(document, answer),
         }
@@ -131,6 +146,27 @@ impl Operation {
 
     pub fn replays(&self) -> bool {
         self.replays
+    }
+
+    pub fn location(&self) -> Option<&Location> {
+        self.location.as_ref()
+    }
+
+    /// Whether an `Accept` header takes a media type of the answer. An answer without a body suits
+    /// every header.
+    pub fn check_accept(&self, accept: &str) -> Result<(), Problem> {
+        let takes = |media_type: &String| accepts(accept, media_type);
+        if accept.trim().is_empty()
+            || self.media_types.is_empty()
+            || self.media_types.iter().any(takes)
+        {
+            return Ok(());
+        }
+        let detail = format!(
+            "This operation answers with {}, and `Accept` takes none of it. Leave the header out.",
+            self.media_types.join(", ")
+        );
+        Err(Problem::new(Code::NotAcceptable, detail))
     }
 
     pub fn query(&self, text: &str) -> Result<Query, Problem> {
@@ -347,16 +383,28 @@ fn answer_fields(document: &Value, schema: &Value) -> Map<String, Value> {
     fields
 }
 
-fn resolve<'a>(document: &'a Value, schema: &'a Value) -> &'a Value {
-    match schema["$ref"]
-        .as_str()
-        .and_then(|name| name.strip_prefix('#'))
-    {
-        Some(pointer) => document
-            .pointer(pointer)
-            .expect("a reference points at a schema"),
-        None => schema,
-    }
+/// RFC 9110: of the ranges that match, the most specific one decides.
+fn accepts(accept: &str, media_type: &str) -> bool {
+    let matching = accept.split(',').filter_map(|range| {
+        let mut parts = range.split(';').map(str::trim);
+        let range = parts.next()?;
+        let precision = if range.eq_ignore_ascii_case(media_type) {
+            2
+        } else if range == "*/*" {
+            0
+        } else {
+            let (kind, _) = media_type.split_once('/')?;
+            range
+                .strip_suffix("/*")
+                .filter(|range| range.eq_ignore_ascii_case(kind))?;
+            1
+        };
+        let quality = parts.find_map(|part| part.strip_prefix("q=")?.parse::<f32>().ok());
+        Some((precision, quality.unwrap_or(1.0)))
+    });
+    matching
+        .max_by_key(|(precision, _)| *precision)
+        .is_some_and(|(_, quality)| quality > 0.0)
 }
 
 fn only_null(error: &jsonschema::ValidationError<'_>) -> bool {
@@ -430,5 +478,27 @@ fn find_nul(value: &Value, field: String, errors: &mut Vec<FieldError>) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::accepts;
+
+    #[test]
+    fn the_most_specific_range_of_an_accept_header_decides() {
+        for (accept, expected) in [
+            ("application/json", true),
+            ("Application/JSON; charset=utf-8", true),
+            ("text/html, */*;q=0.1", true),
+            ("application/*", true),
+            ("text/html, application/xml;q=0.9", false),
+            ("*/*, application/json;q=0", false),
+            ("application/json;q=0.5, application/*;q=0", true),
+            ("application/jsonp", false),
+            ("json", false),
+        ] {
+            assert_eq!(accepts(accept, "application/json"), expected, "{accept}");
+        }
     }
 }

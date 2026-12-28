@@ -1,6 +1,7 @@
 //! Sweep every published OpenAPI operation using its documented examples.
 
 mod credentials;
+mod effect;
 mod seed;
 mod signed;
 
@@ -45,7 +46,7 @@ impl Operation {
 const BYTES: &str = "application/octet-stream";
 
 /// One operation of each extractor in `src/request.rs` and `src/session.rs`: `Read`, `Write` with
-/// a body and without one, `Upload`, `SignedIn` and `Stranger`. What an extractor does before the
+/// a body and without one, `Upload`, `SignedIn` and `Anonymous`. What an extractor does before the
 /// handler runs is tried on these alone.
 const EXTRACTORS: [&str; 6] = [
     "get_issue",
@@ -72,13 +73,23 @@ fn operations() -> Vec<Operation> {
     let document = Arc::new(topos_server::document());
     let validators = Arc::default();
     let mut operations = Vec::new();
+    // The shared parameters and responses where each operation refers to them.
+    let whole = |value: &Value| match value["$ref"].as_str() {
+        Some(name) => document.pointer(&name[1..]).unwrap().clone(),
+        None => value.clone(),
+    };
     for (path, item) in document["paths"].as_object().unwrap() {
         for (method, spec) in item.as_object().unwrap() {
+            let mut spec = spec.clone();
+            let parameters = spec["parameters"].as_array().unwrap().iter();
+            spec["parameters"] = parameters.map(whole).collect();
+            let responses = spec["responses"].as_object_mut().unwrap();
+            responses.values_mut().for_each(|one| *one = whole(one));
             operations.push(Operation {
                 id: spec["operationId"].as_str().unwrap().to_owned(),
                 method: method.to_uppercase().parse().unwrap(),
                 path: path.clone(),
-                spec: spec.clone(),
+                spec,
                 document: document.clone(),
                 validators: Arc::clone(&validators),
             });
@@ -305,6 +316,14 @@ impl Sweep<'_> {
         Sent { path, query, body }
     }
 
+    fn success(&self) -> &Value {
+        let mut responses = self.operation.spec["responses"].as_object().unwrap().iter();
+        let (_, success) = responses
+            .find(|(status, _)| status.starts_with('2'))
+            .unwrap();
+        success
+    }
+
     fn resolve<'a>(&'a self, schema: &'a Value) -> &'a Value {
         match schema["$ref"].as_str() {
             Some(name) => self.operation.document.pointer(&name[1..]).unwrap(),
@@ -329,6 +348,8 @@ impl Sweep<'_> {
         );
         let problem: Problem = serde_json::from_str(&body).unwrap();
         assert_eq!(problem.status, status, "{what}");
+        let asks_for_a_token = headers.get("www-authenticate");
+        assert_eq!(asks_for_a_token.is_some(), status == 401, "{what}");
         assert_eq!(
             headers["x-request-id"],
             problem.request_id.to_string(),
@@ -364,6 +385,10 @@ impl Sweep<'_> {
         }
         if self.needs() == Needs::Workspace {
             self.refuses_other_workspaces(valid).await;
+        }
+        let picky = self.request(valid).header("accept", "text/html, image/*");
+        if !self.success()["content"].is_null() {
+            self.refused(picky, 406, "an answer of another type").await;
         }
         self.refuses_an_unknown_parameter(valid).await;
         if valid.body.is_some() {
@@ -428,26 +453,15 @@ impl Sweep<'_> {
         assert_eq!(first_error(&problem), ("colour", FieldCode::UnknownField));
     }
 
-    /// `Field<Ref>` puts the schema of `Ref` in place of a `$ref`, so compare what it says too.
-    fn names_an_object(&self, schema: &Value) -> bool {
-        let of_ref = &self.operation.document["components"]["schemas"]["Ref"];
-        let same = |word: &str| schema[word] == of_ref[word];
-        match schema {
-            Value::Object(words) => {
-                schema["$ref"] == "#/components/schemas/Ref"
-                    || ["type", "minLength", "maxLength"].into_iter().all(same)
-                    || words.values().any(|word| self.names_an_object(word))
-            }
-            Value::Array(choices) => choices.iter().any(|choice| self.names_an_object(choice)),
-            _ => false,
-        }
+    fn names_an_object(schema: &Value) -> bool {
+        schema.to_string().contains("#/components/schemas/Ref\"")
     }
 
     async fn refuses_what_is_foreign(&self, valid: &Sent) {
         let foreign = &self.place.foreign.handles;
         let spec = &self.operation.spec;
         let parameters = spec["parameters"].as_array().into_iter().flatten();
-        for parameter in parameters.filter(|p| self.names_an_object(&p["schema"])) {
+        for parameter in parameters.filter(|p| Self::names_an_object(&p["schema"])) {
             let name = parameter["name"].as_str().unwrap();
             let in_path = parameter["in"] == "path";
             let mut places = self.operation.path.split('/');
@@ -470,7 +484,7 @@ impl Sweep<'_> {
         let schema = &spec["requestBody"]["content"]["application/json"]["schema"];
         let properties = self.resolve(schema)["properties"].as_object();
         let properties = properties.into_iter().flatten();
-        for (name, property) in properties.filter(|(_, property)| self.names_an_object(property)) {
+        for (name, property) in properties.filter(|(_, property)| Self::names_an_object(property)) {
             let is_list = self.resolve(property)["type"] == "array";
             for handle in foreign {
                 let (value, field) = if is_list {
@@ -504,6 +518,7 @@ impl Sweep<'_> {
     async fn does_what_it_says(&self, valid: &Sent) {
         let what = &self.name;
         let key = &*self.operation.id;
+        self.saves_nothing_when_dry(valid).await;
         let answer = self
             .request(valid)
             .header(IDEMPOTENCY_KEY, key)
@@ -527,6 +542,8 @@ impl Sweep<'_> {
         } else {
             self.is_documented(schema, &serde_json::from_str(&first).unwrap(), what);
         }
+        self.is_where_it_says(&headers, status, &first).await;
+        assert!(headers.contains_key("ratelimit"), "{what}");
         if self.needs() != Needs::Workspace {
             return;
         }

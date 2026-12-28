@@ -29,7 +29,6 @@ pub struct Project {
     /// Starts at 1 and increments on each description change.
     pub description_version: i32,
     // `None` in `Names`; the browser computes live counts from its rows.
-    #[serde(default)]
     pub progress: Option<Progress>,
     pub created_by: Actor,
     pub created_at: Timestamp,

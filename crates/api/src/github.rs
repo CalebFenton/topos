@@ -15,6 +15,7 @@ pub struct GitHub {
     pub last_call_at: Option<Timestamp>,
     /// Webhook signing secret; returned only when connecting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schema(value_type = String, required = false))]
     pub secret: Option<String>,
 }
 

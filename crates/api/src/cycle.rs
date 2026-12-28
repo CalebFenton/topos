@@ -19,7 +19,6 @@ pub struct Cycle {
     pub ends_on: Date,
     /// Issue counts. Completed cycles keep the snapshot from closing, before open issues rolled over.
     // `None` in `Names` until closed; the browser computes live counts from its rows.
-    #[serde(default)]
     pub progress: Option<Progress>,
 }
 

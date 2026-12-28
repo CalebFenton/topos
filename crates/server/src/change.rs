@@ -7,7 +7,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::App;
-use crate::request::{Answer, Read};
+use crate::request::{HandlerResult, Read};
 
 pub fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new().routes(routes!(list))
@@ -19,7 +19,7 @@ pub fn routes() -> OpenApiRouter<App> {
 /// are not separate changes; file deletion emits one change per referencing issue.
 #[utoipa::path(get, path = "/changes", operation_id = "list_changes", tag = "changes",
     params(ChangesQuery), responses((status = 200, body = Changes)))]
-async fn list(mut read: Read<ChangesQuery>) -> Answer {
+async fn list(mut read: Read<ChangesQuery>) -> HandlerResult {
     let wait = read.input.wait.unwrap_or_default();
     let end = Instant::now() + Duration::from_secs(wait.into());
     let mut subscription = read.subscribe();

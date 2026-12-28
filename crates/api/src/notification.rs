@@ -14,7 +14,6 @@ pub struct Notification {
     pub issue: String,
     pub title: String,
     /// True for news that the issue went to the trash, while it is there.
-    #[serde(default)]
     pub trashed: bool,
     pub comment: Option<CommentId>,
     /// Plain-text excerpt of `comment` with Markdown stripped.

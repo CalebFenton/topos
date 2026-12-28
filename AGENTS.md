@@ -23,6 +23,7 @@ Run commands from the repository root. Agent shells export `RUSTUP_TOOLCHAIN`, w
 | Test deploy, rollback, and restore locally (~2 min plus any missing image builds; fails on a busy host) | `TOPOS_PORT=... mise run drill` (`drill restore` and `drill deploy` run each half) |
 | Run Playwright browser checks (~40 s for one file, 75 s for all) | `mise run e2e people.spec.ts` (`mise run e2e-many` benchmarks 100,000 issues) |
 | Exercise CLI or MCP against fresh agents | `scripts/try-agents` (run `seed` once, then a surface and model) |
+| Regenerate the API document after an edit of a handler or of `topos-api` (`mise run api-docs` shows it in a browser) | `mise run openapi` and commit `docs/openapi.json` |
 | Regenerate the schema snapshot and the offline SQLx query cache after query or migration edits | `mise run sqlx-prepare` and commit `crates/server/schema.generated.sql` and `crates/server/.sqlx/` |
 
 Build with `--workspace` rather than `-p` (for example, `cargo build --workspace --bin topos-server`): `-p` compiles most crates a second time with a different feature set.

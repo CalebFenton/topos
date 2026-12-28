@@ -1,6 +1,6 @@
 # Topos API: core
 
-The OpenAPI document (`/api/v1/openapi.json`) is the reference for paths, parameters, fields, limits, enums, examples, and per-operation rules; `topos-server` generates it from code doc comments and validates every request against it. `toposctl call OPERATION --help` displays the same text. This document specifies cross-cutting API conventions: transport, authentication, handles, errors, pagination, writes, filters, the change feed, migration, and agent interfaces. Server internals live in [docs/architecture.md](architecture.md).
+The OpenAPI 3.2 document ([docs/openapi.json](openapi.json), which a server serves at `/api/v1/openapi.json`) is the reference for paths, parameters, fields, limits, enums, examples, and per-operation rules; `topos-server` generates it from code doc comments and validates every request against it. `toposctl call OPERATION --help` displays the same text. This document specifies cross-cutting API conventions: transport, authentication, handles, errors, pagination, writes, filters, the change feed, migration, and agent interfaces. Server internals live in [docs/architecture.md](architecture.md).
 
 This API targets coding agents on a developer machine (via `toposctl` or HTTP) and the browser app (which uses the same write endpoints).
 
@@ -10,7 +10,9 @@ This API targets coding agents on a developer machine (via `toposctl` or HTTP) a
 
 - All paths below are prefixed with `/api/v1` unless noted otherwise. Bodies are UTF-8 JSON with `snake_case` field names.
 - Timestamps are RFC 3339 in UTC. Calendar dates (such as `due_date`) are `YYYY-MM-DD`.
-- `/api/v1/openapi.json` requires no credentials; `topos-server openapi` prints it without a database.
+- `/api/v1/openapi.json` requires no credentials; `topos-server openapi` prints it without a database. `mise run api-docs` shows the committed one in a browser.
+- A create that answers `201` with one object sends its path in `Location`. A dry run and a batch do not.
+- `RateLimit` and `RateLimit-Policy` on every response within a rate limit say how many requests are left. A `401` has `WWW-Authenticate: Bearer`.
 
 ### Authentication
 
@@ -77,9 +79,11 @@ Every 4xx and 5xx response returns an RFC 9457 problem document (`application/pr
 | 403 | `forbidden` | Insufficient role, restricted token kind, browser-only endpoint, or unauthorized workspace. | No |
 | 404 | `not_found` | Unknown path or object not in this workspace. | No |
 | 405 | `method_not_allowed` | Path does not support this HTTP method. | No |
+| 406 | `not_acceptable` | `Accept` takes none of the media types of the operation. | No |
 | 409 | `conflict` | State conflict; branch on `reason`. | No |
 | 413 | `too_large` | Body exceeds size limit (`detail` gives limit) or workspace file quota is full. | No |
 | 415 | `unsupported_media_type` | Expected `application/json` (or `application/octet-stream` for file uploads). | No |
+| 416 | `range_not_satisfiable` | The file has no such part. | No |
 | 422 | `validation_failed` | Invalid request field(s); inspect `errors[]`. | No |
 | 422 | `idempotency_key_reused` | `Idempotency-Key` was previously used for a different request. | No |
 | 429 | `rate_limited` | Rate limit exceeded; wait `Retry-After` seconds. | Yes, after wait |

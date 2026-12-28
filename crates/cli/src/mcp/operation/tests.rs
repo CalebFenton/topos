@@ -29,7 +29,8 @@ fn every_operation_can_be_called_with_its_example() {
         let spec = &document["paths"][&path][&method];
         let mut arguments = Map::new();
         let mut expected = path.clone();
-        for parameter in spec["parameters"].as_array().unwrap() {
+        let parameters = spec["parameters"].as_array().unwrap().iter();
+        for parameter in parameters.map(|one| resolve(&document, one)) {
             let (name, example) = (parameter["name"].as_str().unwrap(), &parameter["example"]);
             if parameter["in"] == "path" {
                 let text = example.as_str().unwrap().replace(' ', "%20");

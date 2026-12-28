@@ -29,6 +29,11 @@ pub async fn list(tx: &mut Tx, team: &Ref) -> Result<Page<Status>, Error> {
     Ok(whole(tx, team.statuses.clone()))
 }
 
+pub async fn get(tx: &mut Tx, team: &Ref, status: &Ref) -> Result<Status, Error> {
+    let names = names::load(tx).await?;
+    Ok(named(&names, team, status)?.1.clone())
+}
+
 pub async fn create(tx: &mut WriteTx, team: &Ref, new: NewStatus) -> Result<Status, Error> {
     let NewStatus {
         id,

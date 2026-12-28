@@ -5,7 +5,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::App;
-use crate::request::{Answer, Nothing, Read};
+use crate::request::{HandlerResult, Nothing, Read};
 
 pub fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -21,7 +21,7 @@ pub fn routes() -> OpenApiRouter<App> {
 /// `progress` and never hold open issues.
 #[utoipa::path(get, path = "/teams/{team}/cycles", operation_id = "list_cycles", tag = "cycles",
     responses((status = 200, body = Page<Cycle>)))]
-async fn list(Path(team): Path<Ref>, read: Read<Nothing>) -> Answer {
+async fn list(Path(team): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| cycle::list(tx, &team).await)
         .await
 }
@@ -29,7 +29,7 @@ async fn list(Path(team): Path<Ref>, read: Read<Nothing>) -> Answer {
 /// Get a cycle by number, `active`, or `next`.
 #[utoipa::path(get, path = "/teams/{team}/cycles/{cycle}", operation_id = "get_cycle",
     tag = "cycles", responses((status = 200, body = Cycle)))]
-async fn get(Path((team, cycle)): Path<(Ref, Ref)>, read: Read<Nothing>) -> Answer {
+async fn get(Path((team, cycle)): Path<(Ref, Ref)>, read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| cycle::get(tx, &team, &cycle).await)
         .await
 }

@@ -274,6 +274,7 @@ mod tests {
             "version": 1, "created_by": { "user": "ann", "agent": false, "client": "web" },
             "created_at": format!("2026-12-22T{at}:00Z"),
             "updated_at": format!("2026-12-22T{at}:00Z"),
+            "mentions": [], "edited_by": null, "trashed_at": null,
         });
         serde_json::from_value(comment).unwrap()
     }

@@ -8,7 +8,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::App;
-use crate::request::{Answer, Nothing, Read, Write};
+use crate::request::{HandlerResult, Nothing, Read, Write};
 
 pub fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -27,7 +27,7 @@ pub fn routes() -> OpenApiRouter<App> {
 /// List issues matching a filter.
 #[utoipa::path(get, path = "/issues", operation_id = "list_issues", tag = "issues",
     params(IssueQuery), responses((status = 200, body = Page<Issue>)))]
-async fn list(read: Read<IssueQuery>) -> Answer {
+async fn list(read: Read<IssueQuery>) -> HandlerResult {
     let zone = read.time_zone()?;
     read.leaving_out(Issue::ONLY_ALONE)
         .run(async |tx, query| issue::list(tx, query, &zone).await)
@@ -42,8 +42,9 @@ async fn list(read: Read<IssueQuery>) -> Answer {
 /// the create.
 #[utoipa::path(post, path = "/issues", operation_id = "create_issue", tag = "issues",
     params(CreateIssueQuery), request_body = NewIssue,
+    extensions(("x-topos-conflicts" = json!(["id_taken", "name_taken", "in_trash", "cycle"]))),
     responses((status = 201, body = Issue)))]
-async fn create(State(app): State<App>, write: Write<NewIssue>) -> Answer {
+async fn create(State(app): State<App>, write: Write<NewIssue>) -> HandlerResult {
     let CreateIssueQuery { similar } = write.query()?;
     let meaning = if similar {
         let NewIssue {
@@ -74,8 +75,10 @@ async fn create(State(app): State<App>, write: Write<NewIssue>) -> Answer {
 /// Issue numbers and response list rows follow request order. Validation errors
 /// report every invalid entry at once, such as `issues[3].status`.
 #[utoipa::path(post, path = "/issues/batch", operation_id = "create_issues", tag = "issues",
-    request_body = NewIssues, responses((status = 201, body = Issues)))]
-async fn create_batch(write: Write<NewIssues>) -> Answer {
+    request_body = NewIssues,
+    extensions(("x-topos-conflicts" = json!(["id_taken", "name_taken", "in_trash", "cycle"]))),
+    responses((status = 201, body = Issues)))]
+async fn create_batch(write: Write<NewIssues>) -> HandlerResult {
     write
         .leaving_out(Issue::ONLY_ALONE)
         .run(async |tx, new| issue::create_batch(tx, new).await)
@@ -91,8 +94,10 @@ async fn create_batch(write: Write<NewIssues>) -> Answer {
 /// `rank_before` place the issues consecutively in request order. No batch delete
 /// exists.
 #[utoipa::path(patch, path = "/issues/batch", operation_id = "update_issues", tag = "issues",
-    request_body = IssuesPatch, responses((status = 200, body = Issues)))]
-async fn update_batch(write: Write<IssuesPatch>) -> Answer {
+    request_body = IssuesPatch,
+    extensions(("x-topos-conflicts" = json!(["value_changed", "description_changed", "edit_mismatch", "in_trash", "cycle"]))),
+    responses((status = 200, body = Issues)))]
+async fn update_batch(write: Write<IssuesPatch>) -> HandlerResult {
     write
         .leaving_out(Issue::ONLY_ALONE)
         .run(async |tx, patch| issue::update_batch(tx, patch).await)
@@ -102,7 +107,7 @@ async fn update_batch(write: Write<IssuesPatch>) -> Answer {
 /// Get an issue, including trashed issues.
 #[utoipa::path(get, path = "/issues/{issue}", operation_id = "get_issue", tag = "issues",
     responses((status = 200, body = Issue)))]
-async fn get(Path(issue): Path<Ref>, read: Read<Nothing>) -> Answer {
+async fn get(Path(issue): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| issue::get(tx, &issue).await)
         .await
 }
@@ -110,7 +115,7 @@ async fn get(Path(issue): Path<Ref>, read: Read<Nothing>) -> Answer {
 /// Get an issue with its comments, links, and referenced issues.
 #[utoipa::path(get, path = "/issues/{issue}/context", operation_id = "get_issue_context",
     tag = "issues", responses((status = 200, body = IssueContext)))]
-async fn context(Path(issue): Path<Ref>, read: Read<Nothing>) -> Answer {
+async fn context(Path(issue): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| issue::context(tx, &issue).await)
         .await
 }
@@ -123,11 +128,13 @@ async fn context(Path(issue): Path<Ref>, read: Read<Nothing>) -> Answer {
 /// at most one other issue. Self-relations and `blocks` or `duplicate_of` cycles
 /// (including trashed issues) return 409 with `cycle`.
 #[utoipa::path(put, path = "/issues/{issue}/relations/{type}/{other}", operation_id = "add_relation",
-    tag = "issues", responses((status = 200, body = Issue)))]
+    tag = "issues",
+    extensions(("x-topos-conflicts" = json!(["in_trash", "cycle", "already_duplicate"]))),
+    responses((status = 200, body = Issue)))]
 async fn relate(
     Path((issue, how, other)): Path<(Ref, String, Ref)>,
     write: Write<Nothing>,
-) -> Answer {
+) -> HandlerResult {
     let how = RelationType::named(&how)?;
     write
         .run(async |tx, Nothing {}| issue::relate(tx, &issue, how, &other, true).await)
@@ -139,11 +146,13 @@ async fn relate(
 /// Removing an absent relation is a no-op. Removing `duplicate_of` does not reopen
 /// the issue.
 #[utoipa::path(delete, path = "/issues/{issue}/relations/{type}/{other}",
-    operation_id = "remove_relation", tag = "issues", responses((status = 200, body = Issue)))]
+    operation_id = "remove_relation", tag = "issues",
+    extensions(("x-topos-conflicts" = json!(["in_trash"]))),
+    responses((status = 200, body = Issue)))]
 async fn unrelate(
     Path((issue, how, other)): Path<(Ref, String, Ref)>,
     write: Write<Nothing>,
-) -> Answer {
+) -> HandlerResult {
     let how = RelationType::named(&how)?;
     write
         .run(async |tx, Nothing {}| issue::relate(tx, &issue, how, &other, false).await)
@@ -152,8 +161,10 @@ async fn unrelate(
 
 /// Update the specified fields on an issue.
 #[utoipa::path(patch, path = "/issues/{issue}", operation_id = "update_issue", tag = "issues",
-    request_body = IssuePatch, responses((status = 200, body = Issue)))]
-async fn update(Path(issue): Path<Ref>, write: Write<IssuePatch>) -> Answer {
+    request_body = IssuePatch,
+    extensions(("x-topos-conflicts" = json!(["value_changed", "description_changed", "edit_mismatch", "in_trash", "cycle"]))),
+    responses((status = 200, body = Issue)))]
+async fn update(Path(issue): Path<Ref>, write: Write<IssuePatch>) -> HandlerResult {
     write
         .run(async |tx, patch| issue::update(tx, &issue, patch).await)
         .await
@@ -170,7 +181,7 @@ async fn update(Path(issue): Path<Ref>, write: Write<IssuePatch>) -> Answer {
 /// and relations are removed with change-log entries.
 #[utoipa::path(delete, path = "/issues/{issue}", operation_id = "trash_issue", tag = "issues",
     responses((status = 200, body = Issue)))]
-async fn trash(Path(issue): Path<Ref>, write: Write<Nothing>) -> Answer {
+async fn trash(Path(issue): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
     write
         .run(async |tx, Nothing {}| issue::trash(tx, &issue).await)
         .await
@@ -179,7 +190,7 @@ async fn trash(Path(issue): Path<Ref>, write: Write<Nothing>) -> Answer {
 /// Restore a trashed issue and reattach its sub-issues.
 #[utoipa::path(post, path = "/issues/{issue}/restore", operation_id = "restore_issue",
     tag = "issues", responses((status = 200, body = Issue)))]
-async fn restore(Path(issue): Path<Ref>, write: Write<Nothing>) -> Answer {
+async fn restore(Path(issue): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
     write
         .run(async |tx, Nothing {}| issue::restore(tx, &issue).await)
         .await
@@ -197,8 +208,10 @@ async fn restore(Path(issue): Path<Ref>, write: Write<Nothing>) -> Answer {
 /// if combined relations would form a cycle, or `in_trash` if either issue is
 /// trashed. Retrying a completed merge is a no-op.
 #[utoipa::path(post, path = "/issues/{issue}/merge", operation_id = "merge_issue", tag = "issues",
-    request_body = MergeIssue, responses((status = 200, body = Issue)))]
-async fn merge(Path(issue): Path<Ref>, write: Write<MergeIssue>) -> Answer {
+    request_body = MergeIssue,
+    extensions(("x-topos-conflicts" = json!(["in_trash", "cycle"]))),
+    responses((status = 200, body = Issue)))]
+async fn merge(Path(issue): Path<Ref>, write: Write<MergeIssue>) -> HandlerResult {
     write
         .run(async |tx, merge| issue::merge(tx, &issue, merge).await)
         .await
@@ -212,9 +225,11 @@ async fn merge(Path(issue): Path<Ref>, write: Write<MergeIssue>) -> Answer {
 /// does not change `updated_at`. Later edits to title or description keep the mark
 /// record, set `current` to false, notify the reader once, and match `read:no`.
 #[utoipa::path(put, path = "/issues/{issue}/read", operation_id = "mark_issue_read",
-    tag = "read-mark",
-    security(("browser" = [])), request_body = MarkRead, responses((status = 200, body = Issue)))]
-async fn mark_read(Path(issue): Path<Ref>, write: Write<MarkRead>) -> Answer {
+    tag = "read-marks",
+    security(("browser" = [])), request_body = MarkRead,
+    extensions(("x-topos-conflicts" = json!(["description_changed", "in_trash"]))),
+    responses((status = 200, body = Issue)))]
+async fn mark_read(Path(issue): Path<Ref>, write: Write<MarkRead>) -> HandlerResult {
     write
         .run(async |tx, mark| {
             let by = tx.person()?;
@@ -227,8 +242,10 @@ async fn mark_read(Path(issue): Path<Ref>, write: Write<MarkRead>) -> Answer {
 ///
 /// Allowed only for the user who set the mark, in a browser session.
 #[utoipa::path(delete, path = "/issues/{issue}/read", operation_id = "unmark_issue_read",
-    tag = "read-mark", security(("browser" = [])), responses((status = 200, body = Issue)))]
-async fn unmark_read(Path(issue): Path<Ref>, write: Write<Nothing>) -> Answer {
+    tag = "read-marks", security(("browser" = [])),
+    extensions(("x-topos-conflicts" = json!(["in_trash"]))),
+    responses((status = 200, body = Issue)))]
+async fn unmark_read(Path(issue): Path<Ref>, write: Write<Nothing>) -> HandlerResult {
     write
         .run(async |tx, Nothing {}| {
             let by = tx.person()?;
@@ -242,7 +259,7 @@ async fn unmark_read(Path(issue): Path<Ref>, write: Write<Nothing>) -> Answer {
 #[utoipa::path(get, path = "/issues/{issue}/description-versions",
     operation_id = "list_description_versions", tag = "issues",
     responses((status = 200, body = Page<DescriptionVersion>)))]
-async fn versions(Path(issue): Path<Ref>, read: Read<Nothing>) -> Answer {
+async fn versions(Path(issue): Path<Ref>, read: Read<Nothing>) -> HandlerResult {
     read.leaving_out(DescriptionVersion::ONLY_ALONE)
         .run(async |tx, Nothing {}| issue::versions(tx, &issue).await)
         .await
@@ -254,7 +271,7 @@ async fn versions(Path(issue): Path<Ref>, read: Read<Nothing>) -> Answer {
 #[utoipa::path(get, path = "/issues/{issue}/description-versions/{version}",
     operation_id = "get_description_version", tag = "issues",
     responses((status = 200, body = DescriptionVersion)))]
-async fn version(Path((issue, version)): Path<(Ref, Ref)>, read: Read<Nothing>) -> Answer {
+async fn version(Path((issue, version)): Path<(Ref, Ref)>, read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| issue::version(tx, &issue, &version).await)
         .await
 }

@@ -2,7 +2,7 @@ use serde_json::json;
 
 use crate::world::{Agent, Browser};
 
-/// Seed objects matching `PATH_EXAMPLES` in `src/document.rs` and return the generated file ID.
+/// Seed objects matching `PATH_PARAMETERS` in `src/document/components.rs` and return the generated file ID.
 pub async fn seed(agent: &Agent, caleb: &Browser, ann: &Browser, slug: &str) -> String {
     let new = json!({ "emails": ["ann@example.com", "ben@example.com"], "role": "member" });
     caleb.post("/invitations", new).await;

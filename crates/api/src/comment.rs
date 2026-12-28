@@ -15,19 +15,16 @@ pub struct Comment {
     /// Starts at 1 and increments on each edit. Pass in `expect` to guard against concurrent edits.
     pub version: i32,
     /// Usernames mentioned with `@`; unknown names notify nobody.
-    #[serde(default)]
     pub mentions: Vec<String>,
     pub created_by: Actor,
     pub created_at: Timestamp,
     /// Who wrote the present text, when that was an edit (`version` above 1). `null` when
     /// Topos has no record of that edit, such as one made in another tracker.
-    #[serde(default)]
     pub edited_by: Option<Actor>,
     /// When the present text was written.
     pub updated_at: Timestamp,
     /// Set while in the trash; modify via `DELETE /comments/{comment}` or
     /// `POST /comments/{comment}/restore`.
-    #[serde(default)]
     pub trashed_at: Option<Timestamp>,
 }
 

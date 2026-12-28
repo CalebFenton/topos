@@ -6,8 +6,10 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::App;
-use crate::outer::{Refusal, Sender, request_id};
-use crate::request::{Answer, Nothing, Read, Reply, Write, in_time, input, read_body, text_header};
+use crate::middleware::{ApiError, RequestContext, request_id};
+use crate::request::{
+    ApiResponse, HandlerResult, Nothing, Read, Write, in_time, input, read_body, text_header,
+};
 
 pub fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -16,9 +18,9 @@ pub fn routes() -> OpenApiRouter<App> {
 }
 
 /// Return GitHub connection status and webhook URL.
-#[utoipa::path(get, path = "/github", operation_id = "get_github", tag = "workspace",
+#[utoipa::path(get, path = "/github", operation_id = "get_github", tag = "github",
     responses((status = 200, body = GitHub)))]
-async fn get(read: Read<Nothing>) -> Answer {
+async fn get(read: Read<Nothing>) -> HandlerResult {
     read.run(async |tx, Nothing {}| github::get(tx).await).await
 }
 
@@ -29,10 +31,10 @@ async fn get(read: Read<Nothing>) -> Answer {
 /// `application/json`, and the "Pull requests" event (one per organization, or
 /// one per repository on a personal account). Matching pull requests link and
 /// transition issues according to `receive_github`.
-#[utoipa::path(put, path = "/github", operation_id = "connect_github", tag = "workspace",
+#[utoipa::path(put, path = "/github", operation_id = "connect_github", tag = "github",
     security(("admin" = [])),
     responses((status = 200, body = GitHub)))]
-async fn connect(write: Write<Nothing>) -> Answer {
+async fn connect(write: Write<Nothing>) -> HandlerResult {
     write
         .run(async |tx, Nothing {}| {
             let by = tx.admin()?;
@@ -42,10 +44,10 @@ async fn connect(write: Write<Nothing>) -> Answer {
 }
 
 /// Disconnect GitHub and reject subsequent webhook deliveries. Admin only.
-#[utoipa::path(delete, path = "/github", operation_id = "disconnect_github", tag = "workspace",
+#[utoipa::path(delete, path = "/github", operation_id = "disconnect_github", tag = "github",
     security(("admin" = [])),
     responses((status = 204)))]
-async fn disconnect(write: Write<Nothing>) -> Answer {
+async fn disconnect(write: Write<Nothing>) -> HandlerResult {
     write
         .run(async |tx, Nothing {}| {
             let by = tx.admin()?;
@@ -77,9 +79,9 @@ async fn disconnect(write: Write<Nothing>) -> Answer {
 /// Duplicate or out-of-order deliveries are harmless. Each event carries full PR
 /// state, so later events recover missed ones; redeliver a lost merge from GitHub.
 #[utoipa::path(post, path = "/github/{workspace}", operation_id = "receive_github",
-    tag = "workspace", security(("github" = [])), request_body = GitHubEvent,
+    tag = "github", security(("github" = [])), request_body = GitHubEvent,
     responses((status = 200, body = Heard)))]
-async fn hear(signed: Signed) -> Answer {
+async fn hear(signed: Signed) -> HandlerResult {
     let Signed { app, caller, event } = signed;
     let limit = app.store.time_to_answer();
     // Detach the write so a 10s GitHub client timeout does not abort it.
@@ -92,7 +94,7 @@ async fn hear(signed: Signed) -> Answer {
     let answer = write
         .await
         .map_err(|_| Problem::new(Code::Internal, "A fault in Topos. Deliver the event again."))?;
-    Ok(Reply::from(answer?))
+    Ok(ApiResponse::from(answer?))
 }
 
 /// GitHub webhook payload whose HMAC signature is verified before body parsing.
@@ -103,9 +105,9 @@ struct Signed {
 }
 
 impl FromRequest<App> for Signed {
-    type Rejection = Refusal;
+    type Rejection = ApiError;
 
-    async fn from_request(request: Request, app: &App) -> Result<Self, Refusal> {
+    async fn from_request(request: Request, app: &App) -> Result<Self, ApiError> {
         let (mut parts, body) = request.into_parts();
         let workspace = Path::<String>::from_request_parts(&mut parts, app).await;
         // Strip NUL bytes because Postgres text columns reject them.
@@ -118,8 +120,8 @@ impl FromRequest<App> for Signed {
         let body: Bytes = read_body(&parts, body, app).await?;
         let caller = app.store.github_caller(&workspace, signature, &body);
         let caller = caller.await?;
-        if let Some(sender) = parts.extensions.get::<Sender>() {
-            sender.set(caller.workspace().0, caller.credential());
+        if let Some(context) = parts.extensions.get::<RequestContext>() {
+            context.set_caller(caller.workspace().0, caller.credential());
         }
         let input = input(&parts, Body::from(body), app).await?;
         Ok(Self {
