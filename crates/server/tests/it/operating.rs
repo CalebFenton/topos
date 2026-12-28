@@ -248,6 +248,13 @@ async fn sigterm_ends_waits_and_finishes_writes(owner: PgPool) {
 async fn a_server_that_stops_mails_nothing_twice(owner: PgPool) {
     let seeded = Server::start(owner.clone()).await;
     let agent = seeded.acme().await;
+    sqlx::raw_sql(
+        "begin; set local session_replication_role = replica;
+         update members set email_notifications = true; commit",
+    )
+    .execute(&owner)
+    .await
+    .unwrap();
     agent.issues(["Which one?"]).await;
     let ask = json!({ "body": "@caleb, which one?" });
     agent.post("/issues/ENG-1/comments", ask).await;

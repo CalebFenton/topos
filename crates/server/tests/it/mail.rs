@@ -44,6 +44,12 @@ async fn mail_goes_out_once_for_what_stays_unread(owner: PgPool) {
     agent.post("/issues/ENG-1/comments", ask).await;
     let assign = json!({ "issues": ["ENG-1", "ENG-2"], "set": { "assignee": "ann" } });
     agent.patch("/issues/batch", assign).await.unwrap();
+    assert_eq!(ann.get("/users/me").await["mail"], false);
+    assert_eq!(caleb.get("/users/me").await["mail"], false);
+    assert_eq!(mails(&world, ann_mail).await, None, "opt-in by default");
+    assert_eq!(server.take_mail(caleb_mail), None);
+    change(ann, "/users/me", json!({ "mail": true })).await;
+    change(caleb, "/users/me", json!({ "mail": true })).await;
     let hour = SignedDuration::from_hours(1);
     mail_all(&server.store, &server.mail, hour).await;
     assert_eq!(server.take_mail(ann_mail), None);
@@ -102,6 +108,13 @@ async fn a_mail_server_that_says_nothing_holds_up_nobody(owner: PgPool) {
     let statement_timeout = Duration::from_millis(500);
     let server = Server::open(owner, Limits::default(), ROOM, statement_timeout).await;
     let agent = server.acme().await;
+    sqlx::raw_sql(
+        "begin; set local session_replication_role = replica;
+         update members set email_notifications = true; commit",
+    )
+    .execute(&server.owner)
+    .await
+    .unwrap();
     agent.issues(["Which one?"]).await;
     let ask = json!({ "body": "@caleb, which one?" });
     agent.post("/issues/ENG-1/comments", ask).await;
@@ -138,7 +151,13 @@ async fn a_mail_server_that_says_nothing_holds_up_nobody(owner: PgPool) {
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn an_inbox_that_overflows_is_one_mail(owner: PgPool) {
     let world = World::new(owner).await;
-    let World { server, agent, .. } = &world;
+    let World {
+        server,
+        caleb,
+        agent,
+        ..
+    } = &world;
+    change(caleb, "/users/me", json!({ "mail": true })).await;
     agent.issues(["Asked too often"]).await;
     let ask = json!({ "body": "@caleb, which one?" });
     agent.post("/issues/ENG-1/comments", ask).await;
@@ -166,6 +185,13 @@ async fn a_workspace_that_cannot_be_written_holds_up_no_other(owner: PgPool) {
         let ask = json!({ "body": format!("@{name}, which one?") });
         agent.post("/issues/ENG-1/comments", ask).await;
     }
+    sqlx::raw_sql(
+        "begin; set local session_replication_role = replica;
+         update members set email_notifications = true; commit",
+    )
+    .execute(&server.owner)
+    .await
+    .unwrap();
     let login = server.owner.connect_options();
     let login = login
         .as_ref()

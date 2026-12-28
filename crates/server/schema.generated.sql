@@ -59,7 +59,7 @@ CREATE TABLE public.members (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     removed_at timestamp with time zone,
     private_seq bigint DEFAULT 0 NOT NULL,
-    email_notifications boolean DEFAULT true NOT NULL,
+    email_notifications boolean DEFAULT false NOT NULL,
     CONSTRAINT chk_members_role CHECK ((role = ANY (ARRAY['admin'::text, 'member'::text]))),
     CONSTRAINT chk_members_username CHECK (((length(username) <= 32) AND (lower(username) <> ALL (ARRAY['me'::text, 'none'::text]))))
 );

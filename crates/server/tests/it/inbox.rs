@@ -459,6 +459,7 @@ async fn a_person_hears_that_an_agent_trashed_their_issue(owner: PgPool) {
         "older news wait in the trash"
     );
     let server = &world.server;
+    change(&world.caleb, "/users/me", json!({ "mail": true })).await;
     crate::mail::mail_all(&server.store, &server.mail, jiff::SignedDuration::ZERO).await;
     let mail = server.take_mail("caleb@acme.test").unwrap();
     assert!(

@@ -68,7 +68,7 @@ pub(super) async fn join(
         email: session.email.clone(),
         role,
         active: true,
-        mail: before.is_none_or(|user| user.mail),
+        mail: before.is_some_and(|user| user.mail),
     };
     refuse_taken(&names, &after)?;
     save(tx, &after).await?;

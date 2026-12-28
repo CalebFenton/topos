@@ -193,6 +193,8 @@ test("everybody sees which text a person has read", async ({ page, workspace }) 
 
 test("a subscriber gets news in the inbox and by mail", async ({ workspace }) => {
   const dana = await workspace.join("dana", "Dana Reyes");
+  await dana.goto("settings/people");
+  await dana.getByLabel("Email unread inbox notifications").check();
   const key = await workspace.ann.issue("Followed");
   await openIssue(dana, key);
   await dana.keyboard.press("Shift+S");
@@ -204,8 +206,13 @@ test("a subscriber gets news in the inbox and by mail", async ({ workspace }) =>
   await expect.poll(async () => (await mails(workspace.address("dana"))).join()).toContain("It was the disk after all");
 });
 
-test("a person switches the mail about notifications off", async ({ page, workspace }) => {
+test("email notifications are off by default, and a person can opt in and out", async ({ page, workspace }) => {
   await page.goto("settings/people");
-  await page.getByLabel("Email unread inbox notifications").uncheck();
+  const box = page.getByLabel("Email unread inbox notifications");
+  await expect(box).not.toBeChecked();
+  expect(await workspace.ann.get("users/ann")).toMatchObject({ mail: false });
+  await box.check();
+  await expect.poll(() => workspace.ann.get("users/ann")).toMatchObject({ mail: true });
+  await box.uncheck();
   await expect.poll(() => workspace.ann.get("users/ann")).toMatchObject({ mail: false });
 });

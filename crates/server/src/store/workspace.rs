@@ -95,7 +95,7 @@ pub async fn create(owner: &PgPool, new: NewWorkspace) -> Result<String, Error> 
         email: new.email.to_lowercase(),
         role: Role::Admin,
         active: true,
-        mail: true,
+        mail: false,
     };
     user::save(&mut tx, &admin).await?;
     let secret = new_secret("topos_");

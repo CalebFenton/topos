@@ -1,6 +1,6 @@
 # Topos API: core
 
-The OpenAPI 3.2 document ([docs/openapi.json](openapi.json), which a server serves at `/api/v1/openapi.json`) is the reference for paths, parameters, fields, limits, enums, examples, and per-operation rules; `topos-server` generates it from code doc comments and validates every request against it. `toposctl call OPERATION --help` displays the same text. This document specifies cross-cutting API conventions: transport, authentication, handles, errors, pagination, writes, filters, the change feed, migration, and agent interfaces. Server internals live in [docs/architecture.md](architecture.md).
+The OpenAPI 3.2 document ([docs/openapi.json](openapi.json), which a server serves at `/api/v1/openapi.json`) is the reference for paths, parameters, fields, limits, enums, examples, and per-operation rules; `topos-server` generates it from code doc comments and validates every request against it, and `toposctl` embeds it at compile time. This document specifies cross-cutting API conventions: transport, authentication, handles, errors, pagination, writes, filters, the change feed, migration, and agent interfaces. Server internals live in [docs/architecture.md](architecture.md).
 
 This API targets coding agents on a developer machine (via `toposctl` or HTTP) and the browser app (which uses the same write endpoints).
 
@@ -253,11 +253,11 @@ Agents connect via CLI (`toposctl`) or MCP (`toposctl mcp`), authenticated with 
 - **Shell agents:** Run `mkdir -p ~/.agents/skills/topos && toposctl skill > ~/.agents/skills/topos/SKILL.md` (regenerate after upgrading `toposctl`).
 - **MCP clients:** Configure `{ "mcpServers": { "topos": { "command": "toposctl", "args": ["mcp"] } } }` over stdio.
 
-Both surfaces derive operations dynamically from the server's OpenAPI document:
+`toposctl` embeds `docs/openapi.json` at compile time, so neither the CLI nor `toposctl mcp` fetches the document over the network at startup:
 
-- High-frequency workflows have dedicated `toposctl` subcommands with compact text output; `toposctl call OPERATION key=value...` invokes any operation (`toposctl call --list` lists permitted operations; `toposctl call OPERATION --help` prints arguments).
-- `toposctl mcp` exposes nine core operations as direct tools plus `call_operation` and `describe_operation`, filtered to operations the token's `security` permits.
-- Both `toposctl call` and MCP flatten path, query, and body arguments into one object. JSON from `toposctl` omits `null` fields; MCP omits empty arrays too.
+- Every operation that an `agent` token may call has a dedicated `toposctl <noun> <verb>` command with compact text output (enforced by `crates/cli/tests/topos/coverage.rs`); `-j` prints JSON omitting `null` fields.
+- `toposctl mcp` exposes ten high-frequency operations as direct `topos_*` tools (`topos_search_issues`, `topos_list_similar_issues`, `topos_list_issues`, `topos_get_issue_context`, `topos_create_issue`, `topos_update_issue`, `topos_claim_issue`, `topos_create_comment`, `topos_create_link`, `topos_add_relation`) plus `topos_describe_operation` and `topos_call_operation`, filtered to operations the token's `security` permits.
+- MCP flattens path, query, and body arguments into one object and omits `null` fields and empty arrays from JSON responses.
 - File operations use local filesystem paths: `uploadFile` takes `path`, and `getFileContent` takes `saveTo`.
 - MCP errors are text: field errors or `detail`, the available names, and the `current` values of a `409`.
 - `toposctl` maps errors to exit codes: `1` no final answer (network, `429`, `500`, `503`), `2` wrong request, `3` unknown name (`404`, or a `422` whose violations are all `unknown_reference`), `4` not signed in or not allowed (`401`, `403`), `5` conflict (`409`). With `-j`, stderr has one line `{"error": {...}}`, which names flags in place of API fields.

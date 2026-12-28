@@ -150,3 +150,9 @@ begin atomic
     where s.workspace_id = i.workspace_id and s.issue_id = i.id and s.user_id = f.id
       and not s.follows);
 end;
+
+-- Mail ---------------------------------------------------------------------
+
+-- Email digests are opt-in: only sign-in codes and workspace invitations go out
+-- by default.
+alter table members alter column email_notifications set default false;
