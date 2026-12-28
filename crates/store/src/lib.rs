@@ -12,7 +12,6 @@ mod error;
 pub mod favorite;
 pub mod file;
 pub mod github;
-pub mod import;
 pub mod invitation;
 pub mod issue;
 pub mod label;
@@ -93,6 +92,14 @@ impl Store {
             wakes: Wakes::default(),
             patience,
         }
+    }
+
+    /// Sets how long a follower waits for news of a change before it reads the log anyway
+    /// (default 15 s).
+    #[must_use]
+    pub fn look_again_after(mut self, time: Duration) -> Self {
+        self.wakes.look_again_after(time);
+        self
     }
 
     /// Total database budget per request (3x `patience`), covering both

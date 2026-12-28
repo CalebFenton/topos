@@ -12,7 +12,7 @@ use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::task::JoinSet;
-use topos_api::{FieldCode, IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, Problem, TOPOS_SEQ};
+use topos_api::{FieldCode, IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, Method, Problem, TOPOS_SEQ};
 
 use self::credentials::{Callers, Needs};
 use self::seed::{seed, seed_foreign};
@@ -108,7 +108,16 @@ fn lanes() -> BTreeMap<String, Vec<Operation>> {
 async fn every_operation_keeps_the_contract(owner: PgPool) {
     let server = Arc::new(Server::start(owner).await);
     let zebra = server.workspace("zebra-space", "zebra-user").await;
-    let foreign = Arc::new(seed_foreign(&zebra).await);
+    let handles = seed_foreign(&zebra).await;
+    let owner = server.sign_in("zebra-user@zebra-space.test").await;
+    let owner = owner.open("zebra-space");
+    let hook = owner.request(Method::Put, "/github", Value::Null).await;
+    let token = &zebra.get("/tokens").await["items"][0]["id"];
+    let secret = [&hook.unwrap()["secret"], token].map(|text| text.as_str().unwrap().to_owned());
+    let foreign = Arc::new(Foreign {
+        secrets: secret.into_iter().chain([zebra.token.clone()]).collect(),
+        handles,
+    });
     server.workspace("acme", "boss").await;
     let acme = Arc::new(server.sign_in("boss@acme.test").await.open("acme"));
     let ann = json!({ "emails": ["ann@example.com"], "role": "member" });
@@ -143,7 +152,11 @@ async fn every_operation_keeps_the_contract(owner: PgPool) {
                 http: reqwest::Client::new(),
                 witness,
                 callers,
+                foreign,
             };
+            // The browser's own load is in no published document.
+            let rows = place.witness.get("/sync/rows").await.to_string();
+            place.foreign.assert_absent(&rows, "", "GET /sync/rows");
             for mut operation in operations {
                 operation.show("file", &file);
                 let name = format!("{} {}", operation.method, operation.path);
@@ -152,7 +165,7 @@ async fn every_operation_keeps_the_contract(owner: PgPool) {
                     place: &place,
                     operation,
                 };
-                sweep.run(&foreign).await;
+                sweep.run().await;
             }
         });
     }
@@ -175,6 +188,28 @@ fn every_operation_has_a_name_of_its_own() {
     assert_eq!(names.len(), all);
 }
 
+/// What another workspace holds, and no answer here may.
+struct Foreign {
+    /// Names and ids, which a request can name.
+    handles: Vec<String>,
+    secrets: Vec<String>,
+}
+
+impl Foreign {
+    /// `except` is what the request itself said.
+    #[track_caller]
+    fn assert_absent(&self, answer: &str, except: &str, what: &str) {
+        let answer = answer.to_lowercase().replace(&except.to_lowercase(), "");
+        let held = self.handles.iter().chain(&self.secrets);
+        let mut held = held.map(|one| one.to_lowercase());
+        let leaked = held.find(|one| answer.contains(one));
+        assert!(
+            leaked.is_none() && !answer.contains(FOREIGN),
+            "{what} leaks {leaked:?}: {answer}"
+        );
+    }
+}
+
 /// A seeded workspace and those who call it.
 struct Place {
     url: String,
@@ -182,6 +217,7 @@ struct Place {
     /// Read-only agent used to inspect `head()` without mutating the workspace.
     witness: Agent,
     callers: Callers,
+    foreign: Arc<Foreign>,
 }
 
 struct Sweep<'a> {
@@ -198,7 +234,7 @@ struct Sent {
 }
 
 impl Sweep<'_> {
-    async fn run(&self, foreign: &[String]) {
+    async fn run(&self) {
         let valid = self.example();
         if self.needs() == Needs::Nothing && self.operation.method == "GET" {
             let answer = self.request(&valid).send().await;
@@ -221,7 +257,7 @@ impl Sweep<'_> {
         if valid.body.is_some() {
             self.refuses_an_unknown_field(&valid).await;
         }
-        self.refuses_what_is_foreign(&valid, foreign).await;
+        self.refuses_what_is_foreign(&valid).await;
         let after = self.place.witness.head().await;
         assert_eq!(
             after, before,
@@ -407,7 +443,8 @@ impl Sweep<'_> {
         }
     }
 
-    async fn refuses_what_is_foreign(&self, valid: &Sent, foreign: &[String]) {
+    async fn refuses_what_is_foreign(&self, valid: &Sent) {
+        let foreign = &self.place.foreign.handles;
         let spec = &self.operation.spec;
         let parameters = spec["parameters"].as_array().into_iter().flatten();
         for parameter in parameters.filter(|p| self.names_an_object(&p["schema"])) {
@@ -460,12 +497,8 @@ impl Sweep<'_> {
             );
         }
         // Error detail may echo the sent handle, but must not reveal other foreign data.
-        let text = json!(problem).to_string().replace(handle, "");
-        assert!(
-            !text.to_lowercase().contains(FOREIGN),
-            "{}: {case} leaks: {text}",
-            self.name
-        );
+        let (text, what) = (json!(problem).to_string(), format!("{}: {case}", self.name));
+        self.place.foreign.assert_absent(&text, handle, &what);
     }
 
     async fn does_what_it_says(&self, valid: &Sent) {
@@ -483,15 +516,11 @@ impl Sweep<'_> {
             status.is_success(),
             "{what}: the example is refused: {first}"
         );
+        self.place.foreign.assert_absent(&first, "", what);
         let documented = &self.operation.spec["responses"][status.as_str()];
         assert!(!documented.is_null(), "{what}: {status} is not documented");
         let schema = &documented["content"]["application/json"]["schema"];
-        let line = &documented["content"]["application/x-ndjson"]["schema"];
-        if !line.is_null() {
-            for text in first.lines() {
-                self.is_documented(line, &serde_json::from_str(text).unwrap(), what);
-            }
-        } else if !documented["content"][BYTES].is_null() {
+        if !documented["content"][BYTES].is_null() {
             assert!(!first.is_empty(), "{what}: no bytes");
         } else if schema.is_null() {
             assert_eq!(first, "", "{what}: a body that is not documented");

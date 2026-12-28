@@ -36,7 +36,7 @@ done
 export TOPOS_CLI=$bin/toposctl
 issues=24
 [[ ${1:-} != many ]] || issues=1
-"$TOPOS_CLI" call create_team key=ENG name=Engineering >/dev/null
+"$TOPOS_CLI" team create ENG Engineering >/dev/null
 jq -n --argjson issues "$issues" '[range(1; $issues + 1) | {
   team: "ENG",
   title: "Issue number \(.)",
@@ -55,5 +55,11 @@ if [[ ${1:-} == many ]]; then
   "${psql[@]}" -d topos_e2e <many.sql
   node many.ts
 else
-  npx playwright test "$@"
+  npx playwright test "$@" || {
+    status=$?
+    # The next run writes a new server.log.
+    cp ../target/e2e/server.log ../target/e2e/last-failed-server.log
+    echo "The log of the server is kept in target/e2e/last-failed-server.log." >&2
+    exit "$status"
+  }
 fi

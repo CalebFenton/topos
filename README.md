@@ -119,22 +119,12 @@ scripts/production operator create-workspace --slug acme --name Acme \
 
 Replace the example workspace and the email address with your own. The second command prints the first API token. Caddy serves plain HTTP, so put a reverse proxy that handles HTTPS in front of it.
 
-### Import from Linear or Plane
+### Move from another tracker
 
-Topos can import your existing issues with their keys, dates, authors, and comments. The export scripts only read from the old tracker, and they report what Topos cannot hold. They need `jq`. Before you import, sign in to `toposctl` with an administrator's **Person** token.
-
-For Linear, sign in to [linctl](https://github.com/dorkitude/linctl), and then export a team and import it:
+A coding agent can move your issues, because it can read the old tracker with that tracker's own command line and write with `toposctl`. An administrator, or an agent with an administrator's token, can give each issue its old number, so `ENG-42` stays `ENG-42`:
 
 ```sh
-scripts/from-linear ~/linear-export ENG
-scripts/import-linear ~/linear-export
+toposctl issue create --team ENG --number 42 -t "Password reset link works only once"
 ```
 
-For Plane, sign in to [planectl](https://github.com/CalebFenton/planectl), and then export a project and import it:
-
-```sh
-scripts/from-plane ~/plane-export ENG
-toposctl import ~/plane-export/topos.jsonl
-```
-
-Plane attachments do not move with the issues. The [import reference](docs/api.md#import-and-export) describes what each import keeps, and how to match old email addresses to Topos users.
+New issues continue from the highest number. The [migration reference](docs/api.md#migration) describes the rules.

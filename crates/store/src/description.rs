@@ -104,8 +104,8 @@ pub(crate) async fn before(
            from description_versions v
            join changes c on c.object_id = v.object
              and (c.changed #>> '{description_version,to}')::int = v.version
-           -- An import logs the first text that it brings as its own. Who wrote it and when is in
-           -- the fields of that row, which outlive the issue, with the username of that day.
+           -- An issue from another tracker keeps its own time and author. They are in the fields of
+           -- the row that brought it, which outlive the issue, with the username of that day.
            left join usernames n
              on c.op = 'create' and n.username = c.changed #>> '{created_by,to,user}'
            left join members m on m.id = case when c.op = 'create' then n.user_id else c.user_id end

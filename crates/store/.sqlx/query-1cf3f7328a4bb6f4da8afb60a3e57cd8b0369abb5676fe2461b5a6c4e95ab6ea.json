@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with chosen as (\n           insert into issue_numbers (team_id, number, issue_id)\n           select * from unnest($1::uuid[], $2::int4[], $3::uuid[])\n           returning team_id, number\n         )\n         update teams t set last_issue_number = greatest(t.last_issue_number, c.highest)\n         from (select team_id, max(number) as highest from chosen group by team_id) c\n         where t.id = c.team_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Int4Array",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1cf3f7328a4bb6f4da8afb60a3e57cd8b0369abb5676fe2461b5a6c4e95ab6ea"
+}

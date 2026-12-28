@@ -34,7 +34,7 @@ const STATUSES: [(&str, Category, &str); 6] = [
 
 const REVIEW: &str = "In Review";
 
-pub(crate) fn standard_statuses() -> Vec<Status> {
+fn standard_statuses() -> Vec<Status> {
     let statuses = STATUSES.iter().zip(0..);
     let statuses = statuses.map(|(&(name, category, color), position)| Status {
         id: StatusId::new(),
@@ -79,7 +79,7 @@ pub async fn create(tx: &mut WriteTx, new: NewTeam) -> Result<Team, Error> {
     insert(tx, team).await
 }
 
-pub(crate) async fn insert(tx: &mut WriteTx, team: Team) -> Result<Team, Error> {
+async fn insert(tx: &mut WriteTx, team: Team) -> Result<Team, Error> {
     let mut statuses = team.statuses.iter();
     let default = statuses.find(|status| status.name == team.default_status);
     sqlx::query!(
@@ -160,7 +160,7 @@ pub async fn update(tx: &mut WriteTx, team: &Ref, patch: TeamPatch) -> Result<Te
 }
 
 /// Rejects keys held by another team, including former keys in `team_keys`.
-pub(crate) fn refuse_taken(names: &Names, team: TeamId, key: &str) -> Result<(), Problem> {
+fn refuse_taken(names: &Names, team: TeamId, key: &str) -> Result<(), Problem> {
     let mut keys = names.team_keys.iter();
     match keys.find(|(id, taken)| *id != team && taken == key) {
         Some((_, key)) => Err(Problem::name_taken("team key", key.clone())),

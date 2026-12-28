@@ -2,17 +2,14 @@ use std::collections::BTreeSet;
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use serde_json::json;
-use sqlx::types::Json;
 use topos_api::{
     Actor, Code, Comment, CommentBody, CommentId, CommentPatch, CommentQuery, CommentVersion,
-    ImportComment, Imported, IssueId, Miss, Names, NewComment, NotificationReason, ObjectKind, Op,
-    Page, Problem, Reason, Ref, TeamId, UserId,
+    IssueId, Miss, NewComment, NotificationReason, ObjectKind, Op, Page, Problem, Reason, Ref,
+    TeamId, UserId,
 };
 use uuid::Uuid;
 
 use crate::change::{Logged, trash_op};
-use crate::import::{Lines, whose};
 use crate::mention;
 use crate::notification::{self, News};
 use crate::page::{Paged, whole};
@@ -229,7 +226,7 @@ pub async fn restore(tx: &mut WriteTx, comment: &Ref) -> Result<Comment, Error> 
 
 async fn removable(tx: &mut WriteTx, comment: &Ref) -> Result<Found, Error> {
     let found = writable(tx, comment).await?;
-    if tx.caller.user != found.author && !tx.caller.admin {
+    if tx.caller.user != found.author && !tx.caller.admin() {
         let detail = "The author of a comment or an admin deletes it and puts it back. An agent's \
                       token does not act as an admin.";
         return Err(Problem::new(Code::Forbidden, detail).into());
@@ -282,7 +279,8 @@ pub(crate) async fn purge(tx: &mut WriteTx) -> Result<bool, Error> {
 
 pub async fn versions(tx: &mut Tx, comment: &Ref) -> Result<Page<CommentVersion>, Error> {
     let id = find(tx, comment).await?.comment.id;
-    // An import logs the first text that it brings as its own.
+    // A comment from another tracker keeps its own time and author, and not those of the log row
+    // that brought it.
     let rows = sqlx::query!(
         r#"select v.version, v.body, m.username as "username?",
                   case when c.op = 'create' then k.created_at else c.at end as "at!",
@@ -436,84 +434,4 @@ async fn load(tx: &mut Tx, ids: &[Uuid]) -> Result<Vec<Found>, Error> {
         mentions: row.mentions.into_iter().map(UserId).collect(),
     });
     Ok(found.collect())
-}
-
-pub(crate) async fn import(
-    tx: &mut WriteTx,
-    names: &Names,
-    comments: Vec<ImportComment>,
-    done: &mut Imported,
-) -> Result<(), Error> {
-    let issues: Vec<_> = comments.iter().map(|line| &line.issue).collect();
-    let issues = issue::resolve_all(tx, issues).await?;
-    let mut lines = Lines::of("comments");
-    let (mut rows, mut texts) = (Vec::new(), Vec::new());
-    for line in comments {
-        let whose = whose(names, &issues, &line.issue, &line.author);
-        let row = line.id().and_then(|id| Ok((id, whose?)));
-        let Some((id, (issue, user))) = lines.next(row) else {
-            continue;
-        };
-        let ImportComment {
-            issue: key,
-            comment: NewComment { id: _, body },
-            version,
-            author,
-            created_at,
-            updated_at,
-        } = line;
-        rows.push(json!({
-            "id": id, "issue_id": issue, "body": body, "version": version.or(1),
-            "created_by": user, "created_by_agent": author.agent,
-            "created_by_client": author.client, "created_at": created_at,
-            "updated_at": updated_at.or(created_at)
-        }));
-        texts.push((id, key, body.into_inner()));
-    }
-    lines.done()?;
-    let bodies: Vec<_> = texts.iter().map(|(.., body)| body.as_str()).collect();
-    let mentions = mention::of(tx, &bodies).await?;
-    for (row, mentions) in rows.iter_mut().zip(mentions) {
-        row["mentions"] = json!(mentions);
-    }
-    let created = sqlx::query_scalar!(
-        "insert into comments (id, issue_id, body, version, created_by, created_by_agent,
-                               created_by_client, created_at, updated_at, mentions)
-         select id, issue_id, body, version, created_by, created_by_agent,
-                created_by_client, created_at, updated_at, mentions
-         from jsonb_populate_recordset(null::comments, $1)
-         on conflict (workspace_id, id) do nothing returning id",
-        Json(rows) as _,
-    )
-    .fetch_all(&mut *tx.db)
-    .await?;
-    done.count(created.len(), 0);
-    let ids: Vec<_> = texts.iter().map(|(id, ..)| id.0).collect();
-    let here = load(tx, &ids).await?;
-    for (id, key, body) in texts {
-        let found = here.iter().find(|found| found.comment.id == id);
-        let found = found.ok_or(sqlx::Error::RowNotFound)?;
-        if created.contains(&id.0) {
-            tx.record(found.scope, None, Some(&found.comment));
-        } else if found.comment.body == body {
-            done.count(0, 1);
-        } else {
-            let left = format!("comment {id} on {key}: it is here with another text");
-            done.left_out.push(left);
-        }
-    }
-    Ok(())
-}
-
-pub(crate) async fn export(
-    tx: &mut Tx,
-    names: &Names,
-    issues: &[Uuid],
-) -> Result<Vec<ImportComment>, Error> {
-    let ids = of_issues(tx, issues).await?;
-    let comments = load(tx, &ids).await?.into_iter();
-    let comments = comments.filter(|found| found.comment.trashed_at.is_none());
-    Ok(comments
-        .map(|found| ImportComment::of(found.comment, names))
-        .collect())
 }

@@ -147,27 +147,6 @@ pub struct StatusDelete {
     pub move_to: Option<Ref>,
 }
 
-impl From<Status> for NewStatus {
-    fn from(status: Status) -> Self {
-        let Status {
-            id,
-            name,
-            category,
-            position: _,
-            color,
-            review,
-        } = status;
-        Self {
-            id: Field(Some(id)),
-            name: name.try_into().expect("a stored name is a valid one"),
-            category,
-            position: Field(None),
-            color: Field(Some(color)),
-            review: Field(Some(review)),
-        }
-    }
-}
-
 impl Team {
     pub const ONLY_ALONE: &'static [&'static str] = &["statuses"];
 

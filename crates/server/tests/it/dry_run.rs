@@ -81,7 +81,6 @@ async fn a_dry_run_is_refused_as_the_write_would_be(owner: PgPool) {
         (Method::Post, "/invitations", invite),
         (Method::Post, "/tokens", token),
         (Method::Put, "/github", json!(null)),
-        (Method::Post, "/import", json!({})),
         (Method::Get, "/issues", json!(null)),
     ] {
         let refused = caleb

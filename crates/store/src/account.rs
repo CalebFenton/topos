@@ -121,7 +121,7 @@ impl Store {
         let place = places
             .find(|place| place.expires_at.is_some() && place.slug.eq_ignore_ascii_case(workspace))
             .ok_or_else(|| not_invited(workspace))?;
-        Ok(session.caller(place.workspace_id, place.slug, false))
+        Ok(session.caller(place.workspace_id, place.slug, None))
     }
 
     async fn places(&self, session: &Session) -> Result<Vec<Place>, Error> {

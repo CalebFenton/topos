@@ -185,7 +185,8 @@ impl IssueRow {
 }
 
 impl NewIssue {
-    /// Builds a new row (number and rank unassigned) by applying the patch logic to a blank row.
+    /// Builds a new row (rank unassigned, `number` 0 unless given) by applying the patch logic to
+    /// a blank row.
     pub fn row(
         self,
         names: &Names,
@@ -198,6 +199,7 @@ impl NewIssue {
             r#ref: _,
             id,
             team,
+            number,
             title,
             description,
             status,
@@ -232,6 +234,7 @@ impl NewIssue {
         let team = misses.check("team", names.team(&team));
         let mut blank = IssueRow::blank(team, names, now);
         blank.id = id.0.unwrap_or(blank.id);
+        blank.number = number.or(0);
         blank.created_by_agent = agent;
         client.clone_into(&mut blank.created_by_client);
         let row = patch.change(blank, team, names, &issue, now, &mut misses);

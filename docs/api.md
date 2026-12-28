@@ -1,6 +1,6 @@
 # Topos API: core
 
-The OpenAPI document (`/api/v1/openapi.json`) is the reference for paths, parameters, fields, limits, enums, examples, and per-operation rules; `topos-server` generates it from code doc comments and validates every request against it. `toposctl call OPERATION --help` displays the same text. This document specifies cross-cutting API conventions: transport, authentication, handles, errors, pagination, writes, filters, the change feed, import/export, and agent interfaces. Server internals live in [docs/architecture.md](architecture.md).
+The OpenAPI document (`/api/v1/openapi.json`) is the reference for paths, parameters, fields, limits, enums, examples, and per-operation rules; `topos-server` generates it from code doc comments and validates every request against it. `toposctl call OPERATION --help` displays the same text. This document specifies cross-cutting API conventions: transport, authentication, handles, errors, pagination, writes, filters, the change feed, migration, and agent interfaces. Server internals live in [docs/architecture.md](architecture.md).
 
 This API targets coding agents on a developer machine (via `toposctl` or HTTP) and the browser app (which uses the same write endpoints).
 
@@ -90,7 +90,7 @@ Conflict `reason` values on `409` responses (with `existing` naming the blocking
 
 | `reason` | Conflict | Extra fields |
 | --- | --- | --- |
-| `name_taken` | Name, key, username, or slug is already in use. | `existing` |
+| `name_taken` | Name, key, username, slug, or issue `number` is already in use. | `existing` |
 | `id_taken` | Client-supplied `id` is already in use. | `existing` |
 | `cycle` | Parent, `blocks`, or `duplicate_of` chain would loop. | `path` (issue keys in loop) |
 | `already_duplicate` | Issue is already a duplicate of another. | `existing` |
@@ -153,6 +153,7 @@ Field-level limits live in the OpenAPI document. Request- and system-level limit
 
 - `POST` creates return `201` with the created object; other writes return `200` with the updated object; `DELETE` calls that leave no object return `204` with an empty body. `POST /issues?similar=true` embeds the issue's opening passage, stores that vector with the write, and returns up to five nearest existing issues in `similar` (combinable with `?dry_run=true`).
 - Creates of teams, statuses, labels, views, projects, milestones, issues, and comments accept an optional client-generated UUIDv7 `id`.
+- Creates of issues accept an optional `number` from admins and their agents (see [Migration](#migration)); anybody else gets `403`.
 - `PATCH` updates only specified fields. Explicit `null` clears nullable fields and returns `invalid_value` on non-nullable fields.
 - `PATCH` replaces `labels` wholesale; `add_labels` and `remove_labels` mutate label membership without a prior read.
 - Concurrent writes to distinct fields merge cleanly. On the same field, last write wins except for `description` (requires `description_version`) and [`expect`](#conditional-writes).
@@ -183,7 +184,7 @@ Every `POST`, `PATCH`, `PUT`, and `DELETE` (except the exclusions below) accepts
 
 #### Dry runs
 
-`?dry_run=true` on a workspace write runs the whole write, including the checks that wait for a commit, answers as the write would, and rolls back: no change, no `seq`, no idempotency record. `POST /files`, `POST /invitations`, `POST /tokens`, `PUT /github`, and `POST /import` do not take it (`422` `unknown_field`), because they do more than write to the database or answer with a secret.
+`?dry_run=true` on a workspace write runs the whole write, including the checks that wait for a commit, answers as the write would, and rolls back: no change, no `seq`, no idempotency record. `POST /files`, `POST /invitations`, `POST /tokens`, and `PUT /github` do not take it (`422` `unknown_field`), because they do more than write to the database or answer with a secret.
 
 ### Compatibility
 
@@ -258,29 +259,20 @@ Start tailing from a list `head` or response `Topos-Seq` via `GET /changes?after
 
 The browser uses a private `/sync` feed excluded from this contract; there is no public event stream.
 
-## Import and export
+## Migration
 
-Import and export exist for migrating Plane projects and Linear workspaces and will be removed after cutover; they do not accept new object kinds.
+An agent moves issues from another tracker: it reads them with that tracker's own CLI or API, and writes them with `toposctl`. Issues can keep their keys, so that references in branches, commits, and texts still lead to them:
 
-`POST /import` requires an admin via browser session or `person` token (`agent` tokens receive `403`). It is the only endpoint that sets issue numbers, timestamps, and historical authors:
+```sh
+toposctl issue create --team ENG --number 42 -t "Login fails" --description-file ENG-42.md
+```
 
-- Earlier lists in the payload can be referenced by later lists, and sub-issues must follow their parents (`toposctl import FILE` orders and chunks automatically).
-- Imports are additive and idempotent: existing objects are never overwritten (issues match by `id` or key, projects and comments by `id`, links by URL, views by `id` or name; existing teams/projects gain only missing statuses/milestones).
-- `left_out` reports existing objects that differ from the payload and impossible relations (such as cycles). Validation errors reject the whole request and report each failing line.
-- Unknown email addresses create inactive former members (`active: false`, no sign-in) so authorship and assignments stay intact; inviting that email later activates the member with their history.
-- Automated authors omit `user` (`{ "agent": true, "client": "GitHub" }`).
-- Timestamps must match the status category. Imports do not auto-close duplicates, and imported comments or links do not advance `updated_at`.
-- New teams may import `schedule` and `cycles`, which Topos advances to the current date. Team issue counters advance past every imported number and `last_number`; former keys keep resolving.
-- Lexical search indexes imported issues immediately; semantic embeddings lag behind (~1 to 10 minutes per 1,000 issues on a busy host).
-- The change log records imports as `create` entries authored by the importing admin at import time.
+- `number` (`--number`) on `POST /issues` and in each entry of `POST /issues/batch` fixes the key of a new issue. It takes the role `admin`: an admin's browser session, `person` token, or `agent` token.
+- A number that is or was ever in use returns `409` `name_taken` with the key in `existing`. That includes the numbers of issues that were merged, moved to another team, or erased. Two entries of a batch with one number return `422`.
+- The team counts on from the highest number: after `ENG-42`, the next issue without a `number` is `ENG-43`.
+- Times and authors are those of the write. Put the original ones into the description or a comment if they matter.
 
-**Export (`GET /export`).** Streams NDJSON lines in `Import` format reproducing issues, trash, and manual order. Exports omit the change log, prior description and comment versions, comments and files in the trash, favorites, tokens, invitations, roles, and active status. `toposctl export > FILE` exits non-zero on truncated streams.
-
-**Migration scripts.** All extraction scripts are read-only against the source tracker and report unsupported fields. Use `--as old@example.com=username` to remap user identities.
-
-- **Linear:** Run `scripts/from-linear DIR [TEAM...]`, then `scripts/import-linear DIR [--as OLD=NEW...]` (resumable; uploads files <= 25 MB, rewrites links, and runs `toposctl import`). Milestone text and project documents append to project descriptions; issue documents append to issue descriptions; oversized text and project updates/comments attach as linked Markdown files; team documents become a `"Documents of <Team>"` project. Team cycles and each issue's current cycle migrate (earlier cycles, cycle names, and inter-cycle gaps do not). Run import on the same day as extraction so closing cycles do not roll over empty.
-- **Plane:** Run `scripts/from-plane DIR PROJECT`, then `toposctl import DIR/topos.jsonl`. Attachments do not migrate. Projects lacking a review status receive `In Review`.
-- **Verification:** Run `scripts/check-import linear|plane DIR [OLD=NEW...]` to compare the imported workspace line by line against the extraction (and verify Linear file downloads).
+`scripts/production backup` writes a complete copy of the database and its files, and `scripts/production restore` brings it back. There is no export through the API.
 
 ## Agents
 

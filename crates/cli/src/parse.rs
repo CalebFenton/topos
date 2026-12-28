@@ -86,8 +86,8 @@ enum Heeds {
 
 fn heeds(path: &[&str]) -> Heeds {
     match path {
-        ["export" | "mcp" | "skill"] => Heeds::Nothing,
-        ["auth", "login" | "logout"] | ["token", "create"] | ["import"] => Heeds::Json,
+        ["mcp" | "skill"] => Heeds::Nothing,
+        ["auth", "login" | "logout"] | ["token", "create"] => Heeds::Json,
         ["file", "upload"] => Heeds::Key,
         ["call"]
         | [

@@ -40,8 +40,28 @@ export async function signedIn(context: BrowserContext, email: string) {
   expect(answer.status()).toBe(200);
 }
 
-/** Fixture signed in as Ann with a fresh session per test to stay under per-session rate limits. */
-export const test = base.extend({
+/** Signed in as Ann with a fresh session per test to stay under per-session rate limits. */
+export const test = base.extend<{ noPageErrors: void }>({
+  /**
+   * Fails a test when any page of any context throws what nothing catches, such as a panic of the
+   * WebAssembly. It closes the page, so that the test ends there and not after a timeout.
+   */
+  noPageErrors: [
+    async ({ browser }, use) => {
+      const errors: Error[] = [];
+      const watch = (context: BrowserContext) => {
+        context.on("weberror", (thrown) => {
+          errors.push(thrown.error());
+          void thrown.page()?.close();
+        });
+      };
+      browser.on("context", watch);
+      await use();
+      browser.off("context", watch);
+      expect(errors, "errors that no code of the page caught").toEqual([]);
+    },
+    { auto: true },
+  ],
   context: async ({ context }, use) => {
     await signedIn(context, "ann@example.com");
     await use(context);

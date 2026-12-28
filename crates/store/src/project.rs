@@ -1,18 +1,17 @@
 use std::collections::{BTreeSet, HashMap};
 
-use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use topos_api::{
-    Actor, Category, DescriptionVersion, Field, FieldCode, FieldError, ImportProject, Imported,
-    IssueId, IssueRow, Milestone, Miss, Misses, Name, Names, NewProject, ObjectKind, Page, Problem,
-    Progress, Project, ProjectId, ProjectPatch, ProjectStatus, Reason, Ref, Rewrite,
+    Actor, Category, DescriptionVersion, Field, FieldCode, FieldError, IssueId, IssueRow, Miss,
+    Misses, Name, Names, NewProject, ObjectKind, Page, Problem, Progress, Project, ProjectId,
+    ProjectPatch, ProjectStatus, Reason, Ref, Rewrite,
 };
 use uuid::Uuid;
 
 use crate::change::{Logged, refuse_taken};
 use crate::page::whole;
 use crate::tx::{Scope, Tx, WriteTx};
-use crate::{Error, description, favorite, issue, milestone, names};
+use crate::{Error, description, favorite, issue, names};
 
 impl Logged for Project {
     const OBJECT: ObjectKind = ObjectKind::Project;
@@ -42,7 +41,7 @@ pub async fn get(tx: &mut Tx, project: &Ref) -> Result<Project, Error> {
 
 pub async fn create(tx: &mut WriteTx, new: NewProject) -> Result<Project, Error> {
     let names = names::load(tx).await?;
-    let project = blank(&names, new, caller(tx, &names), tx.now)?;
+    let project = new_project(tx, &names, new)?;
     refuse_taken(&names.projects, &project)?;
     insert(tx, &names, &project).await?;
     Ok(project)
@@ -57,12 +56,7 @@ fn caller(tx: &Tx, names: &Names) -> Actor {
     }
 }
 
-fn blank(
-    names: &Names,
-    new: NewProject,
-    created_by: Actor,
-    at: Timestamp,
-) -> Result<Project, Problem> {
+fn new_project(tx: &WriteTx, names: &Names, new: NewProject) -> Result<Project, Problem> {
     let NewProject {
         id,
         name,
@@ -85,9 +79,9 @@ fn blank(
         description: None,
         description_version: 0,
         progress: Some(Progress::default()),
-        created_by,
-        created_at: at,
-        updated_at: at,
+        created_by: caller(tx, names),
+        created_at: tx.now,
+        updated_at: tx.now,
     };
     let patch = ProjectPatch {
         name: Field(Some(name)),
@@ -134,63 +128,6 @@ async fn insert(tx: &mut WriteTx, names: &Names, project: &Project) -> Result<()
     save_teams(tx, project).await?;
     save_text(tx, project).await?;
     tx.record(Scope::default(), None, Some(project));
-    milestone::insert(tx, project.id, &project.milestones).await
-}
-
-pub(crate) async fn import(
-    tx: &mut WriteTx,
-    names: &mut Names,
-    line: ImportProject,
-    done: &mut Imported,
-) -> Result<(), Error> {
-    let id = line.id()?;
-    let ImportProject {
-        project: new,
-        milestones,
-        description_version,
-        author,
-        created_at,
-        updated_at,
-    } = line;
-    let author = author.actor(names)?;
-    let new = blank(names, new, author, created_at).map_err(|problem| problem.within("project"))?;
-    let mut new = Project {
-        description_version: description_version.or(1),
-        updated_at,
-        ..new
-    };
-    let known = names.projects.iter_mut().find(|project| project.id == id);
-    let Some(known) = known else {
-        refuse_taken(&names.projects, &new)?;
-        new.milestones = milestone::in_order(&new, milestones)?;
-        insert(tx, names, &new).await?;
-        done.count(1, 0);
-        names.projects.push(new);
-        return Ok(());
-    };
-    for milestone in milestones {
-        let id = milestone.id.0;
-        let is = |here: &Milestone| {
-            Some(here.id) == id || here.name.eq_ignore_ascii_case(milestone.name.as_str())
-        };
-        if !known.milestones.iter().any(is) {
-            let project = known.id.to_string().into();
-            let added = milestone::create(tx, &project, milestone).await?;
-            known.milestones.push(added);
-        }
-    }
-    // Existing issues may have auto-admitted extra teams and affect progress;
-    // ignore those and milestones when checking re-import equality.
-    let here = filled(tx, known).await?;
-    new.teams.clone_from(&here.teams);
-    new.milestones.clone_from(&here.milestones);
-    new.progress = here.progress;
-    if new == here {
-        done.count(0, 1);
-    } else {
-        let left = format!("project \"{}\": it is here and differs", new.name);
-        done.left_out.push(left);
-    }
     Ok(())
 }
 
@@ -292,9 +229,7 @@ pub(crate) async fn admit(
             continue;
         }
         after.teams.sort_unstable();
-        if !tx.keeps_times {
-            after.updated_at = tx.now;
-        }
+        after.updated_at = tx.now;
         save(tx, names, &after).await?;
         save_teams(tx, &after).await?;
         tx.record(Scope::default(), Some(before), Some(&after));

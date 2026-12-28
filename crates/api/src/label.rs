@@ -36,17 +36,6 @@ pub struct LabelPatch {
     pub expect: Expect,
 }
 
-impl From<Label> for NewLabel {
-    fn from(label: Label) -> Self {
-        let Label { id, name, color } = label;
-        Self {
-            id: Field(Some(id)),
-            name: name.try_into().expect("a stored name is a valid one"),
-            color: Field(Some(color)),
-        }
-    }
-}
-
 impl Label {
     pub fn list() -> Call<Page<Self>> {
         Call::get(["labels"])

@@ -1,4 +1,5 @@
 use std::io::{BufRead as _, BufReader};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -8,13 +9,14 @@ use tokio_util::sync::CancellationToken;
 use topos_api::{Code, Problem};
 use topos_server::{Disk, Mail, Most};
 
-use crate::world::{self, Mood, Server};
+use crate::world::mails::Mood;
+use crate::world::{self, Server};
 
 #[tokio::test]
 async fn without_a_database_only_health_answers() {
     let nowhere = "postgres://nobody@127.0.0.1:1/none".parse().unwrap();
     let store = topos_store::Store::new(nowhere, 16, "https://topos.test", Duration::from_secs(1));
-    let web = std::path::Path::new("/nonexistent");
+    let web = Path::new("/nonexistent");
     let mail = Mail::new(
         "log",
         "topos@topos.test".parse().unwrap(),
@@ -109,10 +111,38 @@ async fn what_no_handler_answers_is_a_problem_too(owner: PgPool) {
     }
 }
 
+/// Ends with the test, also when that fails: a server that lives on holds the output of the test
+/// open, and whoever reads that waits for ever.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // It may have ended by itself.
+        _ = self.0.kill();
+        _ = self.0.wait();
+    }
+}
+
 fn serve(
     owner: &PgPool,
     seeded: &Server,
-) -> (Child, impl Iterator<Item = std::io::Result<String>>, String) {
+) -> (
+    Running,
+    impl Iterator<Item = std::io::Result<String>>,
+    String,
+) {
+    serve_with(owner, seeded, Path::new("../../.model"))
+}
+
+fn serve_with(
+    owner: &PgPool,
+    seeded: &Server,
+    model: &Path,
+) -> (
+    Running,
+    impl Iterator<Item = std::io::Result<String>>,
+    String,
+) {
     let database = owner.connect_options().get_database().unwrap().to_owned();
     let login = std::env::var("DATABASE_URL").unwrap();
     let host = login
@@ -123,7 +153,7 @@ fn serve(
         .unwrap()
         .0
         .to_owned();
-    let mut process = Command::new(std::env::var("CARGO_BIN_EXE_topos-server").unwrap())
+    let process = Command::new(std::env::var("CARGO_BIN_EXE_topos-server").unwrap())
         .arg("serve")
         .env(
             "TOPOS_DATABASE_URL",
@@ -132,7 +162,7 @@ fn serve(
         .env("TOPOS_LISTEN", "127.0.0.1:0")
         .env("TOPOS_PUBLIC_URL", "https://topos.test")
         .env("TOPOS_WEB_DIR", "/nonexistent")
-        .env("TOPOS_MODEL_DIR", "../../.model")
+        .env("TOPOS_MODEL_DIR", model)
         .env("TOPOS_FILES_DIR", &seeded.files.0)
         .env("TOPOS_MAIL_URL", &seeded.mails.url)
         .env("TOPOS_MAIL_DELAY", "1")
@@ -140,7 +170,8 @@ fn serve(
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut log = BufReader::new(process.stdout.take().unwrap()).lines();
+    let mut process = Running(process);
+    let mut log = BufReader::new(process.0.stdout.take().unwrap()).lines();
     // Skip any startup log lines emitted before the listening address.
     let address = log.find_map(|line| {
         let line: Value = serde_json::from_str(&line.unwrap()).unwrap();
@@ -172,7 +203,7 @@ async fn sigterm_ends_waits_and_finishes_writes(owner: PgPool) {
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     let stopped = Instant::now();
-    let id = process.id().to_string();
+    let id = process.0.id().to_string();
     assert!(
         Command::new("kill")
             .args(["-TERM", &id])
@@ -193,7 +224,7 @@ async fn sigterm_ends_waits_and_finishes_writes(owner: PgPool) {
     assert!(!write.is_finished());
     lock.rollback().await.unwrap();
     assert_eq!(write.await.unwrap().unwrap().status(), 201);
-    assert!(process.wait().unwrap().success());
+    assert!(process.0.wait().unwrap().success());
     agent
         .patch(
             "/labels/written%20while%20stopping",
@@ -227,14 +258,14 @@ async fn a_server_that_stops_mails_nothing_twice(owner: PgPool) {
             .await
             .contains("which one?")
     );
-    let id = process.id().to_string();
+    let id = process.0.id().to_string();
     let killed = Command::new("kill").args(["-TERM", &id]).status();
     assert!(killed.unwrap().success());
     // Give an uncoordinated shutdown time to exit prematurely before releasing SMTP.
     tokio::time::sleep(Duration::from_millis(500)).await;
     seeded.mails.is(Mood::Answers);
     // Wait off-thread because the test SMTP server runs on this tokio thread.
-    let ended = tokio::task::spawn_blocking(move || process.wait().unwrap());
+    let ended = tokio::task::spawn_blocking(move || process.0.wait().unwrap());
     assert!(ended.await.unwrap().success());
     let noted = sqlx::query_scalar::<_, bool>("select mail_done from notifications");
     assert!(noted.fetch_one(&owner).await.unwrap(), "it comes again");
@@ -263,10 +294,9 @@ async fn a_server_closes_a_cycle_that_is_over(owner: PgPool) {
     tx.commit().await.unwrap();
 
     let head = agent.head().await;
-    let (mut process, _log, _) = serve(&owner, &seeded);
+    let (process, _log, _) = serve(&owner, &seeded);
     let changes = agent.changes_after(head).await;
-    process.kill().unwrap();
-    process.wait().unwrap();
+    drop(process);
     assert_eq!(changes["items"][0]["object"], "cycle");
     assert_eq!(changes["items"][0]["changed"]["state"]["to"], "completed");
 }
@@ -287,14 +317,96 @@ async fn a_server_that_runs_empties_the_trash(owner: PgPool) {
     .await
     .unwrap();
     let head = agent.head().await;
-    let (mut process, _log, _) = serve(&owner, &seeded);
+    let (process, _log, _) = serve(&owner, &seeded);
     let gone = agent.changes_after(head).await;
-    process.kill().unwrap();
-    process.wait().unwrap();
+    drop(process);
     assert_eq!(gone["items"][0]["handle"], json!(old));
     assert_eq!(gone["items"][0]["op"], "delete");
     let left = agent.get("/issues?filter=trashed:yes").await;
     assert_eq!(left["items"].as_array().unwrap().len(), 1);
+}
+
+#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+async fn a_workspace_that_cannot_be_pruned_does_not_keep_the_next_from_it(owner: PgPool) {
+    let server = Server::start(owner).await;
+    // `prune` takes the workspaces in the order in which they were made.
+    for (slug, person) in [("first", "ann"), ("second", "ben")] {
+        let agent = server.workspace(slug, person).await;
+        let team = json!({ "key": "ENG", "name": "Eng" });
+        agent.post("/teams", team).await;
+        agent.issues(["old"]).await;
+        agent.delete("/issues/ENG-1").await.unwrap();
+    }
+    sqlx::raw_sql(
+        "begin; set local session_replication_role = replica;
+         update issues set trashed_at = now() - interval '31 days'; commit;
+         create function refuse() returns trigger language plpgsql as $$
+         begin
+           if old.workspace_id = (select id from workspaces where slug = 'first') then
+             raise 'a fault in this workspace';
+           end if;
+           return old;
+         end $$;
+         create trigger refuse before delete on issues for each row execute function refuse()",
+    )
+    .execute(&server.owner)
+    .await
+    .unwrap();
+    let error = server.store.prune().await.unwrap_err().to_string();
+    assert!(error.contains("a fault in this workspace"), "{error}");
+    let left = "select slug from issues join workspaces w on w.id = workspace_id";
+    let left: Vec<String> = sqlx::query_scalar(left)
+        .fetch_all(&server.owner)
+        .await
+        .unwrap();
+    assert_eq!(left, ["first"]);
+}
+
+/// The real model with a tokenizer that refuses every word.
+fn model_that_reads_nothing(at: &Path) -> PathBuf {
+    let dir = at.join("model");
+    std::fs::create_dir(&dir).unwrap();
+    for file in std::fs::read_dir("../../.model").unwrap() {
+        let file = file.unwrap();
+        if file.file_name() != "tokenizer.json" {
+            let there = file.path().canonicalize().unwrap();
+            std::os::unix::fs::symlink(there, dir.join(file.file_name())).unwrap();
+        }
+    }
+    let words = json!({ "type": "WordLevel", "vocab": { "nothing": 0 }, "unk_token": "[UNK]" });
+    let tokenizer = json!({ "version": "1.0", "added_tokens": [], "model": words });
+    std::fs::write(dir.join("tokenizer.json"), tokenizer.to_string()).unwrap();
+    dir
+}
+
+#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+async fn a_fault_of_the_model_stops_no_create(owner: PgPool) {
+    let seeded = Server::start(owner.clone()).await;
+    let agent = seeded.acme().await;
+    let model = model_that_reads_nothing(&seeded.files.0);
+    let (mut process, log, url) = serve_with(&owner, &seeded, &model);
+    let http = reqwest::Client::new();
+    let new = json!({ "team": "ENG", "title": "Filed all the same" });
+    let made = http
+        .post(format!("{url}/api/v1/issues?similar=true"))
+        .bearer_auth(&agent.token)
+        .json(&new)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(made.status(), 201);
+    let made: Value = made.json().await.unwrap();
+    assert_eq!(made["key"], "ENG-1");
+    assert!(made.get("similar").is_none(), "{made}");
+    // Nor does it end the server, whose background reading meets the same fault.
+    let ready = http.get(format!("{url}/readyz")).send().await.unwrap();
+    assert_eq!(ready.status(), 200);
+    let mut errors = log.map(Result::unwrap);
+    for what in ["creating without", "reading issues for the search"] {
+        let logged = errors.find(|line| line.contains(what));
+        assert!(logged.unwrap().contains("\"level\":\"ERROR\""), "{what}");
+    }
+    assert!(process.0.try_wait().unwrap().is_none(), "the server ended");
 }
 
 #[sqlx::test(migrator = "topos_store::MIGRATOR")]

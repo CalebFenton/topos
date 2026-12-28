@@ -1,0 +1,81 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select v.version, v.description as \"description!\", m.username as \"username?\",\n                  case when c.op = 'create' then (c.changed #>> '{created_at,to}')::timestamptz\n                    else c.at end as \"at!\",\n                  case when c.op = 'create' then (c.changed #>> '{created_by,to,agent}')::boolean\n                    else c.agent end as \"agent!\",\n                  case when c.op = 'create' then c.changed #>> '{created_by,to,client}'\n                    else c.client end as \"client!\",\n                  merged.handle as \"from_issue?\"\n           from description_versions v\n           join changes c on c.object_id = v.object\n             and (c.changed #>> '{description_version,to}')::int = v.version\n           -- An issue from another tracker keeps its own time and author. They are in the fields of\n           -- the row that brought it, which outlive the issue, with the username of that day.\n           left join usernames n\n             on c.op = 'create' and n.username = c.changed #>> '{created_by,to,user}'\n           left join members m on m.id = case when c.op = 'create' then n.user_id else c.user_id end\n           -- The last key of the merged issue, with the present key of its team.\n           left join lateral (\n             select coalesce(t.key || '-' || split_part(h.handle, '-', 2), h.handle) as handle\n             from changes h left join teams t on t.id = h.team_id\n             where h.object_id = v.merged_from order by h.seq desc limit 1\n           ) merged on true\n           where ((v.object = $1 and v.version < $2)\n                  or (v.issue_id = $1 and v.merged_from is not null))\n             and v.description is not null\n           order by v.merged_from nulls first, v.version desc",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "description_versions",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "description!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "description_versions",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "username?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "members",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "agent!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "client!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "from_issue?",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "592cb4d03fec0734a20100d750c34235809782b37a65bb4166f1c121560adc93"
+}

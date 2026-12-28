@@ -19,8 +19,8 @@ pub struct Comment {
     pub mentions: Vec<String>,
     pub created_by: Actor,
     pub created_at: Timestamp,
-    /// Who wrote the present text, when that was an edit (`version` above 1). `null` for an
-    /// edit made before an import.
+    /// Who wrote the present text, when that was an edit (`version` above 1). `null` when
+    /// Topos has no record of that edit, such as one made in another tracker.
     #[serde(default)]
     pub edited_by: Option<Actor>,
     /// When the present text was written.

@@ -1,14 +1,12 @@
-use std::io::Write as _;
-
 use clap::Args;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use topos_api::{Answer, Call, Client, ClientError, Method, Page, Ref, Request, Response};
+use topos_api::{Answer, Call, Client, ClientError, Method, Page, Ref, Request};
 
 use crate::connection::Connection;
-use crate::failure::{Failure, Kind};
+use crate::failure::Failure;
 use crate::output::{self, Text, note, without_nulls};
 
 // The root help names these; the others only point there (`parse::footer`).
@@ -147,23 +145,6 @@ impl Topos {
             call.path.clone_from(&first);
             call = call.query(&json!({ "cursor": cursor }));
         }
-    }
-
-    pub async fn copy<T>(&self, call: &Call<T>) -> Done {
-        self.print_all(self.client.open(call).await?).await
-    }
-
-    async fn print_all(&self, mut answer: Response) -> Done {
-        let broke_off = |error: &dyn std::fmt::Display| {
-            let why = "The answer broke off, and what was printed is not whole";
-            Failure::new(Kind::Error, format!("{why}: {error}."))
-        };
-        let mut out = std::io::stdout().lock();
-        while let Some(piece) = answer.chunk().await.map_err(|e| broke_off(&e))? {
-            output::written(out.write_all(&piece));
-        }
-        output::written(out.flush());
-        Ok(())
     }
 
     /// Without what the options say; for a request that is a step of a command.

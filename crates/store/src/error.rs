@@ -1,3 +1,5 @@
+use std::fmt;
+
 use topos_api::{Code, Problem, Reason};
 
 #[derive(Debug)]
@@ -5,6 +7,17 @@ pub enum Error {
     Refused(Problem),
     Database(sqlx::Error),
 }
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(problem) => problem.fmt(f),
+            Self::Database(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
 
 impl From<Problem> for Error {
     fn from(problem: Problem) -> Self {

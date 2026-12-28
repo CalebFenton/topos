@@ -17,8 +17,9 @@ pub struct Caller {
     pub(crate) user: Option<UserId>,
     /// `None` for browser sessions and internal `topos` writes; external programs use `TokenKind::Agent`.
     pub(crate) token: Option<TokenKind>,
-    /// True only for human admins (browser session or `TokenKind::Person`), never `TokenKind::Agent`.
-    pub(crate) admin: bool,
+    /// Of the member whose session or token this is, whatever the kind of the token. `None` for
+    /// external programs and for people who are not members yet.
+    pub(crate) role: Option<Role>,
     pub(crate) client: String,
     /// Token or session ID; scopes idempotency keys and rate limits.
     pub(crate) credential: Uuid,
@@ -32,7 +33,7 @@ impl Caller {
             workspace_slug,
             user: None,
             token: None,
-            admin: true,
+            role: Some(Role::Admin),
             client: "topos".to_owned(),
             credential: Uuid::nil(),
         }
@@ -41,7 +42,7 @@ impl Caller {
     pub(crate) fn program(workspace: WorkspaceId, workspace_slug: String, client: String) -> Self {
         Self {
             token: Some(TokenKind::Agent),
-            admin: false,
+            role: None,
             client,
             ..Self::topos(workspace, workspace_slug)
         }
@@ -70,6 +71,12 @@ impl Caller {
 
     pub(crate) fn agent(&self) -> bool {
         self.token == Some(TokenKind::Agent)
+    }
+
+    /// An admin in person: in a browser, or with a token of kind `person`.
+    pub(crate) fn admin(&self) -> bool {
+        let in_person = matches!(self.token, None | Some(TokenKind::Person));
+        in_person && self.role == Some(Role::Admin)
     }
 }
 
@@ -138,7 +145,7 @@ impl Store {
             workspace_slug: holder.workspace_slug,
             user: Some(holder.user_id),
             token: Some(holder.token_kind),
-            admin: holder.role == Role::Admin && holder.token_kind == TokenKind::Person,
+            role: Some(holder.role),
             client: holder.token_name,
             credential: holder.token_id.0,
         })
@@ -155,7 +162,7 @@ impl Store {
             let detail = format!("You are not in a workspace \"{workspace}\".");
             Problem::new(Code::Forbidden, detail)
         })?;
-        Ok(session.caller(workspace, workspace_slug, role == Role::Admin))
+        Ok(session.caller(workspace, workspace_slug, Some(role)))
     }
 
     async fn session(
@@ -191,14 +198,14 @@ impl Session {
         &self,
         workspace: WorkspaceId,
         workspace_slug: String,
-        admin: bool,
+        role: Option<Role>,
     ) -> Caller {
         Caller {
             workspace,
             workspace_slug,
             user: Some(self.user),
             token: None,
-            admin,
+            role,
             client: BROWSER.to_owned(),
             credential: self.id,
         }
@@ -228,7 +235,7 @@ impl WriteTx {
         match self.caller.user.filter(|_| self.member) {
             Some(id) => Ok(Person {
                 id,
-                admin: self.caller.admin,
+                admin: self.caller.admin(),
             }),
             None => forbidden("You are no longer in this workspace."),
         }
@@ -236,6 +243,16 @@ impl WriteTx {
 
     pub fn admin(&self) -> Result<Admin, Problem> {
         self.person()?.admin()
+    }
+
+    /// Unlike `admin`, true for the agents of an admin: they move issues from another tracker.
+    pub(crate) fn may_number_issues(&self) -> Result<(), Problem> {
+        if self.member && self.caller.role == Some(Role::Admin) {
+            return Ok(());
+        }
+        let detail = "Only an admin or an agent of one sets the `number` of a new issue. Leave it \
+                      out, and the issue gets the next number of its team.";
+        Err(Problem::new(Code::Forbidden, detail))
     }
 }
 

@@ -38,7 +38,8 @@ async fn list(read: Read<IssueQuery>) -> Answer {
 ///
 /// Search first and comment on an existing issue instead of creating a duplicate. With
 /// `similar=true` the answer lists the issues nearest in meaning, and with `dry_run=true` too it
-/// does so before anything is created.
+/// does so before anything is created. A fault of the model leaves `similar` out and does not stop
+/// the create.
 #[utoipa::path(post, path = "/issues", operation_id = "create_issue", tag = "issues",
     params(CreateIssueQuery), request_body = NewIssue,
     responses((status = 201, body = Issue)))]
@@ -50,7 +51,9 @@ async fn create(State(app): State<App>, write: Write<NewIssue>) -> Answer {
         } = &write.input;
         let description = description.0.as_ref().and_then(Option::as_ref);
         let text = search::head(title.as_str(), description.map(|text| text.0.as_str()));
-        Some(app.model.read(text).await)
+        let read = app.model.read(text).await;
+        read.inspect_err(|error| tracing::error!(?error, "creating without similar issues"))
+            .ok()
     } else {
         None
     };

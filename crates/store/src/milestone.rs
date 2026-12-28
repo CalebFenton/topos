@@ -79,31 +79,6 @@ pub(crate) async fn insert(
     Ok(())
 }
 
-pub(crate) fn in_order(
-    project: &Project,
-    new: Vec<NewMilestone>,
-) -> Result<Vec<Milestone>, Problem> {
-    let mut milestones = Vec::with_capacity(new.len());
-    for new in new {
-        let NewMilestone {
-            id,
-            name,
-            target_date,
-            position: _,
-        } = new;
-        let milestone = Milestone {
-            id: id.0.unwrap_or_else(MilestoneId::new),
-            project: project.name.clone(),
-            name: name.into_inner(),
-            target_date: target_date.or(None),
-            position: index(milestones.len()),
-        };
-        refuse_taken(&milestones, &milestone)?;
-        milestones.push(milestone);
-    }
-    Ok(milestones)
-}
-
 pub async fn update(
     tx: &mut WriteTx,
     project: &Ref,

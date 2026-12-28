@@ -29,8 +29,7 @@ pub(crate) type Kept = Arc<Mutex<HashMap<WorkspaceId, (i64, Arc<Names>)>>>;
 pub struct WriteTx {
     tx: Tx,
     pub(crate) now: Timestamp,
-    /// When true (import, erasure of old trash), child-object changes do not bump
-    /// `issues.updated_at`.
+    /// When true (erasure of old trash), child-object changes do not bump `issues.updated_at`.
     pub(crate) keeps_times: bool,
     pub(crate) member: bool,
     recorded: Vec<Recorded>,
@@ -220,9 +219,9 @@ impl WriteTx {
         // `workspace::create` opens a `WriteTx` before the workspace row exists.
         tx.seq = row.seq.unwrap_or_default();
         tx.kept = row.names_seq.zip(names);
-        // Re-check admin role under the lock in case it was revoked while waiting.
+        // Read again under the lock, in case the role changed while waiting for it.
         if tx.caller.user.is_some() {
-            tx.caller.admin &= row.role == Some(Role::Admin);
+            tx.caller.role = row.role;
         }
         let first = match (row.request_hash, row.status, row.body, row.first_seq) {
             (Some(request), Some(status), Some(body), Some(seq)) => {

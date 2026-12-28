@@ -8,8 +8,8 @@ use jiff::{Timestamp, ToSpan as _};
 use jiff_sqlx::ToSqlx as _;
 use sqlx::types::Json;
 use topos_api::{
-    Category, Cycle, CycleId, CycleSchedule, CycleState, FieldCode, FieldError, ImportCycle,
-    IssueId, Miss, Names, ObjectKind, Page, Problem, Progress, Ref, Team, TeamId,
+    Category, Cycle, CycleId, CycleSchedule, CycleState, FieldCode, FieldError, IssueId, Miss,
+    Names, ObjectKind, Page, Problem, Progress, Ref, Team, TeamId,
 };
 use uuid::Uuid;
 
@@ -98,56 +98,6 @@ fn zone(schedule: &CycleSchedule) -> Result<TimeZone, String> {
     let zone = &schedule.time_zone;
     TimeZone::get(zone)
         .map_err(|_| format!("No time zone \"{zone}\". Send one such as Europe/Berlin."))
-}
-
-pub(crate) async fn import(
-    tx: &mut WriteTx,
-    team: &Team,
-    cycles: Vec<ImportCycle>,
-) -> Result<(), Error> {
-    let invalid = |field: String, message: String| {
-        Problem::invalid(vec![FieldError::new(
-            field,
-            FieldCode::InvalidValue,
-            message,
-        )])
-    };
-    if let Some(schedule) = &team.cycles {
-        let wrong = |message| invalid("schedule.time_zone".to_owned(), message);
-        zone(schedule).map_err(wrong)?;
-    }
-    let mut last = None;
-    for (place, cycle) in cycles.into_iter().enumerate() {
-        let ImportCycle {
-            id,
-            number,
-            starts_on,
-            ends_on,
-            progress,
-        } = cycle;
-        let follows = last.is_none_or(|(before, end)| before < number && end < starts_on);
-        if !follows || ends_on < starts_on {
-            let message = "Its number and its days come after those of the one before.";
-            return Err(invalid(format!("cycles[{place}]"), message.to_owned()).into());
-        }
-        last = Some((number, ends_on));
-        let cycle = Cycle {
-            id: id.0.unwrap_or_else(CycleId::new),
-            team: team.key.clone(),
-            number,
-            // `turn` below transitions an active cycle out of `Upcoming`.
-            state: match progress.0 {
-                Some(_) => CycleState::Completed,
-                None => CycleState::Upcoming,
-            },
-            starts_on,
-            ends_on,
-            progress: progress.0,
-        };
-        save(tx, team, &cycle).await?;
-        tx.record(scope(team.id), None, Some(&cycle));
-    }
-    turn(tx, team.id, tx.now).await
 }
 
 fn due(names: &Names, team: &Team, now: Timestamp) -> Option<Vec<Cycle>> {

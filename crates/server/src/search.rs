@@ -5,14 +5,15 @@ use std::time::Duration;
 use axum::extract::{Path, State};
 use futures_util::{StreamExt as _, stream};
 use tokio_util::sync::CancellationToken;
-use topos_api::{Ref, SearchPage, SearchQuery, SimilarQuery};
+use topos_api::{Code, Problem, Ref, SearchPage, SearchQuery, SimilarQuery};
 use topos_store::search::{self, Meaning};
-use topos_store::{Error, Store};
+use topos_store::{Caller, Store};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::App;
 use crate::model::Model;
+use crate::outer::Refusal;
 use crate::request::{Answer, Read};
 
 pub fn routes() -> OpenApiRouter<App> {
@@ -32,7 +33,7 @@ pub fn routes() -> OpenApiRouter<App> {
 /// descriptions and comments (English) on Topos's local model; `comment` names
 /// the comment that is nearest. Word search updates immediately; semantic search
 /// updates about a second after write, and `pending_vectors` counts what it still
-/// misses after an import. Results are not paginated.
+/// misses after a large batch. Results are not paginated.
 #[utoipa::path(get, path = "/search", operation_id = "search", tag = "search",
     params(SearchQuery), responses((status = 200, body = SearchPage)))]
 async fn find(State(app): State<App>, read: Read<SearchQuery>) -> Answer {
@@ -47,7 +48,12 @@ async fn find(State(app): State<App>, read: Read<SearchQuery>) -> Answer {
     let meaning = if is_key {
         None
     } else {
-        Some(app.model.read(read.input.q.clone()).await)
+        Some(
+            app.model
+                .read(read.input.q.clone())
+                .await
+                .map_err(|error| cannot_read(&error))?,
+        )
     };
     read.run(async |tx, query| search::search(tx, query, meaning.as_ref(), &zone).await)
         .await
@@ -75,12 +81,27 @@ async fn similar(
     let (text, _) = read
         .value(async |tx, _| search::text(tx, &issue).await)
         .await?;
-    let meaning = app.model.read(text).await;
+    let meaning = app
+        .model
+        .read(text)
+        .await
+        .map_err(|error| cannot_read(&error))?;
     Ok(near(Some(&meaning)).await?.1)
+}
+
+fn cannot_read(error: &anyhow::Error) -> Refusal {
+    tracing::error!(?error, "the model cannot read a text");
+    Refusal(Problem::new(
+        Code::Internal,
+        "The model that searches by meaning failed. `GET /issues?filter=` finds words in titles.",
+    ))
 }
 
 /// Delay between background embedding polls when idle.
 const PAUSE: Duration = Duration::from_secs(1);
+
+/// Delay after a poll that failed.
+const RECOVER: Duration = Duration::from_secs(5);
 
 /// Passages embedded per database write transaction, or one text that has more.
 const BATCH: u32 = 16;
@@ -91,42 +112,65 @@ const AT_ONCE: usize = Model::AT_ONCE - 1;
 /// Continuously embed new and updated issues and comments until `stopping` (duplicate work across servers is idempotent).
 pub async fn read_issues(store: Store, model: Model, stopping: CancellationToken) {
     let mut fresh = false;
-    while !stopping.is_cancelled() {
-        let done = async {
-            if !fresh {
-                store.forget_other_models(Model::NAME).await?;
-                fresh = true;
-            }
-            read_batch(&store, &model).await
-        };
-        match done.await {
-            Ok(true) => continue,
-            Ok(false) => {}
-            // Logs the error via `into_problem`; the next poll retries.
-            Err(error) => drop(error.into_problem()),
+    let work = async {
+        loop {
+            let done = async {
+                if !fresh {
+                    store.forget_other_models(Model::NAME).await?;
+                    fresh = true;
+                }
+                read_batch(&store, &model).await
+            };
+            let pause = match done.await {
+                Ok(true) => continue,
+                Ok(false) => PAUSE,
+                Err(error) => {
+                    tracing::error!(?error, "reading issues for the search by meaning");
+                    RECOVER
+                }
+            };
+            tokio::time::sleep(pause).await;
         }
-        tokio::select! {
-            () = tokio::time::sleep(PAUSE) => {}
-            () = stopping.cancelled() => {}
-        }
-    }
+    };
+    stopping.run_until_cancelled(work).await;
 }
 
-/// Embed one small batch per workspace so a large import does not starve other workspaces.
-async fn read_batch(store: &Store, model: &Model) -> Result<bool, Error> {
+/// Embed one small batch per workspace, so that a large one or a fault does not starve the others.
+/// Returns whether more may wait, or the last error once each workspace had its turn.
+async fn read_batch(store: &Store, model: &Model) -> anyhow::Result<bool> {
     let workspaces = store.workspaces_to_read().await?;
+    let mut read = Ok(!workspaces.is_empty());
     for topos in &workspaces {
-        let (unread, _) = store
-            .read(topos, async |tx| search::unread(tx, BATCH).await)
-            .await?;
-        let texts = unread.iter().flat_map(search::Unread::texts);
-        let texts: Vec<_> = texts.map(str::to_owned).collect();
-        let read = stream::iter(texts).map(|text| model.read(text));
-        let read: Vec<_> = read.buffered(AT_ONCE).collect().await;
-        let keep = store.write(topos, None, 200, async |tx| {
-            search::keep(tx, &unread, &read).await
-        });
-        keep.await?;
+        if let Err(error) = read_workspace(store, model, topos).await {
+            read = Err(error.context(format!("in workspace {}", topos.workspace())));
+        }
     }
-    Ok(!workspaces.is_empty())
+    read
+}
+
+/// Keeps what the model could read, so that one text that it cannot read does not hold up the rest.
+async fn read_workspace(store: &Store, model: &Model, topos: &Caller) -> anyhow::Result<()> {
+    let (unread, _) = store
+        .read(topos, async |tx| search::unread(tx, BATCH).await)
+        .await?;
+    let texts = unread.iter().flat_map(search::Unread::texts);
+    let texts: Vec<_> = texts.map(str::to_owned).collect();
+    let read = stream::iter(texts).map(|text| model.read(text));
+    let mut read = read.buffered(AT_ONCE).collect::<Vec<_>>().await.into_iter();
+    let (mut whole, mut meanings, mut result) = (Vec::new(), Vec::new(), Ok(()));
+    for text in unread {
+        let parts: Vec<_> = read.by_ref().take(text.texts().count()).collect();
+        match parts.into_iter().collect::<anyhow::Result<Vec<_>>>() {
+            Ok(parts) => {
+                meanings.extend(parts);
+                whole.push(text);
+            }
+            Err(error) => result = Err(error),
+        }
+    }
+    let keep = store.write(topos, None, 200, async |tx| {
+        search::keep(tx, &whole, &meanings).await
+    });
+    keep.await?;
+    result
 }

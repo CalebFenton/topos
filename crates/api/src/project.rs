@@ -57,7 +57,6 @@ pub enum ProjectStatus {
 
 /// How many issues are in each category.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Progress {
     pub backlog: i64,

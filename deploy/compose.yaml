@@ -167,15 +167,18 @@ configs:
       done
       mv "$$name.partial" "$$name"
       ls topos-*.dump | head -n -14 | xargs -r rm --
-      for dump in topos-*.dump; do bash /topos-files "$$dump"; done | sort -u >/tmp/named
+      # A dump that cannot name its files must end the backup here, before the loop
+      # below takes the files that nothing names for unreferenced.
+      for dump in topos-*.dump; do bash /topos-files "$$dump" || exit 1; done | sort -u >/tmp/named
       (cd files && find . -type f -printf '%P\n') | sort | comm -23 - /tmp/named |
         while read -r file; do rm "files/$$file"; done
       echo "topos-backup: $$name, with $$(find files -type f | wc -l) files for all dumps"
       [[ ! $$lost ]] || { echo "topos-backup: the bytes of these files are lost:$$lost"; exit 1; }
 
-  # Print WORKSPACE/FILE paths referenced in a dump's public.files table.
+  # Print WORKSPACE/FILE paths referenced in a dump's public.files table. Without
+  # --strict-names a dump that has no such table would name no file and succeed.
   files:
     content: |
       set -euo pipefail
-      pg_restore --data-only --table=files --file=- "$$1" |
+      pg_restore --data-only --strict-names --table=files --file=- "$$1" |
         awk -F '\t' '/^COPY public.files / { on = 1; next } /^\\\.$$/ { on = 0 } on { print $$1 "/" $$2 }'

@@ -4,7 +4,7 @@ use sqlx::AssertSqlSafe;
 use sqlx::types::Json;
 use topos_api::{
     Field, FieldCode, FieldError, Issue, IssueId, IssueRow, Issues, Names, NewIssue, NewIssues,
-    Problem, Ref, RelationType, ranks_between,
+    Problem, Reason, Ref, RelationType, TeamId, ranks_between,
 };
 
 use super::relation::Edge;
@@ -20,6 +20,9 @@ pub async fn create(tx: &mut WriteTx, mut new: NewIssue) -> Result<Issue, Error>
         let message = "It names an entry of a batch: `POST /issues/batch`. Leave it out here.";
         return Err(invalid("ref", message).into());
     }
+    if !new.number.is_absent() {
+        tx.may_number_issues()?;
+    }
     let names = names::load(tx).await?;
     let found = resolve_all(tx, others(&new)).await?;
     new.project = project_of(&new, &[], &HashMap::new(), &found);
@@ -30,6 +33,9 @@ pub async fn create(tx: &mut WriteTx, mut new: NewIssue) -> Result<Issue, Error>
 
 pub async fn create_batch(tx: &mut WriteTx, new: NewIssues) -> Result<Issues, Error> {
     let NewIssues { mut issues } = new;
+    if issues.iter().any(|new| !new.number.is_absent()) {
+        tx.may_number_issues()?;
+    }
     // Pre-assign IDs so batch entries can reference each other in any order.
     let mut entries = HashMap::new();
     let mut ids = Vec::with_capacity(issues.len());
@@ -64,6 +70,7 @@ pub async fn create_batch(tx: &mut WriteTx, new: NewIssues) -> Result<Issues, Er
     }
     if problems.is_empty() {
         problems.extend(loops(&rows));
+        problems.extend(numbered_twice(&rows));
     }
     if !problems.is_empty() {
         let errors = problems.into_iter().flat_map(|problem| problem.errors);
@@ -164,6 +171,16 @@ fn edges(rows: &[IssueRow]) -> BTreeSet<Edge> {
     rows.iter().flat_map(of).collect()
 }
 
+fn numbered_twice(rows: &[IssueRow]) -> impl Iterator<Item = Problem> {
+    let mut seen = HashSet::new();
+    let given = rows.iter().enumerate().filter(|(_, row)| row.number != 0);
+    given.filter_map(move |(place, row)| {
+        let is_new = seen.insert((row.team_id, row.number));
+        let message = "Another entry gives this number to an issue of the same team.";
+        (!is_new).then(|| invalid("number", message).within(&entry(place)))
+    })
+}
+
 fn entry(place: usize) -> String {
     format!("issues[{place}]")
 }
@@ -185,6 +202,8 @@ async fn insert(
     for (row, rank) in rows.iter_mut().zip(ranks) {
         row.rank = rank;
     }
+    // First, so that the rows without a number get those after the highest that is given.
+    keep_numbers(tx, names, &rows).await?;
     give_numbers(tx, &mut rows.iter_mut().collect::<Vec<_>>()).await?;
     let created = write(tx, names, &rows).await?;
     let written: Vec<_> = rows.iter().map(|row| (None, row)).collect();
@@ -192,12 +211,57 @@ async fn insert(
     Ok(created)
 }
 
+/// Takes the numbers that a caller chose, and has the team count on from the highest one.
+async fn keep_numbers(tx: &mut WriteTx, names: &Names, rows: &[IssueRow]) -> Result<(), Error> {
+    let chosen: Vec<_> = rows.iter().filter(|row| row.number != 0).collect();
+    if chosen.is_empty() {
+        return Ok(());
+    }
+    let teams: Vec<_> = chosen.iter().map(|row| row.team_id.0).collect();
+    let numbers: Vec<_> = chosen.iter().map(|row| row.number).collect();
+    let taken = sqlx::query!(
+        // `OFFSET 0` for the reason that `resolve_all` gives.
+        r#"select n.team_id as "team_id: TeamId", n.number
+           from unnest($1::uuid[], $2::int4[]) as chosen(team_id, number)
+           cross join lateral (
+             select team_id, number from issue_numbers
+             where team_id = chosen.team_id and number = chosen.number offset 0) n
+           order by n.number limit 1"#,
+        &teams,
+        &numbers,
+    );
+    if let Some(taken) = taken.fetch_optional(&mut *tx.db).await? {
+        let team = names.team_of(taken.team_id).map_or("", |team| &team.key);
+        let key = format!("{team}-{}", taken.number);
+        let detail = format!(
+            "{key} is taken. A number stays with its issue, also after a merge, a move to \
+             another team, or the end of the issue. Choose another `number`, or leave it out."
+        );
+        return Err(Error::Refused(Problem {
+            existing: Some(key),
+            ..Problem::conflict(Reason::NameTaken, detail)
+        }));
+    }
+    sqlx::query!(
+        "with chosen as (
+           insert into issue_numbers (team_id, number, issue_id)
+           select * from unnest($1::uuid[], $2::int4[], $3::uuid[])
+           returning team_id, number
+         )
+         update teams t set last_issue_number = greatest(t.last_issue_number, c.highest)
+         from (select team_id, max(number) as highest from chosen group by team_id) c
+         where t.id = c.team_id",
+        &teams,
+        &numbers,
+        &chosen.iter().map(|row| row.id.0).collect::<Vec<_>>(),
+    )
+    .execute(&mut *tx.db)
+    .await?;
+    Ok(())
+}
+
 /// Inserts `rows` (non-empty); column names come from `IssueRow` fields and all values are bound.
-pub(super) async fn write(
-    tx: &mut WriteTx,
-    names: &Names,
-    rows: &[IssueRow],
-) -> Result<Vec<Issue>, Error> {
+async fn write(tx: &mut WriteTx, names: &Names, rows: &[IssueRow]) -> Result<Vec<Issue>, Error> {
     project::admit(tx, names, rows.iter()).await?;
     let columns = columns(&rows[0]);
     let sql = format!(

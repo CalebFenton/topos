@@ -83,7 +83,7 @@ pub fn method(name: &str) -> Option<Method> {
 
 impl Operation {
     /// Returns `None` for unsupported HTTP methods or non-JSON/non-octet-stream
-    /// bodies (such as NDJSON export).
+    /// bodies.
     fn new(
         document: &Value,
         path: &str,

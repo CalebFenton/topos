@@ -74,6 +74,7 @@ impl Writing {
             r#ref: None.into(),
             id: Some(self.id).into(),
             team: team.to_string().into(),
+            number: None.into(),
             title,
             description: Some(Some(Markdown(self.markdown))).into(),
             status: self.status.map(|id| id.to_string().into()).into(),

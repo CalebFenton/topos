@@ -4,6 +4,7 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   // The tests share one workspace.
   workers: 1,
+  forbidOnly: true,
   // Generous timeouts tolerate a busy host; e2e/many.ts measures performance.
   timeout: 120_000,
   expect: { timeout: 30_000 },

@@ -20,6 +20,9 @@ pub struct Create {
     title: Option<Title>,
     #[command(flatten)]
     description: Description,
+    /// Fixes the key: 42 makes ENG-42. Needs an admin or an agent of one.
+    #[arg(long, value_name = "N", value_parser = input::number::<i32>)]
+    number: Option<i32>,
     /// Status (default: the team's default status).
     #[arg(short, long, alias = "state", value_name = "NAME", value_parser = input::name)]
     status: Option<Ref>,
@@ -51,6 +54,7 @@ impl Create {
             team,
             title,
             description,
+            number,
             status,
             label,
             fields,
@@ -64,6 +68,7 @@ impl Create {
             r#ref: Field(None),
             id: Field(None),
             team,
+            number: number.into(),
             title: title.or(bare_title).expect("clap asks for one of them"),
             description: markdown(text.clone()),
             status: status.into(),

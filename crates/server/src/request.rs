@@ -102,15 +102,6 @@ impl<Q> Read<Q> {
         Ok((value, reply))
     }
 
-    /// Run a read transaction without `time_to_answer` timeout, for streaming responses.
-    pub async fn at_leisure<T>(
-        &self,
-        work: impl AsyncFnOnce(&mut Tx) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        let Checked { app, caller, .. } = &self.request;
-        Ok(app.store.read(caller, work).await?.0)
-    }
-
     /// Re-authenticate the caller for long-lived requests that may outlive the credential.
     pub async fn renew(&mut self) -> Result<(), Refusal> {
         let Checked {

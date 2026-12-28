@@ -9,7 +9,6 @@ mod favorite;
 mod file;
 mod github;
 mod health;
-mod import;
 mod invitation;
 mod issue;
 mod label;
@@ -115,7 +114,6 @@ fn api() -> OpenApiRouter<App> {
                 .merge(file::routes())
                 .merge(github::routes())
                 .merge(notification::routes())
-                .merge(import::routes())
                 .merge(invitation::routes())
                 .merge(issue::routes())
                 .merge(label::routes())

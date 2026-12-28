@@ -207,6 +207,11 @@ pub struct NewIssue {
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     pub id: Field<IssueId>,
     pub team: Ref,
+    /// Fixes the key, such as 42 for `ENG-42`, to bring an issue from another tracker. Admins and
+    /// their agents only. Defaults to the next number of the team, which goes on from the highest.
+    #[serde(default, skip_serializing_if = "Field::is_absent")]
+    #[cfg_attr(feature = "schema", schema(value_type = i32, minimum = 1, maximum = 1_000_000_000))]
+    pub number: Field<i32>,
     pub title: Title,
     #[serde(default, skip_serializing_if = "Field::is_absent")]
     pub description: Field<Option<Markdown>>,

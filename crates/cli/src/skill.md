@@ -47,6 +47,8 @@ toposctl issue create --team ENG -t "Reset link works only once" --label bug -r 
 toposctl issue create --team ENG -t "Write the runbook" --parent ENG-12 --blocked-by ENG-9
 ```
 
+To move an issue from another tracker with its key, add its number: `--number 42` makes `ENG-42`. That needs an admin or an agent of one, and a number is given only once.
+
 Use the label `bug` for a defect. The same command within a day returns the first issue. Under `similar:` it prints the nearest issues: if one is the same, close yours with `relation create YOURS duplicate_of THAT`.
 
 ## Change an issue

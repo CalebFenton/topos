@@ -9,7 +9,8 @@ use topos_server::{Limits, Mail, mail_unread};
 use topos_store::Store;
 
 use crate::inbox::{World, change, waited};
-use crate::world::{Browser, Mood, ROOM, Server};
+use crate::world::mails::Mood;
+use crate::world::{Browser, ROOM, Server};
 
 pub async fn mail_all(store: &Store, mail: &Mail, delay: SignedDuration) {
     let goes_on = CancellationToken::new();

@@ -1,22 +1,27 @@
 //! Shared test harness; also imported by `crates/cli/tests`.
 
+// With a path, because `crates/cli/tests` has another directory for the modules of this file.
+#[path = "world/mails.rs"]
+pub mod mails;
+
 use std::num::NonZeroU32;
+use std::panic::Location;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
+use tokio::net::TcpListener;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use topos_api::{Call, Client, ClientError, File, Method, Problem};
 use topos_server::{Disk, Limits, Mail, Model, Most, read_issues};
 use topos_store::Store;
 use topos_store::workspace::{self, NewWorkspace};
+
+use self::mails::Mails;
 
 /// Load the embedding model once per test binary from `.model` (created by `scripts/setup`).
 pub fn model() -> Model {
@@ -110,6 +115,22 @@ impl Server {
     }
 
     pub async fn open(owner: PgPool, limits: Limits, most: Most, mail: Duration) -> Self {
+        Self::build(owner, limits, most, mail, |store| store).await
+    }
+
+    /// Reads the log without news of a change only once a minute.
+    pub async fn that_waits_for_news(owner: PgPool) -> Self {
+        let change = |store: Store| store.look_again_after(Duration::from_mins(1));
+        Self::build(owner, Limits::default(), ROOM, PATIENCE, change).await
+    }
+
+    async fn build(
+        owner: PgPool,
+        limits: Limits,
+        most: Most,
+        mail: Duration,
+        change: impl FnOnce(Store) -> Store,
+    ) -> Self {
         // Dedicated lazy pool avoids starving `sqlx::test`'s shared 20-connection pool.
         let patience = PATIENCE;
         let owner = PgPoolOptions::new()
@@ -124,7 +145,7 @@ impl Server {
             .clone()
             .username("topos_app")
             .password("topos");
-        let store = Store::new(login, 16, "https://topos.test", patience);
+        let store = change(Store::new(login, 16, "https://topos.test", patience));
         let listening = store.clone();
         let stopping = CancellationToken::new();
         let mails = Mails::serve().await;
@@ -246,10 +267,22 @@ impl Agent {
         }
     }
 
-    pub async fn send<T: DeserializeOwned>(&self, call: Call<T>) -> Result<T, Problem> {
+    /// Like the helpers below, takes the place of its caller for the message of a panic: an
+    /// `async fn` cannot be `#[track_caller]`, and its panic would name this file.
+    #[track_caller]
+    pub fn send<T: DeserializeOwned>(
+        &self,
+        call: Call<T>,
+    ) -> impl Future<Output = Result<T, Problem>> {
+        self.send_at(Location::caller(), call)
+    }
+
+    async fn send_at<T: DeserializeOwned>(&self, at: At, call: Call<T>) -> Result<T, Problem> {
         self.client.send(&call).await.map_err(|error| match error {
             ClientError::Refused(problem) => problem,
-            error @ ClientError::NoAnswer { .. } => panic!("{error}"),
+            error @ ClientError::NoAnswer { .. } => {
+                panic!("{at}: {:?} {}: {error}", call.method, call.path)
+            }
         })
     }
 
@@ -258,74 +291,131 @@ impl Agent {
         self.send(File::upload(name, bytes.to_vec())).await
     }
 
-    pub async fn request(&self, method: Method, path: &str, body: Value) -> Result<Value, Problem> {
+    #[track_caller]
+    pub fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Value,
+    ) -> impl Future<Output = Result<Value, Problem>> {
+        self.request_at(Location::caller(), method, path, body)
+    }
+
+    async fn request_at(
+        &self,
+        at: At,
+        method: Method,
+        path: &str,
+        body: Value,
+    ) -> Result<Value, Problem> {
         let mut call = Call::<Value>::new(method, []);
         path.clone_into(&mut call.path);
         call.body = Some(body).filter(|body| !body.is_null());
-        self.send(call).await
+        self.send_at(at, call).await
     }
 
-    pub async fn get(&self, path: &str) -> Value {
-        self.request(Method::Get, path, Value::Null).await.unwrap()
+    async fn get_at(&self, at: At, path: &str) -> Value {
+        let answer = self.request_at(at, Method::Get, path, Value::Null).await;
+        done(at, Method::Get, path, answer)
     }
 
-    pub async fn post(&self, path: &str, body: Value) -> Value {
-        self.request(Method::Post, path, body).await.unwrap()
+    #[track_caller]
+    pub fn get(&self, path: &str) -> impl Future<Output = Value> {
+        self.get_at(Location::caller(), path)
     }
 
-    pub async fn patch(&self, path: &str, body: Value) -> Result<Value, Problem> {
-        self.request(Method::Patch, path, body).await
+    #[track_caller]
+    pub fn post(&self, path: &str, body: Value) -> impl Future<Output = Value> {
+        let at = Location::caller();
+        async move {
+            let answer = self.request_at(at, Method::Post, path, body).await;
+            done(at, Method::Post, path, answer)
+        }
     }
 
-    pub async fn put(&self, path: &str, body: Value) -> Result<Value, Problem> {
-        self.request(Method::Put, path, body).await
+    #[track_caller]
+    pub fn patch(&self, path: &str, body: Value) -> impl Future<Output = Result<Value, Problem>> {
+        self.request_at(Location::caller(), Method::Patch, path, body)
     }
 
-    pub async fn delete(&self, path: &str) -> Result<Value, Problem> {
-        self.request(Method::Delete, path, Value::Null).await
+    #[track_caller]
+    pub fn put(&self, path: &str, body: Value) -> impl Future<Output = Result<Value, Problem>> {
+        self.request_at(Location::caller(), Method::Put, path, body)
     }
 
-    pub async fn head(&self) -> i64 {
-        self.get("/changes?after=0&limit=1").await["head"]
-            .as_i64()
-            .unwrap()
+    #[track_caller]
+    pub fn delete(&self, path: &str) -> impl Future<Output = Result<Value, Problem>> {
+        self.request_at(Location::caller(), Method::Delete, path, Value::Null)
+    }
+
+    #[track_caller]
+    pub fn head(&self) -> impl Future<Output = i64> {
+        let at = Location::caller();
+        async move {
+            let page = self.get_at(at, "/changes?after=0&limit=1").await;
+            page["head"].as_i64().unwrap()
+        }
     }
 
     /// Count public change-log entries after `head` (excludes private sequence bumps such as favorites).
-    pub async fn count_after(&self, head: i64) -> usize {
-        let page = self.get(&format!("/changes?after={head}&limit=200")).await;
-        page["items"].as_array().unwrap().len()
+    #[track_caller]
+    pub fn count_after(&self, head: i64) -> impl Future<Output = usize> {
+        let at = Location::caller();
+        async move {
+            let path = format!("/changes?after={head}&limit=200");
+            let page = self.get_at(at, &path).await;
+            page["items"].as_array().unwrap().len()
+        }
     }
 
-    pub async fn changes_after(&self, head: i64) -> Value {
-        for _ in 0..4 {
-            let page = self.get(&format!("/changes?after={head}&wait=30")).await;
-            if page["items"]
-                .as_array()
-                .is_some_and(|items| !items.is_empty())
-            {
-                return page;
+    #[track_caller]
+    pub fn changes_after(&self, head: i64) -> impl Future<Output = Value> {
+        let at = Location::caller();
+        async move {
+            for _ in 0..4 {
+                let path = format!("/changes?after={head}&wait=30");
+                let page = self.get_at(at, &path).await;
+                if page["items"].as_array().is_some_and(|all| !all.is_empty()) {
+                    return page;
+                }
             }
+            panic!("{at}: nothing changed after {head} in two minutes");
         }
-        panic!("nothing changed after {head} in two minutes");
     }
 
-    pub async fn updated(&self, issue: &str) -> Option<String> {
-        let issue = self
-            .get(&format!("/issues/{issue}?fields=updated_at"))
-            .await;
-        issue["updated_at"].as_str().map(str::to_owned)
+    #[track_caller]
+    pub fn updated(&self, issue: &str) -> impl Future<Output = Option<String>> {
+        let at = Location::caller();
+        async move {
+            let path = format!("/issues/{issue}?fields=updated_at");
+            let issue = self.get_at(at, &path).await;
+            issue["updated_at"].as_str().map(str::to_owned)
+        }
     }
 
-    pub async fn issues<const N: usize>(&self, titles: [&str; N]) -> [String; N] {
+    #[track_caller]
+    pub fn issues<const N: usize>(&self, titles: [&str; N]) -> impl Future<Output = [String; N]> {
+        let at = Location::caller();
         let mut keys = titles.map(str::to_owned);
-        for key in &mut keys {
-            let new = serde_json::json!({ "team": "ENG", "title": key });
-            let issue = self.post("/issues", new).await;
-            issue["key"].as_str().unwrap().clone_into(key);
+        async move {
+            for key in &mut keys {
+                let new = serde_json::json!({ "team": "ENG", "title": key });
+                let made = self.request_at(at, Method::Post, "/issues", new).await;
+                let issue = done(at, Method::Post, "/issues", made);
+                issue["key"].as_str().unwrap().clone_into(key);
+            }
+            keys
         }
-        keys
     }
+}
+
+type At = &'static Location<'static>;
+
+fn done(at: At, method: Method, path: &str, answer: Result<Value, Problem>) -> Value {
+    answer.unwrap_or_else(|problem| {
+        let Problem { status, code, .. } = &problem;
+        panic!("{at}: {method:?} {path}: {status} {code:?}: {problem}")
+    })
 }
 
 #[derive(Clone)]
@@ -363,8 +453,18 @@ impl Browser {
         }
     }
 
-    pub async fn send(&self, method: Method, path: &str, body: &Value) -> reqwest::Response {
-        let method = match method {
+    #[track_caller]
+    pub fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: &Value,
+    ) -> impl Future<Output = reqwest::Response> {
+        self.send_at(Location::caller(), method, path, body)
+    }
+
+    async fn send_at(&self, at: At, method: Method, path: &str, body: &Value) -> reqwest::Response {
+        let verb = match method {
             Method::Get => reqwest::Method::GET,
             Method::Post => reqwest::Method::POST,
             Method::Put => reqwest::Method::PUT,
@@ -373,31 +473,61 @@ impl Browser {
         };
         let request = self
             .http
-            .request(method, format!("{}/api/v1{path}", self.url));
+            .request(verb, format!("{}/api/v1{path}", self.url));
         let request = if body.is_null() {
             request
         } else {
             request.json(body)
         };
-        self.sign(request).send().await.unwrap()
+        let answer = self.sign(request).send().await;
+        answer.unwrap_or_else(|error| panic!("{at}: {method:?} {path}: {error}"))
     }
 
-    pub async fn request(&self, method: Method, path: &str, body: Value) -> Result<Value, Problem> {
-        let answer = self.send(method, path, &body).await;
-        let good = answer.status().is_success();
+    #[track_caller]
+    pub fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Value,
+    ) -> impl Future<Output = Result<Value, Problem>> {
+        self.request_at(Location::caller(), method, path, body)
+    }
+
+    async fn request_at(
+        &self,
+        at: At,
+        method: Method,
+        path: &str,
+        body: Value,
+    ) -> Result<Value, Problem> {
+        let answer = self.send_at(at, method, path, &body).await;
+        let status = answer.status();
         let body = answer.bytes().await.unwrap();
-        if good {
+        if status.is_success() {
             return Ok(serde_json::from_slice(&body).unwrap_or_default());
         }
-        Err(serde_json::from_slice(&body).unwrap())
+        Err(serde_json::from_slice(&body).unwrap_or_else(|error| {
+            let body = String::from_utf8_lossy(&body);
+            panic!("{at}: {method:?} {path}: {status}, no problem document: {error}: {body}")
+        }))
     }
 
-    pub async fn get(&self, path: &str) -> Value {
-        self.request(Method::Get, path, Value::Null).await.unwrap()
+    #[track_caller]
+    pub fn get(&self, path: &str) -> impl Future<Output = Value> {
+        let at = Location::caller();
+        async move {
+            let answer = self.request_at(at, Method::Get, path, Value::Null).await;
+            done(at, Method::Get, path, answer)
+        }
     }
 
-    pub async fn post(&self, path: &str, body: Value) -> Value {
-        self.request(Method::Post, path, body).await.unwrap()
+    #[track_caller]
+    pub fn post(&self, path: &str, body: Value) -> impl Future<Output = Value> {
+        let at = Location::caller();
+        async move {
+            let answer = self.request_at(at, Method::Post, path, body).await;
+            done(at, Method::Post, path, answer)
+        }
     }
 
     pub async fn invite(&self, server: &Server, email: &str, role: &str) -> Self {
@@ -424,78 +554,5 @@ impl Browser {
             client: Client::new(&self.url, Some(token.clone())),
             token,
         }
-    }
-}
-
-#[derive(Clone)]
-pub struct Mails {
-    kept: Arc<Mutex<Vec<(String, String)>>>,
-    mood: watch::Sender<Mood>,
-    pub url: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Mood {
-    Answers,
-    /// Accepts the TCP connection and never sends a banner.
-    Silent,
-    /// Accepts and records the message body, then stalls before returning `250`.
-    Slow,
-}
-
-impl Mails {
-    async fn serve() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mails = Self {
-            kept: Arc::default(),
-            mood: watch::Sender::new(Mood::Answers),
-            url: format!("smtp://{}", listener.local_addr().unwrap()),
-        };
-        let taking = mails.clone();
-        tokio::spawn(async move {
-            while let Ok((client, _)) = listener.accept().await {
-                let mails = taking.clone();
-                tokio::spawn(async move { mails.take(client).await });
-            }
-        });
-        mails
-    }
-
-    pub fn is(&self, mood: Mood) {
-        self.mood.send_replace(mood);
-    }
-
-    async fn wait_out(&self, mood: Mood) {
-        let mut now = self.mood.subscribe();
-        _ = now.wait_for(|now| *now != mood).await;
-    }
-
-    async fn take(self, mut client: TcpStream) -> std::io::Result<()> {
-        self.wait_out(Mood::Silent).await;
-        let (reader, mut writer) = client.split();
-        let mut lines = BufReader::new(reader).lines();
-        writer.write_all(b"220 test\r\n").await?;
-        let mut to = String::new();
-        while let Some(line) = lines.next_line().await? {
-            if let Some(address) = line.strip_prefix("RCPT TO:<") {
-                address.split('>').next().unwrap().clone_into(&mut to);
-            }
-            if line != "DATA" {
-                writer.write_all(b"250 yes\r\n").await?;
-                continue;
-            }
-            writer.write_all(b"354 go on\r\n").await?;
-            let mut mail = String::new();
-            while let Some(line) = lines.next_line().await?.filter(|line| line != ".") {
-                mail.push_str(&line);
-                mail.push('\n');
-            }
-            let (_, text) = mail.split_once("\n\n").unwrap();
-            let kept = (to.clone(), text.to_owned());
-            self.kept.lock().unwrap().push(kept);
-            self.wait_out(Mood::Slow).await;
-            writer.write_all(b"250 kept\r\n").await?;
-        }
-        Ok(())
     }
 }

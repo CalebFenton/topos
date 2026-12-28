@@ -11,12 +11,13 @@ sccache = "0.22.0"
 
 # One after the other: clippy (in the push stage) and the tests both wait for the lock of target/.
 [tasks.check]
-description = "What a change passes before it lands: both hook stages (clippy is in the second) and every test"
+description = "What a change passes before it lands: both hook stages (clippy is in the second), every test, and the browser checks"
 run = """
 scripts/timed check \
   'prek run --all-files --show-diff-on-failure' \
   'prek run --stage pre-push --all-files --show-diff-on-failure' \
-  'mise run test'
+  'mise run test' \
+  'mise run e2e'
 """
 
 # Unset RUSTUP_TOOLCHAIN so agent shells respect rust-toolchain.toml.

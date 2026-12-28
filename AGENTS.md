@@ -10,7 +10,7 @@ Run commands from the repository root. Agent shells export `RUSTUP_TOOLCHAIN`, w
 | Run one static check | `prek run <hook-id> --files <paths>`, with `--stage pre-push` for a hook of that stage (IDs in `.pre-commit-config.yaml`) |
 | Run every static check (~3 s each when warm, ~15 s at push after a Rust edit; `scripts/build` runs both before it makes an image) | `prek run --all-files`, then `prek run --stage pre-push --all-files` |
 | Run a targeted test module (10-25 s with build, 2 s without; `it` holds server tests) | `mise run test --test it team::` (forwards arguments to `cargo test`) |
-| Pre-merge verification: every static check (clippy is a push hook) and all tests (~1 min after an edit) | `mise run check` (logs duration via `scripts/timed`) |
+| Pre-merge verification: every static check (clippy is a push hook), all tests, and the browser checks (~3 min after an edit) | `mise run check` (logs duration via `scripts/timed`) |
 | Pre-release verification: `.sqlx/` cache, browser checks, and 100,000-issue query budget (~3 min build, 1 min check) | `mise run release-check` |
 | Start this checkout's PostgreSQL | `mise run db` (`TOPOS_POSTGRES_PORT`, default `54390`; set another port per additional checkout) |
 | Serve with hot reload | `mise run dev` (<http://127.0.0.1:7310>, `TOPOS_PORT`) |

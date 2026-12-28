@@ -31,11 +31,10 @@ const PATH_EXAMPLES: [(&str, &str); 17] = [
 const NOT_KEPT: [&str; 3] = ["connect_github", "create_invitations", "create_token"];
 
 /// Mutations without `dry_run`: they do more than write to the database, or answer with a secret.
-const NOT_DRY: [&str; 5] = [
+const NOT_DRY: [&str; 4] = [
     "connect_github",
     "create_invitations",
     "create_token",
-    "import",
     "upload_file",
 ];
 

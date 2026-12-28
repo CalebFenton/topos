@@ -63,3 +63,38 @@ fn files_into_a_project(cli: &Cli) {
     cli.text(&["issue", "edit", "ENG-1", "--cycle", "active"]);
     assert!(cli.text(&["issue", "view", "ENG-1"]).contains("\ncycle: 1"));
 }
+
+#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+async fn an_agent_of_an_admin_keeps_the_numbers_of_another_tracker(owner: PgPool) {
+    let server = world::Server::start(owner).await;
+    let agent = server.acme().await;
+    let caleb = server.sign_in("caleb@acme.test").await.open("acme");
+    let ann = caleb.invite(&server, "ann@acme.test", "member").await;
+    let cli = |token: String| Cli {
+        login: "/nonexistent".into(),
+        url: server.url.clone(),
+        token,
+    };
+    let member = cli(ann.token("claude", "agent").await.token);
+    let admin = cli(agent.token);
+    let script = move || {
+        let create = |cli: &Cli, title: &str, number: &[&str]| {
+            let line = ["issue", "create", "-T", "ENG", "-t", title];
+            let output = cli.run(&[&line[..], number].concat());
+            let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+            (output.status.code(), text)
+        };
+        let number = &["--number", "42"][..];
+        let (code, refused) = create(&member, "Moved", number);
+        assert_eq!(code, Some(4), "{refused}");
+        assert!(refused.contains("Only an admin"), "{refused}");
+        let (code, made) = create(&admin, "Moved", number);
+        assert!(code == Some(0) && made.starts_with("ENG-42  "), "{made}");
+        let (_, next) = create(&admin, "Next", &[]);
+        assert!(next.starts_with("ENG-43  "), "{next}");
+        let (code, taken) = create(&admin, "Another", number);
+        assert_eq!(code, Some(5), "{taken}");
+        assert!(taken.contains("ENG-42 is taken"), "{taken}");
+    };
+    tokio::task::spawn_blocking(script).await.unwrap();
+}

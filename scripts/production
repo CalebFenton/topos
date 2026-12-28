@@ -52,6 +52,7 @@ build() {
 }
 
 deploy() {
+  local moved=0
   build
   if [[ $DOCKER_CONTEXT != default ]]; then
     docker --context default save "$next" | docker load
@@ -64,9 +65,12 @@ deploy() {
   if [[ $(id "$current") != "$(id "$next")" ]]; then
     if id "$current" >/dev/null; then docker tag "$current" "$previous"; fi
     docker tag "$next" "$current"
+    moved=1
   fi
   if ! start; then
     compose logs --tail 50 server >&2
+    # When this image was the current one already, `previous` is of the deploy before that.
+    ((moved)) || die "$next did not start. It was the current image already, so nothing was rolled back."
     rollback
     die "$next did not start. The version before it runs again."
   fi

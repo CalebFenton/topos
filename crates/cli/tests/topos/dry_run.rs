@@ -79,7 +79,6 @@ async fn a_dry_run_checks_everything_and_saves_nothing(owner: PgPool) {
                 2,
                 "--dry-run",
             ),
-            ("import /dev/null", 2, "does not take --dry-run"),
             ("issue list", 2, "does not take --dry-run"),
         ] {
             let refused = dry(&line.split(' ').collect::<Vec<_>>());

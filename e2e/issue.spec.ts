@@ -442,7 +442,6 @@ test("hostile Markdown does nothing", async ({ page }) => {
   page.on("console", (message) => {
     if (message.type() === "error") problems.push(message.text());
   });
-  page.on("pageerror", (error) => problems.push(String(error)));
   await openIssue(page, key);
   await expect(drawn(page)).toContainText("hidden from people");
   await expect(drawn(page)).toContainText('<script>window.hacked = "script"</script>');

@@ -110,7 +110,7 @@ pub async fn restore(tx: &mut WriteTx, file: &Ref) -> Result<File, Error> {
 
 async fn removable(tx: &mut WriteTx, file: &Ref) -> Result<(File, Option<UserId>), Error> {
     let (file, owner) = find(tx, file).await?;
-    if tx.caller.user != owner && !tx.caller.admin {
+    if tx.caller.user != owner && !tx.caller.admin() {
         let detail = "Whoever uploaded a file or an admin deletes it and puts it back. An agent's \
                       token does not act as an admin.";
         return Err(Problem::new(Code::Forbidden, detail).into());

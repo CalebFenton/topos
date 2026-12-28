@@ -43,8 +43,9 @@ pub async fn keep_time(
 
 /// Prune database rows before sweeping disk so deleted files are removed in the same pass.
 async fn clean_up(store: &Store, disk: &Disk) -> Result<(), Error> {
-    store.prune().await?;
-    disk.sweep(store).await
+    let pruned = store.prune().await;
+    disk.sweep(store).await?;
+    pruned
 }
 
 /// Periodically evict idle entries from the in-memory rate limiters.

@@ -6,7 +6,6 @@ mod cycle;
 mod failure;
 mod file;
 mod filter;
-mod import;
 mod inbox;
 mod input;
 mod issue;
@@ -81,9 +80,6 @@ enum Command {
     Auth(login::Command),
     Changes(change::Changes),
     Call(call::Operate),
-    /// Print the workspace as NDJSON, for `toposctl import`.
-    Export,
-    Import(import::Import),
     /// Serve MCP tools on stdin and stdout, with the login or token of every other command.
     Mcp,
     /// Print the skill file for agents.
@@ -149,8 +145,6 @@ impl Command {
             Self::Token(command) => command.run(topos).await,
             Self::Changes(changes) => changes.run(topos).await,
             Self::Call(operate) => operate.run(topos).await,
-            Self::Export => topos.copy(&topos_api::Import::export()).await,
-            Self::Import(import) => import.run(topos).await,
             Self::Mcp => Ok(mcp::serve(topos).await?),
             // `run` in this file does these without a server.
             Self::Auth(_) | Self::Skill => Ok(()),

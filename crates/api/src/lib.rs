@@ -13,7 +13,6 @@ mod file;
 pub mod filter;
 mod github;
 mod id;
-mod import;
 mod invitation;
 mod issue;
 mod label;
@@ -53,10 +52,6 @@ pub use github::{Branch, GitHub, GitHubEvent, Heard, PullRequest, Repository};
 pub use id::{
     CodeId, CommentId, CycleId, FileId, IssueId, LabelId, LinkId, MilestoneId, NotificationId,
     ProjectId, StatusId, TeamId, TokenId, UserId, ViewId, WorkspaceId,
-};
-pub use import::{
-    Author, Import, ImportComment, ImportCycle, ImportIssue, ImportLink, ImportProject,
-    ImportRelation, ImportTeam, ImportUser, Imported,
 };
 pub use invitation::{Invitation, Invitations, NewInvitations};
 pub use issue::{

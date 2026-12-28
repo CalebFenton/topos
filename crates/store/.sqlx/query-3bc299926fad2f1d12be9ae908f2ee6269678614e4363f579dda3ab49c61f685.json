@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select n.team_id as \"team_id: TeamId\", n.number\n           from unnest($1::uuid[], $2::int4[]) as asked(team_id, number)\n           cross join lateral (\n             select * from issue_numbers\n             where team_id = asked.team_id and number = asked.number offset 0) n limit 1",
+  "query": "select n.team_id as \"team_id: TeamId\", n.number\n           from unnest($1::uuid[], $2::int4[]) as chosen(team_id, number)\n           cross join lateral (\n             select team_id, number from issue_numbers\n             where team_id = chosen.team_id and number = chosen.number offset 0) n\n           order by n.number limit 1",
   "describe": {
     "columns": [
       {
@@ -37,5 +37,5 @@
       false
     ]
   },
-  "hash": "126ddb6909adbf72c6e48214ad2e43e75e4e27d2e7eac114323f6db79cbb41f5"
+  "hash": "3bc299926fad2f1d12be9ae908f2ee6269678614e4363f579dda3ab49c61f685"
 }

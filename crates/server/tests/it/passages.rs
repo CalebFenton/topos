@@ -230,7 +230,7 @@ async fn a_text_that_changes_while_the_model_reads_stays_unread(owner: PgPool) {
     let (unread, _) = unread.await.unwrap();
     let mut read: Vec<Meaning> = Vec::new();
     for text in unread.iter().flat_map(search::Unread::texts) {
-        read.push(model().read(text.to_owned()).await);
+        read.push(model().read(text.to_owned()).await.unwrap());
     }
     let edit = json!({ "title": "Charlie" });
     agent.patch("/issues/ENG-1", edit).await.unwrap();

@@ -1,15 +1,9 @@
 //! Issue relations; both endpoints display the relation, so both are updated and logged.
 
-use std::collections::HashSet;
-
-use topos_api::{
-    Category, ImportRelation, Imported, Issue, IssueId, Miss, Misses, Names, Problem, Reason, Ref,
-    RelationType,
-};
+use topos_api::{Category, Issue, IssueId, Problem, Reason, Ref, RelationType};
 
 use super::chain::refuse_loop;
-use super::{load, log, resolve_all, rewrite, writable};
-use crate::import::Lines;
+use super::{load, rewrite, writable};
 use crate::tx::{Tx, WriteTx};
 use crate::{Error, names};
 
@@ -113,61 +107,4 @@ pub async fn relate(
     }
     let mut now = rewrite(tx, &names, before, after).await?;
     Ok(now.swap_remove(asked))
-}
-
-/// Imports relations without side effects (unlike `relate`, does not close open duplicates).
-pub(crate) async fn import(
-    tx: &mut WriteTx,
-    names: &Names,
-    relations: Vec<ImportRelation>,
-    done: &mut Imported,
-) -> Result<(), Error> {
-    let ends = relations.iter().flat_map(|line| [&line.issue, &line.other]);
-    let ends: Vec<_> = ends.collect();
-    let found = resolve_all(tx, ends).await?;
-    let mut lines = Lines::of("relations");
-    let mut edges = Vec::with_capacity(relations.len());
-    for line in relations {
-        let mut misses = Misses::default();
-        let mut end =
-            |field, issue| misses.check(field, found.id(issue).ok_or_else(|| Miss::issue(issue)));
-        let ends = end("issue", &line.issue).zip(end("other", &line.other));
-        let ends = lines.next(misses.done().map(|()| ends)).flatten();
-        edges.extend(ends.map(|(issue, other)| (Edge::new(line.r#type, issue, other), line)));
-    }
-    lines.done()?;
-    let ids = edges.iter().flat_map(|(edge, _)| [edge.issue, edge.other]);
-    let ids: Vec<_> = ids.collect::<HashSet<_>>().into_iter().collect();
-    let before = load(tx, names, &ids).await?;
-    let relations = before.iter().flat_map(|(row, _)| {
-        let relations = row.parts.relations.iter();
-        relations.map(|(how, other)| (*how, row.id, *other))
-    });
-    let mut here: HashSet<_> = relations.collect();
-    let duplicate = |(how, issue, _): &_| (*how == RelationType::DuplicateOf).then_some(*issue);
-    let mut duplicates: HashSet<_> = here.iter().filter_map(duplicate).collect();
-    for (edge, line) in edges {
-        let relation = (edge.how, edge.issue, edge.other);
-        if here.contains(&relation) {
-            done.count(0, 1);
-            continue;
-        }
-        let refused = if duplicate(&relation).is_some_and(|issue| !duplicates.insert(issue)) {
-            "It is a duplicate of another issue.".to_owned()
-        } else {
-            match edge.add(tx).await {
-                Ok(()) => {
-                    here.insert(relation);
-                    done.count(1, 0);
-                    continue;
-                }
-                Err(Error::Refused(problem)) => problem.detail,
-                Err(error) => return Err(error),
-            }
-        };
-        let left = format!("{} {} {}: {refused}", line.issue, edge.kind(), line.other);
-        done.left_out.push(left);
-    }
-    log(tx, names, &before).await?;
-    Ok(())
 }

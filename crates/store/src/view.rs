@@ -1,6 +1,6 @@
 use topos_api::{
-    Filter, GroupBy, Imported, Layout, Miss, Name, Names, NewView, ObjectKind, Page, Ref, View,
-    ViewId, ViewPatch,
+    Filter, GroupBy, Layout, Miss, Name, Names, NewView, ObjectKind, Page, Ref, View, ViewId,
+    ViewPatch,
 };
 use uuid::Uuid;
 
@@ -33,33 +33,6 @@ pub async fn create(tx: &mut WriteTx, new: NewView) -> Result<View, Error> {
     refuse_unreadable(tx, &names, &view).await?;
     add(tx, &view).await?;
     Ok(view)
-}
-
-pub(crate) async fn import(
-    tx: &mut WriteTx,
-    names: &mut Names,
-    new: NewView,
-    done: &mut Imported,
-) -> Result<(), Error> {
-    let view = whole_view(new);
-    let name = view.name.to_lowercase();
-    let mut known = names.views.iter();
-    let known = known.find(|known| known.id == view.id || known.name.to_lowercase() == name);
-    let Some(known) = known else {
-        add(tx, &view).await?;
-        names.views.push(view);
-        done.count(1, 0);
-        return Ok(());
-    };
-    let id = known.id;
-    if *known == (View { id, ..view.clone() }) {
-        done.count(0, 1);
-    } else {
-        let name = view.name;
-        let why = format!("view \"{name}\": it is here and differs");
-        done.left_out.push(why);
-    }
-    Ok(())
 }
 
 fn whole_view(new: NewView) -> View {

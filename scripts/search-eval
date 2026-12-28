@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Measures how well a search finds duplicates, through the real server: imports a set of issues
-# into a database of its own, waits until the model has read every text, and asks for each known
+# Measures how well a search finds duplicates, through the real server: creates a set of issues
+# in a database of its own, waits until the model has read every text, and asks for each known
 # duplicate. Run it before and after a change to the model, the passages or the ranking.
 #   scripts/search-eval [DIR]
 #   DIR   issues.jsonl  { number, title, body }, one issue on a line
@@ -42,18 +42,66 @@ done
 
 toposctl() { "$bin/toposctl" "$@"; }
 toposctl team create EVAL Evaluation >/dev/null
-# shellcheck disable=SC2016 # The dollars are jq's.
-jq -c '
-  def hex($digits): if $digits == 0 then "" else (. / 16 | floor | hex($digits - 1))
-    + ("0123456789abcdef"[. % 16:][:1]) end;
-  "2026-01-01T00:00:00Z" as $made
-  | { issues: [{
-      issue: ({ id: "01930000-0000-7000-8000-\(.number | hex(12))", team: "EVAL", status: "Backlog",
-        title: (.title | gsub("[[:cntrl:]]+"; " ") | .[:255]) }
-        + if (.body // "") == "" then {} else { description: .body[:100000] } end),
-      number, rank: .number, created_at: $made, updated_at: $made,
-      author: { agent: true, client: "GitHub" }
-    }] }' "$dir/issues.jsonl" | toposctl import - >/dev/null
+python3 - "$dir/issues.jsonl" <<'END_OF_PYTHON'
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+BATCH = 50
+BYTES = 1_500_000  # A body is at most 2 MiB.
+
+
+def issue(line):
+    known = json.loads(line)
+    title = re.sub(r"[\x00-\x1f\x7f-\x9f]+", " ", known["title"]).strip()[:255]
+    new = {"team": "EVAL", "number": known["number"], "status": "Backlog", "title": title}
+    text = (known.get("body") or "").replace("\0", "")[:100_000]
+    return new | ({"description": text} if text else {})
+
+
+def batches(issues):
+    batch, size = [], 0
+    for new in issues:
+        length = len(json.dumps(new, ensure_ascii=False).encode())
+        if batch and (len(batch) == BATCH or size + length > BYTES):
+            yield batch
+            batch, size = [], 0
+        batch.append(new)
+        size += length
+    if batch:
+        yield batch
+
+
+def create(batch):
+    request = urllib.request.Request(
+        f"{os.environ['TOPOS_URL']}/api/v1/issues/batch?fields=key",
+        data=json.dumps({"issues": batch}, ensure_ascii=False).encode(),
+        headers={
+            "Authorization": f"Bearer {os.environ['TOPOS_TOKEN']}",
+            "Content-Type": "application/json",
+            "Idempotency-Key": str(uuid.uuid4()),
+        },
+    )
+    for wait in (1, 2, 4, None):
+        try:
+            with urllib.request.urlopen(request) as answer:
+                return len(json.load(answer)["items"])
+        except urllib.error.HTTPError as error:
+            if error.code not in (429, 503) or wait is None:
+                sys.exit(f"issues from EVAL-{batch[0]['number']} on: {error.read().decode()}")
+        time.sleep(wait)
+
+
+with open(sys.argv[1]) as lines, ThreadPoolExecutor(4) as pool:
+    made = sum(pool.map(create, batches(map(issue, lines))))
+print(f"{made} issues created", file=sys.stderr)
+END_OF_PYTHON
 
 # A fact that only the last passage of a long comment has. This says whether comments are searched
 # at all, and nothing of how well.

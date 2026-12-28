@@ -1,14 +1,11 @@
 use jiff_sqlx::ToSqlx as _;
-use serde_json::json;
-use sqlx::types::Json;
 use topos_api::{
-    Actor, DeleteLink, ImportLink, Imported, IssueId, Link, LinkId, Miss, Names, ObjectKind, Page,
-    PullRequestState, PutLink, Ref, TeamId, Title,
+    Actor, DeleteLink, IssueId, Link, LinkId, Miss, ObjectKind, Page, PullRequestState, PutLink,
+    Ref, TeamId, Title,
 };
 use uuid::Uuid;
 
 use crate::change::Logged;
-use crate::import::{Lines, whose};
 use crate::page::whole;
 use crate::tx::{Scope, Tx, WriteTx};
 use crate::{Error, issue};
@@ -130,57 +127,6 @@ pub async fn delete(tx: &mut WriteTx, issue: &Ref, query: &DeleteLink) -> Result
     Ok(())
 }
 
-pub(crate) async fn import(
-    tx: &mut WriteTx,
-    names: &Names,
-    links: Vec<ImportLink>,
-    done: &mut Imported,
-) -> Result<(), Error> {
-    let issues: Vec<_> = links.iter().map(|line| &line.issue).collect();
-    let issues = issue::resolve_all(tx, issues).await?;
-    let mut checked = Lines::of("links");
-    let (mut rows, mut linked) = (Vec::with_capacity(links.len()), Vec::new());
-    for line in links {
-        let whose = checked.next(whose(names, &issues, &line.issue, &line.author));
-        linked.extend(whose.iter().map(|(issue, _)| issue.0));
-        let ImportLink {
-            id,
-            issue: _,
-            link: PutLink { url, title },
-            author,
-            created_at,
-        } = line;
-        rows.extend(whose.map(|(issue, user)| {
-            json!({
-                "id": id.0.unwrap_or_else(LinkId::new), "issue_id": issue, "url": url.as_str(),
-                "site": url.site(), "title": title.0.flatten(), "created_by": user,
-                "created_by_agent": author.agent, "created_by_client": author.client,
-                "created_at": created_at
-            })
-        }));
-    }
-    checked.done()?;
-    let given = rows.len();
-    let created = sqlx::query_scalar!(
-        "insert into links (id, issue_id, url, site, title,
-                            created_by, created_by_agent, created_by_client, created_at)
-         select id, issue_id, url, site, title,
-                created_by, created_by_agent, created_by_client, created_at
-         from jsonb_populate_recordset(null::links, $1)
-         on conflict (workspace_id, issue_id, url) do nothing returning id",
-        Json(rows) as _,
-    )
-    .fetch_all(&mut *tx.db)
-    .await?;
-    done.count(created.len(), given - created.len());
-    for (scope, link) in load(tx, &linked, None).await? {
-        if created.contains(&link.id.0) {
-            tx.record(scope, None, Some(&link));
-        }
-    }
-    Ok(())
-}
-
 pub(crate) async fn move_all(tx: &mut WriteTx, from: IssueId, to: IssueId) -> Result<(), Error> {
     let moved = load(tx, &[from.0], None).await?;
     sqlx::query!(
@@ -210,15 +156,6 @@ pub(crate) async fn move_all(tx: &mut WriteTx, from: IssueId, to: IssueId) -> Re
         }
     }
     Ok(())
-}
-
-pub(crate) async fn export(
-    tx: &mut Tx,
-    names: &Names,
-    issues: &[Uuid],
-) -> Result<Vec<ImportLink>, Error> {
-    let links = load(tx, issues, None).await?.into_iter();
-    Ok(links.map(|(_, link)| ImportLink::of(link, names)).collect())
 }
 
 pub(crate) async fn erase_all(tx: &mut WriteTx, issue: IssueId) -> Result<(), Error> {

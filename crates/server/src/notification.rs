@@ -27,8 +27,8 @@ pub fn routes() -> OpenApiRouter<App> {
 /// moves an issue to review, or edits text they marked as read. An agent that
 /// rewrites, closes, merges, or trashes an issue, comment, or file that a person
 /// made notifies that person, also when it is their own agent. To ask your user
-/// something, mention them in a comment. Imports, cycle transitions, and status
-/// deletions do not notify. Read notifications are deleted after 30 days.
+/// something, mention them in a comment. Cycle transitions and status deletions do
+/// not notify. Read notifications are deleted after 30 days.
 #[utoipa::path(get, path = "/notifications", operation_id = "list_notifications", tag = "inbox",
     responses((status = 200, body = Page<Notification>)))]
 async fn list(read: Read<Nothing>) -> Answer {

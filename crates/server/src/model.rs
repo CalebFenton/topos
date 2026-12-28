@@ -1,7 +1,7 @@
 //! Local CPU embedding model so issue text never leaves the server.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context as _, Error, ensure};
 use ort::environment::Environment;
@@ -65,21 +65,18 @@ impl Model {
         })))
     }
 
-    /// # Panics
-    /// Panics if tokenization or CPU inference fails.
-    pub async fn read(&self, text: String) -> Meaning {
-        let turn = self.0.turns.clone().acquire_owned().await;
-        let turn = turn.expect("it is never closed");
+    pub async fn read(&self, text: String) -> anyhow::Result<Meaning> {
+        let turn = self.0.turns.clone().acquire_owned().await?;
         let loaded = self.0.clone();
         let vector = tokio::task::spawn_blocking(move || {
             // Held here because a caller that stops waiting does not stop this thread.
             let _turn = turn;
             loaded.read(&text)
         });
-        Meaning {
+        Ok(Meaning {
             model: Self::NAME,
-            vector: vector.await.expect("no panic").expect("a text"),
-        }
+            vector: vector.await.context("the thread of the model")??,
+        })
     }
 }
 
@@ -94,11 +91,16 @@ fn session(environment: &Environment, graph: &Path) -> ort::Result<Session> {
 impl Loaded {
     fn read(&self, text: &str) -> anyhow::Result<Vec<f32>> {
         let tokens = self.tokenizer.encode_fast(text, true).map_err(Error::msg)?;
-        let taken = self.sessions.lock().expect("no panic").pop();
-        let mut session = taken.expect("one per turn");
+        // Never empty, unless `embed` panicked as often as there are turns.
+        let taken = self.idle().pop();
+        let mut session = taken.context("no session of the model is left")?;
         let vector = embed(&mut session, &tokens);
-        self.sessions.lock().expect("no panic").push(session);
+        self.idle().push(session);
         vector
+    }
+
+    fn idle(&self) -> MutexGuard<'_, Vec<Session>> {
+        self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -115,7 +117,9 @@ fn embed(session: &mut Session, tokens: &Encoding) -> anyhow::Result<Vec<f32>> {
     })?;
     // The graph already pools the tokens and applies the model's dense layer.
     let (_, whole) = made["sentence_embedding"].try_extract_tensor::<f32>()?;
-    let kept = &whole[..KEPT];
+    let kept = whole
+        .get(..KEPT)
+        .context("the vector of the model is too short")?;
     let length = kept.iter().map(|x| x * x).sum::<f32>().sqrt();
     Ok(kept.iter().map(|x| x / length).collect())
 }
@@ -137,7 +141,7 @@ mod tests {
     }
 
     async fn vector(text: &str) -> Vec<f32> {
-        model().read(text.to_owned()).await.vector
+        model().read(text.to_owned()).await.unwrap().vector
     }
 
     fn cosine(a: &[f32], b: &[f32]) -> f32 {
@@ -192,10 +196,13 @@ mod tests {
         let model = model();
         let mut alone = Vec::new();
         for text in texts() {
-            alone.push(model.read(text).await.vector);
+            alone.push(model.read(text).await.unwrap().vector);
         }
         let together = join_all(texts().map(|text| model.read(text))).await;
-        let together: Vec<_> = together.into_iter().map(|read| read.vector).collect();
+        let together: Vec<_> = together
+            .into_iter()
+            .map(|read| read.unwrap().vector)
+            .collect();
         assert_eq!(alone, together);
 
         // Which session a read takes is up to timing, so also ask each one.

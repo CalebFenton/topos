@@ -29,7 +29,7 @@ All commands:
   inbox      list read
   token      list delete
   auth       login status logout
-  changes, export, import, mcp, skill
+  changes, mcp, skill
   call       any API operation: call --list
 
 Names and URLs work as ids; none clears a field; -d and -b read stdin for -. Everywhere: -j JSON, errors too;

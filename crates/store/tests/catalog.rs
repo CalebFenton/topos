@@ -1,7 +1,9 @@
 //! Schema invariant tests enforcing RLS, cross-workspace FK isolation, and
 //! change-log triggers.
 
+use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool, Row as _};
+use topos_api::{IssueRow, Parts};
 use topos_store::workspace::{self, NewWorkspace};
 
 /// Non-workspace tables (own RLS policy or no `topos_app` privileges).
@@ -150,6 +152,38 @@ async fn every_table_that_a_client_holds_refuses_an_unlogged_change(owner: PgPoo
     );
     let what = "tables without the log trigger: call logged_table";
     assert_only(&unlogged.await, &UNLOGGED, what);
+}
+
+/// `issues` is read with `to_json` and written with `jsonb_populate_recordset`: a column that
+/// `IssueRow` lacks would never be written, and a field without a column would be dropped.
+#[sqlx::test(migrator = "topos_store::MIGRATOR")]
+async fn an_issue_row_has_a_field_for_each_column(owner: PgPool) {
+    let id = "00000000-0000-7000-8000-000000000001";
+    let at = "2026-12-28T00:00:00Z";
+    let row = json!({
+        "id": id, "team_id": id, "number": 1, "title": "x", "description_version": 1,
+        "status_id": id, "priority": "none", "rank": 1, "created_by_agent": false,
+        "created_by_client": "test", "created_at": at, "updated_at": at, "read_current": false
+    });
+    let row = IssueRow {
+        // From other tables, and left out when they are empty.
+        parts: Parts::default(),
+        ..serde_json::from_value(row).unwrap()
+    };
+    let Value::Object(row) = json!(row) else {
+        panic!("a row is an object");
+    };
+    let mut fields: Vec<_> = row.keys().cloned().collect();
+    fields.sort_unstable();
+    let mut columns = names(
+        &owner,
+        "select column_name::text from information_schema.columns
+         where table_schema = 'public' and table_name = 'issues'
+           and column_name <> 'workspace_id'",
+    )
+    .await;
+    columns.sort_unstable();
+    assert_eq!(fields, columns);
 }
 
 async fn two_workspaces(owner: &PgPool) -> (PgPool, [String; 2]) {
