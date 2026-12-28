@@ -49,7 +49,7 @@ pub async fn create(tx: &mut WriteTx, stored: &Stored, name: FileName) -> Result
     } = stored;
     let caller = &tx.caller;
     sqlx::query!(
-        "insert into files (id, name, content_type, size, created_by, created_by_agent,
+        "insert into files (id, name, content_type, size, created_by_user_id, created_by_is_agent,
                             created_by_client, created_at)
          values ($1, $2, $3, $4, $5, $6, $7, $8)",
         id.0,
@@ -165,6 +165,7 @@ async fn named_in(tx: &mut Tx, files: &[Uuid]) -> Result<Vec<(Uuid, Scope)>, Err
     let named = rows.into_iter().map(|row| {
         let scope = Scope {
             team: row.team,
+            previous_team: None,
             issue: row.issue,
         };
         (row.file, scope)
@@ -250,9 +251,9 @@ async fn find(tx: &mut Tx, file: &Ref) -> Result<(File, Option<UserId>), Error> 
 async fn load(tx: &mut Tx, ids: &[Uuid]) -> Result<Vec<(File, Option<UserId>)>, Error> {
     let rows = sqlx::query!(
         r#"select f.id as "id: FileId", f.name, f.content_type, f.size, m.username as "user?",
-                  f.created_by as "created_by: UserId", f.created_by_agent, f.created_by_client,
+                  f.created_by_user_id as "created_by_user_id: UserId", f.created_by_is_agent, f.created_by_client,
                   f.created_at, f.trashed_at
-           from files f left join members m on m.id = f.created_by
+           from files f left join members m on m.id = f.created_by_user_id
            where f.id = any($1) order by f.created_at, f.id"#,
         ids,
     )
@@ -267,13 +268,13 @@ async fn load(tx: &mut Tx, ids: &[Uuid]) -> Result<Vec<(File, Option<UserId>)>, 
             size: row.size,
             created_by: Actor {
                 user: row.user,
-                agent: row.created_by_agent,
+                agent: row.created_by_is_agent,
                 client: row.created_by_client,
             },
             created_at: row.created_at.to_jiff(),
             trashed_at: row.trashed_at.map(jiff_sqlx::Timestamp::to_jiff),
         };
-        (file, row.created_by)
+        (file, row.created_by_user_id)
     });
     Ok(files.collect())
 }

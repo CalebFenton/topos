@@ -96,8 +96,8 @@ async fn mail_goes_out_once_for_what_stays_unread(owner: PgPool) {
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_mail_server_that_says_nothing_holds_up_nobody(owner: PgPool) {
-    let patience = Duration::from_millis(500);
-    let server = Server::open(owner, Limits::default(), ROOM, patience).await;
+    let statement_timeout = Duration::from_millis(500);
+    let server = Server::open(owner, Limits::default(), ROOM, statement_timeout).await;
     let agent = server.acme().await;
     agent.issues(["Which one?"]).await;
     let ask = json!({ "body": "@caleb, which one?" });
@@ -140,9 +140,9 @@ async fn an_inbox_that_overflows_is_one_mail(owner: PgPool) {
     let ask = json!({ "body": "@caleb, which one?" });
     agent.post("/issues/ENG-1/comments", ask).await;
     let more = "insert into notifications (workspace_id, id, user_id, issue_id, comment_id, reason,
-                  created_by, created_by_agent, created_by_client, created_at)
+                  created_by_user_id, created_by_is_agent, created_by_client, created_at)
                 select workspace_id, uuidv7(), user_id, issue_id, comment_id, reason,
-                  created_by, created_by_agent, created_by_client, created_at
+                  created_by_user_id, created_by_is_agent, created_by_client, created_at
                 from notifications, generate_series(1, 600)";
     sqlx::query(more).execute(&server.owner).await.unwrap();
     let caleb = "caleb@acme.test";

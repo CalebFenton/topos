@@ -22,7 +22,7 @@ pub fn routes() -> OpenApiRouter<App> {
 async fn list(mut read: Read<ChangesQuery>) -> Answer {
     let wait = read.input.wait.unwrap_or_default();
     let end = Instant::now() + Duration::from_secs(wait.into());
-    let mut bell = read.bell();
+    let mut subscription = read.subscribe();
     loop {
         let (changes, reply) = read
             .value(async |tx, query| change::list(tx, query).await)
@@ -32,7 +32,7 @@ async fn list(mut read: Read<ChangesQuery>) -> Answer {
         }
         // Wait with no database connection held.
         tokio::select! {
-            () = bell.wait() => {}
+            () = subscription.wait() => {}
             () = tokio::time::sleep_until(end) => {}
             () = read.stopping() => return Ok(reply),
         }

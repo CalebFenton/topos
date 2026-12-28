@@ -5,6 +5,7 @@
 mod account;
 mod caller;
 pub mod change;
+mod change_notifier;
 pub mod comment;
 pub mod cycle;
 mod description;
@@ -33,7 +34,6 @@ pub mod token;
 mod tx;
 pub mod user;
 pub mod view;
-mod wake;
 pub mod workspace;
 
 use std::collections::HashMap;
@@ -46,9 +46,9 @@ use sqlx::{Connection as _, PgPool};
 use topos_api::WorkspaceId;
 
 pub use caller::{Admin, Caller, Person, Session};
+pub use change_notifier::{ChangeNotifier, ChangeSubscription};
 pub use error::Error;
 pub use tx::{Answer, Retry, Tx, WriteTx};
-pub use wake::{Bell, Wakes};
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();
 
@@ -61,9 +61,9 @@ pub struct Store {
     /// burst in one workspace cannot exhaust the pool. Cross-process ordering
     /// uses the database lock in `WriteTx::open`.
     writers: Arc<Mutex<HashMap<WorkspaceId, Arc<tokio::sync::Mutex<()>>>>>,
-    names: tx::Kept,
-    wakes: Wakes,
-    patience: Duration,
+    names: tx::NamesCache,
+    notifier: ChangeNotifier,
+    statement_timeout: Duration,
 }
 
 impl Store {
@@ -73,12 +73,12 @@ impl Store {
         database: PgConnectOptions,
         connections: u32,
         public_url: &str,
-        patience: Duration,
+        statement_timeout: Duration,
     ) -> Self {
-        let limit = format!("{}ms", patience.as_millis());
+        let limit = format!("{}ms", statement_timeout.as_millis());
         let pool = PgPoolOptions::new()
             .max_connections(connections)
-            .acquire_timeout(patience)
+            .acquire_timeout(statement_timeout)
             .connect_lazy_with(database.options([
                 ("statement_timeout", &limit),
                 ("lock_timeout", &limit),
@@ -88,25 +88,25 @@ impl Store {
             pool,
             public_url: public_url.trim_end_matches('/').into(),
             writers: Arc::default(),
-            names: tx::Kept::default(),
-            wakes: Wakes::default(),
-            patience,
+            names: tx::NamesCache::default(),
+            notifier: ChangeNotifier::default(),
+            statement_timeout,
         }
     }
 
     /// Sets how long a follower waits for news of a change before it reads the log anyway
     /// (default 15 s).
     #[must_use]
-    pub fn look_again_after(mut self, time: Duration) -> Self {
-        self.wakes.look_again_after(time);
+    pub fn poll_every(mut self, time: Duration) -> Self {
+        self.notifier.poll_every(time);
         self
     }
 
-    /// Total database budget per request (3x `patience`), covering both
+    /// Total database budget per request (3x `statement_timeout`), covering both
     /// workspace-lock wait and query execution, scaled so slower test hosts
     /// adjust automatically.
     pub fn time_to_answer(&self) -> Duration {
-        self.patience * 3
+        self.statement_timeout * 3
     }
 
     /// Checks database connectivity, the change listener, and that every
@@ -122,7 +122,7 @@ impl Store {
         if MIGRATOR.iter().any(|m| !applied.contains(&m.version)) {
             return Err("the database needs `topos-server migrate`".to_owned());
         }
-        if !self.wakes.connected() {
+        if !self.notifier.connected() {
             return Err("the change listener is not connected".to_owned());
         }
         Ok(())
@@ -133,8 +133,8 @@ impl Store {
         &self.public_url
     }
 
-    pub fn wakes(&self) -> &Wakes {
-        &self.wakes
+    pub fn notifier(&self) -> &ChangeNotifier {
+        &self.notifier
     }
 
     /// Closes the pool, which also stops `listen`.
@@ -143,7 +143,7 @@ impl Store {
     }
 
     pub async fn listen(&self) {
-        self.wakes.listen(&self.pool).await;
+        self.notifier.listen(&self.pool).await;
     }
 }
 

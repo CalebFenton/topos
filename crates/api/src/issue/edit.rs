@@ -8,8 +8,8 @@ use super::{
     SubIssues,
 };
 use crate::{
-    Actor, Category, Field, IssueId, LabelId, Miss, Misses, Names, Problem, Ref, Status, StatusId,
-    Team, TeamId, Title, UserId,
+    Actor, Category, Field, IssueId, LabelId, Names, Problem, Ref, Status, StatusId, Team, TeamId,
+    Title, UnresolvedRef, UnresolvedRefs, UserId,
 };
 
 impl IssueRow {
@@ -73,7 +73,7 @@ impl IssueRow {
             rank: self.rank,
             read: match (self.read.read_version, self.read.read_at) {
                 (Some(version), Some(at)) => Some(ReadBy {
-                    user: username(self.read.read_by)??,
+                    user: username(self.read.read_by_user_id)??,
                     version,
                     at,
                     current: self.read.read_current,
@@ -81,8 +81,8 @@ impl IssueRow {
                 _ => None,
             },
             created_by: Actor {
-                user: username(self.created_by)?,
-                agent: self.created_by_agent,
+                user: username(self.created_by_user_id)?,
+                agent: self.created_by_is_agent,
                 client: self.created_by_client.clone(),
             },
             created_at: self.created_at,
@@ -131,8 +131,8 @@ impl IssueRow {
             due_date: None,
             estimate: None,
             rank: 0,
-            created_by: names.me,
-            created_by_agent: false,
+            created_by_user_id: names.me,
+            created_by_is_agent: false,
             created_by_client: String::new(),
             created_at: now,
             updated_at: now,
@@ -230,24 +230,24 @@ impl NewIssue {
             labels,
             ..IssuePatch::default()
         };
-        let mut misses = Misses::default();
-        let team = misses.check("team", names.team(&team));
+        let mut unresolved = UnresolvedRefs::default();
+        let team = unresolved.check("team", names.team(&team));
         let mut blank = IssueRow::blank(team, names, now);
         blank.id = id.0.unwrap_or(blank.id);
         blank.number = number.or(0);
-        blank.created_by_agent = agent;
+        blank.created_by_is_agent = agent;
         client.clone_into(&mut blank.created_by_client);
-        let row = patch.change(blank, team, names, &issue, now, &mut misses);
+        let row = patch.change(blank, team, names, &issue, now, &mut unresolved);
         let mut relations = Vec::new();
         for (field, how, others) in [
             ("blocks", RelationType::Blocks, blocks),
             ("blocked_by", RelationType::BlockedBy, blocked_by),
         ] {
-            let find = |other: &Ref| issue(other).ok_or_else(|| Miss::issue(other));
-            let found = misses.check_all(field, &others.or(Vec::new()), find);
+            let find = |other: &Ref| issue(other).ok_or_else(|| UnresolvedRef::issue(other));
+            let found = unresolved.check_all(field, &others.or(Vec::new()), find);
             relations.extend(found.into_iter().map(|other| (how, other)));
         }
-        misses.done()?;
+        unresolved.done()?;
         let mut row = row?;
         relations.sort_unstable();
         relations.dedup();
@@ -272,10 +272,10 @@ impl IssuePatch {
         rank: Option<i64>,
         now: Timestamp,
     ) -> Result<IssueRow, Problem> {
-        let mut misses = Misses::default();
+        let mut unresolved = UnresolvedRefs::default();
         let team = names.team_of(row.team_id);
-        let after = self.change(row.clone(), team, names, issue, now, &mut misses);
-        misses.done()?;
+        let after = self.change(row.clone(), team, names, issue, now, &mut unresolved);
+        unresolved.done()?;
         let mut after = after?;
         after.rank = rank.unwrap_or(row.rank);
         if after != *row {
@@ -284,7 +284,7 @@ impl IssuePatch {
         Ok(after)
     }
 
-    /// Accumulates missing references in `misses`; skips team-scoped lookups when `team` is `None`.
+    /// Accumulates missing references in `unresolved`; skips team-scoped lookups when `team` is `None`.
     fn change(
         self,
         mut row: IssueRow,
@@ -292,7 +292,7 @@ impl IssuePatch {
         names: &Names,
         issue: impl Fn(&Ref) -> Option<IssueId>,
         now: Timestamp,
-        misses: &mut Misses,
+        unresolved: &mut UnresolvedRefs,
     ) -> Result<IssueRow, Problem> {
         let Self {
             team: to_team,
@@ -319,20 +319,20 @@ impl IssuePatch {
         } = self;
         // Resolve team before status and cycle, which are team-scoped.
         let team = match &to_team.0 {
-            Some(to) => misses.check("team", names.team(to)),
+            Some(to) => unresolved.check("team", names.team(to)),
             None => team,
         };
         if let Some(team) = team.filter(|team| team.id != row.team_id) {
             row.join(names, team, now);
         }
         if let (Some(team), Some(status)) = (team, &status.0)
-            && let Some(status) = misses.check("status", names.status(team, status))
+            && let Some(status) = unresolved.check("status", names.status(team, status))
         {
             row.enter(names, status, now);
         }
         match &assignee.0 {
             Some(Some(user)) => {
-                let found = misses.check("assignee", names.active_user(user));
+                let found = unresolved.check("assignee", names.active_user(user));
                 row.assignee_id = found.map(|user| user.id);
             }
             Some(None) => row.assignee_id = None,
@@ -340,8 +340,8 @@ impl IssuePatch {
         }
         match &parent.0 {
             Some(Some(parent)) => {
-                let found = issue(parent).ok_or_else(|| Miss::issue(parent));
-                row.parent_id = misses.check("parent", found);
+                let found = issue(parent).ok_or_else(|| UnresolvedRef::issue(parent));
+                row.parent_id = unresolved.check("parent", found);
             }
             Some(None) => row.parent_id = None,
             None => {}
@@ -351,10 +351,10 @@ impl IssuePatch {
             milestone,
             cycle,
         };
-        plan.apply(&mut row, team, names, misses);
+        plan.apply(&mut row, team, names, unresolved);
         let mut found = |field, labels: Field<Vec<Ref>>| {
             let find = |label: &Ref| names.label(label).map(|label| label.id);
-            labels.0.map(|all| misses.check_all(field, &all, find))
+            labels.0.map(|all| unresolved.check_all(field, &all, find))
         };
         row.relabel(
             found("labels", labels),

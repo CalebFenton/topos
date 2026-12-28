@@ -23,6 +23,8 @@ pub struct Caller {
     pub(super) client: String,
     /// Token or session ID; scopes idempotency keys and rate limits.
     pub(super) credential: Uuid,
+    /// The HTTP request, for the change log. `None` for background tasks and the operator.
+    pub(super) request_id: Option<Uuid>,
 }
 
 impl Caller {
@@ -36,6 +38,7 @@ impl Caller {
             role: Some(Role::Admin),
             client: "topos".to_owned(),
             credential: Uuid::nil(),
+            request_id: None,
         }
     }
 
@@ -45,6 +48,15 @@ impl Caller {
             role: None,
             client,
             ..Self::topos(workspace, workspace_slug)
+        }
+    }
+
+    /// Logs the changes of this caller under the request with this `X-Request-Id`.
+    #[must_use]
+    pub fn in_request(self, id: Option<Uuid>) -> Self {
+        Self {
+            request_id: id,
+            ..self
         }
     }
 
@@ -85,11 +97,21 @@ pub struct Session {
     pub(super) id: Uuid,
     pub(super) user: UserId,
     pub(super) email: String,
+    request_id: Option<Uuid>,
 }
 
 impl Session {
     pub fn id(&self) -> Uuid {
         self.id
+    }
+
+    /// As `Caller::in_request`, for the workspaces that the person joins.
+    #[must_use]
+    pub fn in_request(self, id: Option<Uuid>) -> Self {
+        Self {
+            request_id: id,
+            ..self
+        }
     }
 }
 
@@ -99,9 +121,9 @@ pub(super) const BROWSER: &str = "web";
 
 /// Looks up credentials on every request so revocations and removals take effect immediately.
 impl Store {
-    pub async fn every_workspace(&self) -> Result<Vec<Caller>, Error> {
+    pub async fn list_workspaces(&self) -> Result<Vec<Caller>, Error> {
         let workspaces = sqlx::query!(
-            r#"select id as "id!: WorkspaceId", slug as "slug!" from every_workspace()"#
+            r#"select id as "id!: WorkspaceId", slug as "slug!" from list_workspaces()"#
         )
         .fetch_all(&self.pool)
         .await?;
@@ -110,7 +132,7 @@ impl Store {
         Ok(topos.collect())
     }
 
-    pub async fn token_holder(&self, secret: &str) -> Result<Caller, Error> {
+    pub async fn authenticate_token(&self, secret: &str) -> Result<Caller, Error> {
         let refused = |detail: &str| {
             let detail = format!("{detail} Make another in Topos and run `toposctl auth login`.");
             Problem::new(Code::Unauthenticated, detail)
@@ -123,7 +145,7 @@ impl Store {
                       workspace_id as "workspace_id!: WorkspaceId",
                       workspace_slug as "workspace_slug!",
                       role as "role!: Role"
-               from token_holder($1)"#,
+               from authenticate_token($1)"#,
             hash.as_slice(),
         )
         .fetch_optional(&self.pool)
@@ -148,10 +170,11 @@ impl Store {
             role: Some(holder.role),
             client: holder.token_name,
             credential: holder.token_id.0,
+            request_id: None,
         })
     }
 
-    pub async fn session_holder(&self, secret: &str) -> Result<Session, Error> {
+    pub async fn authenticate_session(&self, secret: &str) -> Result<Session, Error> {
         Ok(self.session(secret, None).await?.0)
     }
 
@@ -175,7 +198,7 @@ impl Store {
             r#"select session_id as "session_id!", user_id as "user_id!: UserId", email as "email!",
                       workspace_id as "workspace_id?: WorkspaceId", workspace_slug,
                       role as "role: Role"
-               from session_holder($1, $2)"#,
+               from authenticate_session($1, $2)"#,
             hash.as_slice(),
             workspace,
         )
@@ -186,6 +209,7 @@ impl Store {
             id: holder.session_id,
             user: holder.user_id,
             email: holder.email,
+            request_id: None,
         };
         let place = holder.workspace_id.zip(holder.workspace_slug);
         let place = place.zip(holder.role);
@@ -208,6 +232,7 @@ impl Session {
             role,
             client: BROWSER.to_owned(),
             credential: self.id,
+            request_id: self.request_id,
         }
     }
 }

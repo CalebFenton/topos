@@ -1,83 +1,86 @@
-//! Prior issue and project descriptions; authorship and timestamps come from `changes`.
+//! Every text that the description of an issue or a project has had, with who wrote it and when.
 
 use jiff::SignedDuration;
 use jiff_sqlx::ToSqlx as _;
-use topos_api::{Actor, Code, DescriptionVersion, IssueId, IssueRow, Problem, Ref};
+use topos_api::{Actor, Code, DescriptionVersion, IssueId, Problem, Ref};
 use uuid::Uuid;
 
 use crate::store::Error;
 use crate::store::tx::{Tx, WriteTx};
 
 /// The browser saves while a person types. Saves with shorter pauses than this are one edit,
-/// and only the text from before the edit is kept.
+/// and only the text from before the edit and the last one are kept.
 const SESSION: SignedDuration = SignedDuration::from_mins(10);
 
-/// Whether version `present` of `object` is a step of the edit that the caller goes on with, so
-/// that `new` replaces it for good. Never true for an agent, for the first text of an object, or
-/// when `new` brings back an earlier text: then nothing else holds what the person wrote.
-pub(super) async fn is_step(
-    tx: &mut WriteTx,
-    object: Uuid,
-    present: i32,
-    new: Option<&str>,
-) -> Result<bool, Error> {
-    let since = tx.now - SESSION;
-    let tx: &mut Tx = tx;
-    let Some(user) = tx.caller.user.filter(|_| !tx.caller.agent()) else {
-        return Ok(false);
-    };
-    let step = sqlx::query_scalar::<_, bool>(
-        "select c.op = 'update' and not c.agent and c.user_id is not distinct from $3
-                and c.client = $4 and c.at > $5
-                and not exists (select from description_versions v
-                                where v.object = $1 and v.version < $2 and v.description = $6)
-         from changes c
-         where c.object_id = $1 and (c.changed #>> '{description_version,to}')::int = $2
-         order by c.seq desc limit 1",
-    )
-    .bind(object)
-    .bind(present)
-    .bind(user.0)
-    .bind(&tx.caller.client)
-    .bind(since.to_sqlx())
-    .bind(new)
-    .fetch_optional(&mut *tx.db)
-    .await?;
-    Ok(step.unwrap_or(false))
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Of {
+    Issues,
+    Projects,
 }
 
-pub(super) async fn keep(tx: &mut Tx, replaced: &[(&IssueRow, &str)]) -> Result<(), Error> {
-    if replaced.is_empty() {
+pub(super) struct Written<'a> {
+    pub object: Uuid,
+    /// The version that this one takes the place of; 0 for a new object.
+    pub replaced: i32,
+    pub version: i32,
+    pub text: Option<&'a str>,
+}
+
+/// Keeps new texts as the caller's, but for blank ones.
+///
+/// A replaced text goes for good when it is a step of the edit that the caller goes on with.
+/// Never one that an agent wrote, the first text of an object, or one that makes way for an
+/// earlier text: then nothing else holds what the person wrote.
+pub(super) async fn write(tx: &mut WriteTx, of: Of, written: &[Written<'_>]) -> Result<(), Error> {
+    if written.is_empty() {
         return Ok(());
     }
-    let (ids, versions): (Vec<_>, Vec<_>) = replaced
-        .iter()
-        .map(|(row, _)| (row.id.0, row.description_version))
-        .unzip();
-    let texts: Vec<_> = replaced.iter().map(|(_, text)| *text).collect();
+    let present = |text: &&str| !text.trim().is_empty();
+    let (caller, now) = (&tx.caller, tx.now);
     sqlx::query!(
-        "insert into description_versions (issue_id, version, description)
-         select * from unnest($1::uuid[], $2::int[], $3::text[])",
-        &ids,
-        &versions,
-        &texts as _,
+        "with written as (
+           select * from unnest($1::uuid[], $2::int4[], $3::int4[], $4::text[])
+             as w(object_id, replaced, version, description)
+         ), step as (
+           delete from description_versions v using written w
+           where v.object_id = w.object_id and v.version = w.replaced and v.version > 1
+             and not $6 and not v.created_by_is_agent and v.created_by_user_id = $5
+             and v.created_by_client = $7 and v.created_at > $9
+             and not exists (
+               select from description_versions earlier
+               where earlier.object_id = v.object_id and earlier.version < v.version
+                 and earlier.description = w.description)
+         )
+         insert into description_versions (issue_id, project_id, version, description,
+           created_by_user_id, created_by_is_agent, created_by_client, created_at)
+         select case when not $10 then object_id end, case when $10 then object_id end,
+                version, description, $5, $6, $7, $8
+         from written where description is not null",
+        &written.iter().map(|w| w.object).collect::<Vec<_>>(),
+        &written.iter().map(|w| w.replaced).collect::<Vec<_>>(),
+        &written.iter().map(|w| w.version).collect::<Vec<_>>(),
+        &written
+            .iter()
+            .map(|w| w.text.filter(present))
+            .collect::<Vec<_>>() as _,
+        caller.user as _,
+        caller.agent(),
+        caller.client,
+        now.to_sqlx() as _,
+        (now - SESSION).to_sqlx() as _,
+        of == Of::Projects,
     )
     .execute(&mut *tx.db)
     .await?;
     Ok(())
 }
 
-/// Moves every text of the issue that a merge takes away, its last one too, to
-/// the issue that stays.
-pub(super) async fn move_all(tx: &mut Tx, from: &IssueRow, to: IssueId) -> Result<(), Error> {
-    if let Some(text) = &from.description {
-        keep(tx, &[(from, text)]).await?;
-    }
+/// Moves every text of the issue that a merge takes away to the issue that stays.
+pub(super) async fn move_all(tx: &mut Tx, from: IssueId, to: IssueId) -> Result<(), Error> {
     sqlx::query!(
         "update description_versions
-         set merged_from = coalesce(merged_from, issue_id), issue_id = $2
-         where object = $1 or (issue_id = $1 and merged_from is not null)",
-        from.id.0,
+         set merged_from = coalesce(merged_from, issue_id), issue_id = $2 where issue_id = $1",
+        from.0,
         to.0,
     )
     .execute(&mut *tx.db)
@@ -93,31 +96,16 @@ pub(super) async fn before(
     present: i32,
 ) -> Result<Vec<DescriptionVersion>, Error> {
     let rows = sqlx::query!(
-        r#"select v.version, v.description as "description!", m.username as "username?",
-                  case when c.op = 'create' then (c.changed #>> '{created_at,to}')::timestamptz
-                    else c.at end as "at!",
-                  case when c.op = 'create' then (c.changed #>> '{created_by,to,agent}')::boolean
-                    else c.agent end as "agent!",
-                  case when c.op = 'create' then c.changed #>> '{created_by,to,client}'
-                    else c.client end as "client!",
-                  merged.handle as "from_issue?"
+        r#"select v.version, v.description, m.username as "username?",
+                  v.created_by_is_agent, v.created_by_client, v.created_at,
+                  t.key || '-' || n.number as from_issue
            from description_versions v
-           join changes c on c.object_id = v.object
-             and (c.changed #>> '{description_version,to}')::int = v.version
-           -- An issue from another tracker keeps its own time and author. They are in the fields of
-           -- the row that brought it, which outlive the issue, with the username of that day.
-           left join usernames n
-             on c.op = 'create' and n.username = c.changed #>> '{created_by,to,user}'
-           left join members m on m.id = case when c.op = 'create' then n.user_id else c.user_id end
+           left join members m on m.id = v.created_by_user_id
            -- The last key of the merged issue, with the present key of its team.
-           left join lateral (
-             select coalesce(t.key || '-' || split_part(h.handle, '-', 2), h.handle) as handle
-             from changes h left join teams t on t.id = h.team_id
-             where h.object_id = v.merged_from order by h.seq desc limit 1
-           ) merged on true
-           where ((v.object = $1 and v.version < $2)
-                  or (v.issue_id = $1 and v.merged_from is not null))
-             and v.description is not null
+           left join issue_numbers n on n.merged_from = v.merged_from and n.is_last_key
+           left join teams t on t.id = n.team_id
+           where (v.object_id = $1 and v.version < $2)
+              or (v.issue_id = $1 and v.merged_from is not null)
            order by v.merged_from nulls first, v.version desc"#,
         object,
         present,
@@ -129,10 +117,10 @@ pub(super) async fn before(
         from_issue: row.from_issue,
         actor: Actor {
             user: row.username,
-            agent: row.agent,
-            client: row.client,
+            agent: row.created_by_is_agent,
+            client: row.created_by_client,
         },
-        at: row.at.to_jiff(),
+        at: row.created_at.to_jiff(),
         description: row.description,
     });
     Ok(versions.collect())

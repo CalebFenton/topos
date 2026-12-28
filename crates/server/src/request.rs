@@ -6,7 +6,7 @@ mod upload;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::store::{Bell, Caller, Error, Retry, Tx, WriteTx};
+use crate::store::{Caller, ChangeSubscription, Error, Retry, Tx, WriteTx};
 use axum::body::{Body, Bytes};
 use axum::extract::{FromRequest, MatchedPath, Request};
 use axum::http::request::Parts;
@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use crate::App;
 use crate::contract::{Fields, Query, decode_query};
-use crate::outer::{Refusal, Sender};
+use crate::outer::{Refusal, Sender, request_id};
 use crate::session;
 
 pub use self::upload::Upload;
@@ -119,9 +119,9 @@ impl<Q> Read<Q> {
         app.disk.place(caller.workspace(), file)
     }
 
-    pub fn bell(&self) -> Bell {
+    pub fn subscribe(&self) -> ChangeSubscription {
         let Checked { app, caller, .. } = &self.request;
-        app.store.wakes().bell(caller.workspace())
+        app.store.notifier().subscribe(caller.workspace())
     }
 
     pub async fn stopping(&self) {
@@ -460,7 +460,7 @@ fn no_credential() -> Problem {
 async fn look_up(method: &Method, headers: &HeaderMap, app: &App) -> Result<Caller, Refusal> {
     let workspace = text_header(headers, TOPOS_WORKSPACE)?;
     if let Some(token) = token(headers)? {
-        let caller = app.store.token_holder(token).await?;
+        let caller = app.store.authenticate_token(token).await?;
         if let Some(workspace) = workspace
             && !workspace.eq_ignore_ascii_case(caller.workspace_slug())
         {
@@ -483,7 +483,7 @@ async fn authenticate(parts: &Parts, app: &App) -> Result<Caller, Refusal> {
         sender.set(caller.workspace().0, caller.credential());
     }
     limited(app, caller.credential())?;
-    Ok(caller)
+    Ok(caller.in_request(request_id(parts)))
 }
 
 pub fn limited(app: &App, credential: Uuid) -> Result<(), Refusal> {

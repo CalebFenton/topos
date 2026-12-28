@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use topos_api::{Code, File, FileId, Method, Problem, SyncEvent};
-use topos_server::{Limits, Most};
+use topos_server::{Limits, StorageLimits};
 
 use crate::lifecycle::a_month_later;
 use crate::world::{self, Agent, Browser, Server};
@@ -96,11 +96,11 @@ async fn nothing_that_a_file_says_of_itself_makes_it_run(owner: PgPool) {
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn a_file_over_the_limit_and_a_cut_one_leave_nothing(owner: PgPool) {
-    let most = Most {
-        of_file: 1000,
-        of_workspace: u64::MAX,
+    let storage = StorageLimits {
+        per_file: 1000,
+        per_workspace: u64::MAX,
     };
-    let server = Server::with(owner, Limits::default(), most).await;
+    let server = Server::with(owner, Limits::default(), storage).await;
     let agent = server.acme().await;
     let problem = agent.upload("a.log", &[b'x'; 1001]).await.unwrap_err();
     assert_eq!(problem.code, Code::TooLarge);
@@ -183,9 +183,9 @@ async fn an_upload_that_is_sent_again_makes_one_file(owner: PgPool) {
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn the_files_of_a_workspace_have_a_limit_together(owner: PgPool) {
-    let most = Most {
-        of_file: 10,
-        of_workspace: 10,
+    let storage = StorageLimits {
+        per_file: 10,
+        per_workspace: 10,
     };
     let many = 1_000_000.try_into().unwrap();
     let limits = Limits {
@@ -193,7 +193,7 @@ async fn the_files_of_a_workspace_have_a_limit_together(owner: PgPool) {
         burst: many,
         sign_ins: many,
     };
-    let server = Server::with(owner, limits, most).await;
+    let server = Server::with(owner, limits, storage).await;
     let agent = server.acme().await;
     let other = server.workspace("other", "ann").await;
     let six = || File::upload("six.log".try_into().unwrap(), b"6 byte".to_vec());

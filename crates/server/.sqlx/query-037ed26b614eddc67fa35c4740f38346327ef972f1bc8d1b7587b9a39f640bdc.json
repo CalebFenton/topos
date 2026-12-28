@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with numbers as (update issue_numbers\n                          set merged_from = coalesce(merged_from, issue_id), issue_id = $2,\n                              is_last_key = is_last_key or (team_id = $3 and number = $4)\n                          where issue_id = $1),\n              log as (update changes set issue_id = $2 where issue_id = $1)\n         delete from issues where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "037ed26b614eddc67fa35c4740f38346327ef972f1bc8d1b7587b9a39f640bdc"
+}

@@ -22,15 +22,15 @@ use crate::outer::Refusal;
 #[derive(Clone, Debug)]
 pub struct Disk {
     dir: PathBuf,
-    pub most: Most,
+    pub limits: StorageLimits,
     /// Serializes workspace quota checks and file pre-allocation.
     turn: Arc<Mutex<()>>,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Most {
-    pub of_file: u64,
-    pub of_workspace: u64,
+pub struct StorageLimits {
+    pub per_file: u64,
+    pub per_workspace: u64,
 }
 
 /// Max idle time between upload chunks.
@@ -40,17 +40,17 @@ const STALL: Duration = Duration::from_secs(30);
 const YOUNG: Duration = Duration::from_hours(1);
 
 impl Disk {
-    pub fn new(dir: PathBuf, most: Most) -> Self {
+    pub fn new(dir: PathBuf, limits: StorageLimits) -> Self {
         let turn = Arc::default();
-        Self { dir, most, turn }
+        Self { dir, limits, turn }
     }
 
-    pub fn open(dir: PathBuf, most: Most) -> io::Result<Self> {
+    pub fn open(dir: PathBuf, limits: StorageLimits) -> io::Result<Self> {
         std::fs::create_dir_all(&dir)?;
         let probe = dir.join(".probe");
         std::fs::write(&probe, "")?;
         std::fs::remove_file(probe)?;
-        Ok(Self::new(dir, most))
+        Ok(Self::new(dir, limits))
     }
 
     pub fn place(&self, workspace: WorkspaceId, file: FileId) -> PathBuf {
@@ -76,7 +76,7 @@ impl Disk {
             // Ignore files concurrently removed by `sweep`.
             used += entry?.metadata().map_or(0, |known| known.len());
         }
-        if used > self.most.of_workspace {
+        if used > self.limits.per_workspace {
             return Ok(None);
         }
         let path = self.place(workspace, file);
@@ -143,7 +143,7 @@ impl Disk {
     }
 
     fn full(&self) -> Problem {
-        let most = self.most.of_workspace;
+        let most = self.limits.per_workspace;
         let detail = format!(
             "The files of a workspace are at most {most} bytes together, and this one does not \
              fit. Ask whoever runs Topos for more. A file that you delete stays in the trash \
@@ -163,7 +163,7 @@ impl Disk {
     /// Skips directories not present in the database to avoid deleting data if pointed
     /// at the wrong database.
     pub async fn sweep(&self, store: &Store) -> Result<(), Error> {
-        for topos in store.every_workspace().await? {
+        for topos in store.list_workspaces().await? {
             let dir = self.of(topos.workspace());
             let old = match old_files(&dir).await {
                 Ok(old) if old.is_empty() => continue,

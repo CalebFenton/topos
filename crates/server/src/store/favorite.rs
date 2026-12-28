@@ -1,4 +1,4 @@
-use topos_api::{Favorite, IssueId, Miss, ObjectKind, Page, Ref, UserId};
+use topos_api::{Favorite, IssueId, ObjectKind, Page, Ref, UnresolvedRef, UserId};
 use uuid::Uuid;
 
 use crate::store::page::whole;
@@ -15,8 +15,8 @@ pub(super) async fn own(tx: &mut Tx) -> Result<Vec<Favorite>, Error> {
         Favorite,
         r#"select case when view_id is not null then 'view' when project_id is not null then 'project'
                     else 'issue' end as "object!: ObjectKind",
-                  object as "id!"
-           from favorites where user_id = $1 order by created_at, object"#,
+                  object_id as "id!"
+           from favorites where user_id = $1 order by created_at, object_id"#,
         tx.caller.user as _,
     )
     .fetch_all(&mut *tx.db)
@@ -43,7 +43,7 @@ async fn find(tx: &mut Tx, target: &Target) -> Result<Favorite, Error> {
         }
         Target::Issue(issue) => issue::resolve(tx, issue).await?.map(Favorite::issue),
     };
-    Ok(found.map_err(Miss::in_path)?)
+    Ok(found.map_err(UnresolvedRef::in_path)?)
 }
 
 pub async fn add(tx: &mut WriteTx, target: &Target) -> Result<Favorite, Error> {
@@ -70,7 +70,7 @@ pub async fn remove(tx: &mut WriteTx, target: &Target) -> Result<(), Error> {
     let favorite = find(tx, target).await?;
     let user = tx.caller.user;
     let gone = sqlx::query!(
-        "delete from favorites where user_id = $1 and object = $2",
+        "delete from favorites where user_id = $1 and object_id = $2",
         user as _,
         favorite.id,
     )
@@ -86,7 +86,7 @@ pub async fn remove(tx: &mut WriteTx, target: &Target) -> Result<(), Error> {
 /// `record_own` notifies affected browsers.
 pub(super) async fn remove_all(tx: &mut WriteTx, objects: &[Uuid]) -> Result<(), Error> {
     let owners = sqlx::query_scalar!(
-        r#"delete from favorites where object = any($1) returning user_id as "user: UserId""#,
+        r#"delete from favorites where object_id = any($1) returning user_id as "user: UserId""#,
         objects,
     )
     .fetch_all(&mut *tx.db)

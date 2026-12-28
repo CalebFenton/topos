@@ -68,7 +68,7 @@ seed() {
     from members where username in ('caleb', 'ben')"
   plant
   echo "The model reads the issues." >&2
-  until [[ $(psql -d topos_try -c 'select count(*) from passages where unread') == 0 ]]; do
+  until [[ $(psql -d topos_try -c 'select count(*) from passages where needs_embedding') == 0 ]]; do
     sleep 5
   done
   # An issue of many.sql has no description, so its title makes one passage.
@@ -78,7 +78,7 @@ seed() {
       join passages p on p.source_id = read.id
       where not exists (select from passages own where own.source_id = i.id)
       group by i.workspace_id, i.id' \
-    -c 'insert into passages (workspace_id, issue_id, made_from, model, bits)
+    -c 'insert into passages (workspace_id, issue_id, embedded_version, model, bits)
       select s.workspace_id, s.id, 1, p.model, p.bits
       from same s join passages p on p.source_id = s.read and p.part = 0' \
     -c 'insert into passage_vectors (workspace_id, source_id, part, vector)

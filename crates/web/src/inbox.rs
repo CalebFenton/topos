@@ -330,11 +330,11 @@ fn Happened(told: NotificationRow) -> Element {
     let Workspace { replica, .. } = use_context();
     let replica = replica.read();
     let user = told
-        .created_by
+        .created_by_user_id
         .and_then(|user| replica.names().user_of(user));
     let actor = Actor {
         user: user.map(|user| user.username.clone()),
-        agent: told.created_by_agent,
+        agent: told.created_by_is_agent,
         client: told.created_by_client,
     };
     let asks = told.reason == NotificationReason::Mentioned;

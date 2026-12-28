@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio_util::sync::CancellationToken;
 use topos_api::{Code, Problem};
-use topos_server::{Disk, Mail, Most};
+use topos_server::{Disk, Mail, StorageLimits};
 
 use crate::world::mails::Mood;
 use crate::world::{self, Server};
@@ -30,9 +30,9 @@ async fn without_a_database_only_health_answers() {
         mail,
         Disk::new(
             "/nonexistent".into(),
-            Most {
-                of_file: 1,
-                of_workspace: 1,
+            StorageLimits {
+                per_file: 1,
+                per_workspace: 1,
             },
         ),
         topos_server::Limits::default(),
@@ -436,7 +436,7 @@ async fn after_a_restore_every_follower_is_told_to_read_again(owner: PgPool) {
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
 async fn operator_mints_tokens_and_refuses_duplicates_or_strangers(owner: PgPool) {
     use topos_api::{Name, TokenKind};
-    use topos_server::store::workspace::{OperatorToken, create_token};
+    use topos_server::store::workspace::{self, NewWorkspace, OperatorToken, create_token};
 
     let server = Server::start(owner).await;
     let _ = server.acme().await;
@@ -475,6 +475,20 @@ async fn operator_mints_tokens_and_refuses_duplicates_or_strangers(owner: PgPool
     .into_problem();
     assert_eq!(dup.code, Code::Conflict);
 
+    // The same person in another workspace, where the name is free.
+    let other = NewWorkspace {
+        slug: "globex".to_owned(),
+        name: "Globex".to_owned(),
+        email: "caleb@acme.test".to_owned(),
+        username: "caleb".to_owned(),
+        person: "Caleb".to_owned(),
+        token: "test".to_owned(),
+        agent: false,
+    };
+    workspace::create(&server.owner, other).await.unwrap();
+    let same_name = make("globex", "caleb", "cutover", TokenKind::Person);
+    create_token(&server.owner, same_name).await.unwrap();
+
     for (workspace, user) in [("missing", "caleb"), ("acme", "nobody")] {
         let err = create_token(
             &server.owner,
@@ -485,4 +499,25 @@ async fn operator_mints_tokens_and_refuses_duplicates_or_strangers(owner: PgPool
         .into_problem();
         assert_eq!(err.code, Code::NotFound);
     }
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_change_has_the_id_of_the_request_that_made_it(owner: PgPool) {
+    let server = Server::start(owner).await;
+    let agent = server.acme().await;
+    let http = reqwest::Client::new();
+    let answer = http
+        .post(format!("{}/api/v1/labels", server.url))
+        .bearer_auth(&agent.token)
+        .json(&json!({ "name": "bug" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(answer.status(), 201);
+    let sent = answer.headers()["x-request-id"].to_str().unwrap();
+    let logged = sqlx::query_scalar::<_, Option<String>>(
+        "select request_id::text from changes where object = 'label'",
+    );
+    let logged = logged.fetch_one(&server.owner).await.unwrap();
+    assert_eq!(logged.as_deref(), Some(sent));
 }

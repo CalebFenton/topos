@@ -6,7 +6,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::App;
-use crate::outer::{Refusal, Sender};
+use crate::outer::{Refusal, Sender, request_id};
 use crate::request::{Answer, Nothing, Read, Reply, Write, in_time, input, read_body, text_header};
 
 pub fn routes() -> OpenApiRouter<App> {
@@ -124,7 +124,7 @@ impl FromRequest<App> for Signed {
         let input = input(&parts, Body::from(body), app).await?;
         Ok(Self {
             app: app.clone(),
-            caller,
+            caller: caller.in_request(request_id(&parts)),
             event: input.value,
         })
     }

@@ -46,16 +46,16 @@ async fn set(
             let conflict = Problem::conflict(Reason::DescriptionChanged, detail);
             return Err(conflict.with("current", current).into());
         }
-        Some(_) if row.read.read_by == Some(by.id) && row.is_read() => {}
+        Some(_) if row.read.read_by_user_id == Some(by.id) && row.is_read() => {}
         Some(_) => {
             after.read = ReadMark {
                 read_version: Some(version),
-                read_by: Some(by.id),
+                read_by_user_id: Some(by.id),
                 read_at: Some(tx.now),
                 read_current: true,
             };
         }
-        None if row.read.read_by.is_some_and(|user| user != by.id) => {
+        None if row.read.read_by_user_id.is_some_and(|user| user != by.id) => {
             let detail = "Another person set this mark, and only they take it back.";
             return Err(Problem::new(Code::Forbidden, detail).into());
         }

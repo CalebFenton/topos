@@ -50,13 +50,13 @@ api POST /projects '{"name": "Size", "teams": ["ENG"]}'
 api POST /issues '{"team": "ENG", "title": "The model reads it, and says its own name"}'
 # Wait for background embedding generation so its queries do not pollute pg_stat_statements.
 all_read() {
-  until [[ $(sized 'select count(*) from passages where unread') == 0 ]]; do
+  until [[ $(sized 'select count(*) from passages where needs_embedding') == 0 ]]; do
     sleep 0.1
   done
 }
 all_read
 api PUT /github
-secret=$(sized 'select secret from github')
+secret=$(sized 'select secret from github_connections')
 psql -d topos_size <e2e/many.sql >/dev/null
 psql -d topos_size >/dev/null <<'END'
 begin;
@@ -67,19 +67,19 @@ insert into labels (id, name, color)
 insert into issue_labels (issue_id, label_id)
   select i.id, l.id from issues i
   join labels l on l.name = 'label ' || (1 + abs(hashint4(i.number)) % 40) where i.number % 3 = 0;
-insert into comments (id, issue_id, body, created_by, created_by_agent, created_by_client, created_at, updated_at)
+insert into comments (id, issue_id, body, created_by_user_id, created_by_is_agent, created_by_client, created_at, updated_at)
   select uuidv7(), i.id, 'Comment ' || n || ' on ' || i.title, m.id, true, 'seed', i.created_at, i.created_at
   from issues i, generate_series(1, 3) n, members m where m.username = 'size';
-insert into links (id, issue_id, url, site, created_by_agent, created_by_client, created_at)
+insert into links (id, issue_id, url, site, created_by_is_agent, created_by_client, created_at)
   select uuidv7(), id, 'https://github.com/acme/api/pull/' || number, 'github.com', true, 'seed', created_at
   from issues where number % 4 = 0;
 insert into relations (kind, issue_id, other_id)
   select 'blocks', a.id, b.id from issues a
   join issues b on b.team_id = a.team_id and b.number = a.number + 1 where a.number % 10 = 0;
-insert into files (id, name, content_type, size, created_by_agent, created_by_client, created_at)
+insert into files (id, name, content_type, size, created_by_is_agent, created_by_client, created_at)
   select id, number || '.log', 'text/plain', 1, true, 'seed', created_at from issues where number % 10 = 0;
 insert into file_uses (file_id, issue_id) select id, id from files;
-insert into changes (seq, at, agent, client, object, object_id, team_id, issue_id, op, changed)
+insert into changes (seq, created_at, actor_is_agent, actor_client, object, object_id, team_id, issue_id, op, changed)
   select w.seq + row_number() over (order by i.id), i.created_at, true, 'seed', 'issue', i.id,
          i.team_id, i.id, 'create', '{}'
   from issues i, workspaces w;
@@ -94,17 +94,12 @@ create temporary table made on commit drop as
   select n, (select array_agg(sin(n * i)) from generate_series(1, 384) i)::vector::halfvec(384) as vector,
          (select model from passages where model is not null limit 1) as model
   from generate_series(1, 100) n;
--- Of the release before, whose triggers still write it.
-insert into issue_vectors (issue_id, made_from, model, vector)
-  select i.id, 1, made.model, made.vector
-  from issues i join made on made.n = 1 + i.number % 100
-  on conflict do nothing;
 -- 400,000 passages: a description and three comments for each issue.
-insert into passages (issue_id, made_from, model, bits)
+insert into passages (issue_id, embedded_version, model, bits)
   select i.id, 1, made.model, binary_quantize(made.vector)::bit(384)
   from issues i join made on made.n = 1 + i.number % 100
   on conflict do nothing;
-insert into passages (issue_id, comment_id, made_from, model, bits)
+insert into passages (issue_id, comment_id, embedded_version, model, bits)
   select c.issue_id, c.id, 1, made.model, binary_quantize(made.vector)::bit(384)
   from comments c join made on made.n = 1 + abs(hashtext(c.id::text)) % 100;
 insert into passage_vectors (source_id, part, vector)

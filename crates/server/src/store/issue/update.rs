@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use topos_api::{
-    FieldCode, FieldError, Issue, IssueId, IssuePatch, IssueRow, Issues, IssuesPatch, Miss, Misses,
-    Names, Problem, Reason, Ref, Status, TeamId,
+    FieldCode, FieldError, Issue, IssueId, IssuePatch, IssueRow, Issues, IssuesPatch, Names,
+    Problem, Reason, Ref, Status, TeamId, UnresolvedRef, UnresolvedRefs,
 };
 
 use super::chain::refuse_loop;
@@ -19,21 +19,21 @@ pub async fn update(tx: &mut WriteTx, issue: &Ref, patch: IssuePatch) -> Result<
 pub async fn update_batch(tx: &mut WriteTx, batch: IssuesPatch) -> Result<Issues, Error> {
     let IssuesPatch { issues, set } = batch;
     let found = resolve_all(tx, &issues).await?;
-    let mut misses = Misses::default();
+    let mut unresolved = UnresolvedRefs::default();
     let mut ids = Vec::with_capacity(issues.len());
     let mut twice = Vec::new();
     let mut seen = HashSet::new();
     for (place, issue) in issues.iter().enumerate() {
         let field = format!("issues[{place}]");
-        let id = found.id(issue).ok_or_else(|| Miss::issue(issue));
-        let id = misses.check(&field, id);
+        let id = found.id(issue).ok_or_else(|| UnresolvedRef::issue(issue));
+        let id = unresolved.check(&field, id);
         if id.is_some_and(|id| !seen.insert(id)) {
             let message = format!("The list has {issue} before.");
             twice.push(FieldError::new(field, FieldCode::InvalidValue, message));
         }
         ids.extend(id);
     }
-    misses.done()?;
+    unresolved.done()?;
     if !twice.is_empty() {
         return Err(Problem::invalid(twice).into());
     }

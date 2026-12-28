@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with said as (\n           insert into comments (id, issue_id, body, created_by_user_id, created_by_is_agent,\n                                 created_by_client, created_at, updated_at)\n           values ($1, $2, $3, $4, $5, $6, $7, $7) returning id\n         )\n         -- Reads `said`, so that an `id` in use fails there.\n         insert into comment_mentions (comment_id, user_id) select id, unnest($8::uuid[]) from said",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Bool",
+        "Text",
+        "Timestamptz",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3c9253c9fba27a92bf6b6bca70dad6567e03ee9f5b2b358c59e4338a2d7abadc"
+}

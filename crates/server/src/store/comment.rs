@@ -4,8 +4,8 @@ use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use topos_api::{
     Actor, Code, Comment, CommentBody, CommentId, CommentPatch, CommentQuery, CommentVersion,
-    IssueId, Miss, NewComment, NotificationReason, ObjectKind, Op, Page, Problem, Reason, Ref,
-    TeamId, UserId,
+    IssueId, NewComment, NotificationReason, ObjectKind, Op, Page, Problem, Reason, Ref, TeamId,
+    UnresolvedRef, UserId,
 };
 use uuid::Uuid;
 
@@ -19,7 +19,7 @@ use crate::store::{Error, description, issue};
 impl Logged for Comment {
     const OBJECT: ObjectKind = ObjectKind::Comment;
     /// Omitted so erasing a comment leaves no body text in the change log. `edited_by` is the
-    /// actor of the row that has the `version`.
+    /// actor of the change.
     const LEFT_OUT: &'static [&'static str] = &["body", "mentions", "edited_by", "updated_at"];
 
     fn id(&self) -> Uuid {
@@ -46,7 +46,9 @@ pub(super) struct Found {
 }
 
 pub async fn list(tx: &mut Tx, issue: &Ref, query: &CommentQuery) -> Result<Page<Comment>, Error> {
-    let id = issue::resolve(tx, issue).await?.map_err(Miss::in_path)?;
+    let id = issue::resolve(tx, issue)
+        .await?
+        .map_err(UnresolvedRef::in_path)?;
     of_issue(tx, id, query).await
 }
 
@@ -106,9 +108,13 @@ pub(super) async fn add(
     let mentions = mentions(tx, body).await?;
     let caller = &tx.caller;
     sqlx::query!(
-        "insert into comments (id, issue_id, body, created_by, created_by_agent,
-                               created_by_client, created_at, updated_at, mentions)
-         values ($1, $2, $3, $4, $5, $6, $7, $7, $8)",
+        "with said as (
+           insert into comments (id, issue_id, body, created_by_user_id, created_by_is_agent,
+                                 created_by_client, created_at, updated_at)
+           values ($1, $2, $3, $4, $5, $6, $7, $7) returning id
+         )
+         -- Reads `said`, so that an `id` in use fails there.
+         insert into comment_mentions (comment_id, user_id) select id, unnest($8::uuid[]) from said",
         id.0,
         issue.0,
         body,
@@ -125,7 +131,7 @@ pub(super) async fn add(
     Ok(after)
 }
 
-/// Stored on the comment row so issue reads do not re-parse comment Markdown.
+/// Stored beside the comment so issue reads do not re-parse comment Markdown.
 async fn mentions(tx: &mut Tx, body: &str) -> Result<Vec<Uuid>, Error> {
     let of = mention::of(tx, &[body]).await?;
     Ok(of.into_iter().flatten().map(|user| user.0).collect())
@@ -159,26 +165,39 @@ pub async fn update(
         return Ok(before.comment);
     };
     let mentions = mentions(tx, &body).await?;
+    let caller = &tx.caller;
     sqlx::query!(
         "with replaced as (
-           insert into comment_versions (comment_id, version, body)
-           select id, version, body from comments where id = $1)
-         update comments set body = $2, version = version + 1, updated_at = $3, mentions = $4
+           insert into comment_versions (comment_id, version, body, created_by_user_id,
+                                         created_by_is_agent, created_by_client, created_at)
+           select c.id, c.version, c.body, writer.*, c.updated_at
+           from comments c cross join lateral (
+             select c.edited_by_user_id, c.edited_by_is_agent, c.edited_by_client
+             where c.edited_by_client is not null
+             union all
+             select c.created_by_user_id, c.created_by_is_agent, c.created_by_client
+             where c.edited_by_client is null) writer
+           where c.id = $1
+         ), named_no_more as (
+           delete from comment_mentions where comment_id = $1 and user_id <> all($4)
+         ), named as (
+           insert into comment_mentions (comment_id, user_id) select $1, unnest($4::uuid[])
+           on conflict do nothing
+         )
+         update comments set body = $2, version = version + 1, updated_at = $3,
+           edited_by_user_id = $5, edited_by_is_agent = $6, edited_by_client = $7
          where id = $1",
         before.comment.id.0,
         body,
         tx.now.to_sqlx() as _,
         &mentions,
+        caller.user as _,
+        caller.agent(),
+        caller.client,
     )
     .execute(&mut *tx.db)
     .await?;
-    let mut after = by_id(tx, before.comment.id).await?;
-    // The log row that `load` reads this from is written at the end of the transaction.
-    after.comment.edited_by = Some(Actor {
-        user: before.comment.created_by.user.clone(),
-        agent: tx.caller.agent(),
-        client: tx.caller.client.clone(),
-    });
+    let after = by_id(tx, before.comment.id).await?;
     tx.record(after.scope, Some(&before.comment), Some(&after.comment));
     notification::resend(tx, after.comment.id.0).await?;
     let mut news = News::of(after.issue).comment(after.comment.id);
@@ -279,19 +298,10 @@ pub(super) async fn purge(tx: &mut WriteTx) -> Result<bool, Error> {
 
 pub async fn versions(tx: &mut Tx, comment: &Ref) -> Result<Page<CommentVersion>, Error> {
     let id = find(tx, comment).await?.comment.id;
-    // A comment from another tracker keeps its own time and author, and not those of the log row
-    // that brought it.
     let rows = sqlx::query!(
-        r#"select v.version, v.body, m.username as "username?",
-                  case when c.op = 'create' then k.created_at else c.at end as "at!",
-                  case when c.op = 'create' then k.created_by_agent else c.agent end as "agent!",
-                  case when c.op = 'create' then k.created_by_client else c.client end as "client!"
-           from comment_versions v
-           join comments k on k.id = v.comment_id
-           join changes c on c.object_id = v.comment_id
-             and (c.changed #>> '{version,to}')::int = v.version
-           left join members m
-             on m.id = case when c.op = 'create' then k.created_by else c.user_id end
+        r#"select v.version, v.body, m.username as "username?", v.created_by_is_agent,
+                  v.created_by_client, v.created_at
+           from comment_versions v left join members m on m.id = v.created_by_user_id
            where v.comment_id = $1 order by v.version desc"#,
         id.0,
     )
@@ -301,10 +311,10 @@ pub async fn versions(tx: &mut Tx, comment: &Ref) -> Result<Page<CommentVersion>
         version: row.version,
         actor: Actor {
             user: row.username,
-            agent: row.agent,
-            client: row.client,
+            agent: row.created_by_is_agent,
+            client: row.created_by_client,
         },
-        at: row.at.to_jiff(),
+        at: row.created_at.to_jiff(),
         body: row.body,
     });
     let versions = versions.collect();
@@ -336,8 +346,9 @@ pub(super) async fn move_all(tx: &mut WriteTx, from: IssueId, to: IssueId) -> Re
     Ok(())
 }
 
-pub(super) async fn erase_all(tx: &mut WriteTx, issue: IssueId) -> Result<(), Error> {
-    let ids = of_issues(tx, &[issue.0]).await?;
+pub(super) async fn erase_all(tx: &mut WriteTx, issues: &[IssueId]) -> Result<(), Error> {
+    let issues: Vec<_> = issues.iter().map(|issue| issue.0).collect();
+    let ids = of_issues(tx, &issues).await?;
     for found in load(tx, &ids).await? {
         tx.record_erased(found.scope, &found.comment);
     }
@@ -375,26 +386,22 @@ async fn by_id(tx: &mut Tx, id: CommentId) -> Result<Found, Error> {
 async fn load(tx: &mut Tx, ids: &[Uuid]) -> Result<Vec<Found>, Error> {
     let rows = sqlx::query!(
         r#"select c.id as "id: CommentId", t.key || '-' || i.number as "issue!", c.body, c.version,
-                  m.username as "user?", c.created_by_agent, c.created_by_client,
-                  c.created_at, c.updated_at, c.created_by as "author: UserId",
+                  m.username as "user?", c.created_by_is_agent, c.created_by_client,
+                  c.created_at, c.updated_at, c.created_by_user_id as "author: UserId",
                   i.id as "issue_id: IssueId", i.team_id as "team_id: TeamId",
-                  i.trashed_at is not null as "issue_trashed!", c.trashed_at, c.mentions,
-                  editor.username as "editor?", e.agent as "edited_by_agent?",
-                  e.client as "edited_by_client?",
-                  array(select username from members where id = any(c.mentions) order by 1)
-                    as "mentioned!"
+                  i.trashed_at is not null as "issue_trashed!", c.trashed_at,
+                  editor.username as "editor?", c.edited_by_is_agent, c.edited_by_client,
+                  array(select n.user_id from comment_mentions n where n.comment_id = c.id)
+                    as "mentions!",
+                  array(select named.username from comment_mentions n
+                        join members named on named.id = n.user_id
+                        where n.comment_id = c.id order by 1) as "mentioned!"
            from comments c
            -- First the comment, then its issue: see `load` in issue.rs.
            cross join lateral (select * from issues where id = c.issue_id offset 0) i
            join teams t on t.id = i.team_id
-           left join members m on m.id = c.created_by
-           -- Who wrote the present text, when that was an edit.
-           left join lateral (
-             select user_id, agent, client from changes
-             where c.version > 1 and object_id = c.id and op = 'update'
-               and (changed #>> '{version,to}')::int = c.version
-             order by seq desc limit 1) e on true
-           left join members editor on editor.id = e.user_id
+           left join members m on m.id = c.created_by_user_id
+           left join members editor on editor.id = c.edited_by_user_id
            where c.id = any($1) order by c.created_at, c.id"#,
         ids,
     )
@@ -406,6 +413,7 @@ async fn load(tx: &mut Tx, ids: &[Uuid]) -> Result<Vec<Found>, Error> {
         issue: row.issue_id,
         scope: Scope {
             team: Some(row.team_id),
+            previous_team: None,
             issue: Some(row.issue_id),
         },
         comment: Comment {
@@ -416,12 +424,12 @@ async fn load(tx: &mut Tx, ids: &[Uuid]) -> Result<Vec<Found>, Error> {
             mentions: row.mentioned,
             created_by: Actor {
                 user: row.user,
-                agent: row.created_by_agent,
+                agent: row.created_by_is_agent,
                 client: row.created_by_client,
             },
             created_at: row.created_at.to_jiff(),
             edited_by: row
-                .edited_by_agent
+                .edited_by_is_agent
                 .zip(row.edited_by_client)
                 .map(|(agent, client)| Actor {
                     user: row.editor,

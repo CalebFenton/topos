@@ -19,7 +19,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use topos_api::{Call, Client, ClientError, File, Method, Problem};
 use topos_server::store::Store;
 use topos_server::store::workspace::{self, NewWorkspace};
-use topos_server::{Disk, Limits, Mail, Model, Most, read_issues};
+use topos_server::{Disk, Limits, Mail, Model, StorageLimits, read_issues};
 
 use self::mails::Mails;
 
@@ -32,7 +32,7 @@ pub fn model() -> Model {
 }
 
 /// 2-minute polling budget (`LOOK * TRIES`) so busy hosts do not flake tests.
-const PATIENCE: Duration = Duration::from_mins(2);
+const STATEMENT_TIMEOUT: Duration = Duration::from_mins(2);
 pub const LOOK: Duration = Duration::from_millis(50);
 pub const TRIES: u32 = 2400;
 
@@ -48,9 +48,9 @@ pub fn randomly(seed: u64) -> impl FnMut(usize) -> usize {
     }
 }
 
-pub const ROOM: Most = Most {
-    of_file: File::MOST,
-    of_workspace: u64::MAX,
+pub const ROOM: StorageLimits = StorageLimits {
+    per_file: File::MOST,
+    per_workspace: u64::MAX,
 };
 
 pub struct Server {
@@ -110,33 +110,38 @@ impl Server {
         Self::with(owner, limits, ROOM).await
     }
 
-    pub async fn with(owner: PgPool, limits: Limits, most: Most) -> Self {
-        Self::open(owner, limits, most, PATIENCE).await
+    pub async fn with(owner: PgPool, limits: Limits, storage: StorageLimits) -> Self {
+        Self::open(owner, limits, storage, STATEMENT_TIMEOUT).await
     }
 
-    pub async fn open(owner: PgPool, limits: Limits, most: Most, mail: Duration) -> Self {
-        Self::build(owner, limits, most, mail, |store| store).await
+    pub async fn open(
+        owner: PgPool,
+        limits: Limits,
+        storage: StorageLimits,
+        mail: Duration,
+    ) -> Self {
+        Self::build(owner, limits, storage, mail, |store| store).await
     }
 
     /// Reads the log without news of a change only once a minute.
     pub async fn that_waits_for_news(owner: PgPool) -> Self {
-        let change = |store: Store| store.look_again_after(Duration::from_mins(1));
-        Self::build(owner, Limits::default(), ROOM, PATIENCE, change).await
+        let change = |store: Store| store.poll_every(Duration::from_mins(1));
+        Self::build(owner, Limits::default(), ROOM, STATEMENT_TIMEOUT, change).await
     }
 
     async fn build(
         owner: PgPool,
         limits: Limits,
-        most: Most,
+        storage: StorageLimits,
         mail: Duration,
         change: impl FnOnce(Store) -> Store,
     ) -> Self {
         // Dedicated lazy pool avoids starving `sqlx::test`'s shared 20-connection pool.
-        let patience = PATIENCE;
+        let statement_timeout = STATEMENT_TIMEOUT;
         let owner = PgPoolOptions::new()
             .max_connections(4)
             .idle_timeout(Duration::from_secs(5))
-            .acquire_timeout(patience)
+            .acquire_timeout(statement_timeout)
             .connect_lazy_with(owner.connect_options().as_ref().clone());
         // Connect the server as the non-owning `topos_app` role as in production.
         let login = owner.connect_options();
@@ -145,7 +150,12 @@ impl Server {
             .clone()
             .username("topos_app")
             .password("topos");
-        let store = change(Store::new(login, 16, "https://topos.test", patience));
+        let store = change(Store::new(
+            login,
+            16,
+            "https://topos.test",
+            statement_timeout,
+        ));
         let listening = store.clone();
         let stopping = CancellationToken::new();
         let mails = Mails::serve().await;
@@ -153,7 +163,7 @@ impl Server {
         let mail = Mail::new(&mails.url, from, mail).unwrap();
         let web = Path::new("/nonexistent");
         let files = FilesDir::new();
-        let disk = Disk::open(files.0.clone(), most).unwrap();
+        let disk = Disk::open(files.0.clone(), storage).unwrap();
         let (kept, stop) = (store.clone(), stopping.clone());
         let app =
             topos_server::router(kept, model(), mail.clone(), disk.clone(), limits, web, stop);

@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with gone as (\n           delete from links where url = $3 and from_github and issue_id = any($9)\n         )\n         insert into links (id, issue_id, url, site, from_github,\n                            created_by_user_id, created_by_is_agent, created_by_client, created_at)\n         select id, issue_id, $3, $4, true, $5, $6, $7, $8\n         from unnest($1::uuid[], $2::uuid[]) as new(id, issue_id)\n         on conflict (workspace_id, issue_id, url) do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "UuidArray",
+        "Text",
+        "Text",
+        "Uuid",
+        "Bool",
+        "Text",
+        "Timestamptz",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "47248993e64a7512b404b5ab0b08ea40a68d4247d08380749f42e75fea22b6a5"
+}

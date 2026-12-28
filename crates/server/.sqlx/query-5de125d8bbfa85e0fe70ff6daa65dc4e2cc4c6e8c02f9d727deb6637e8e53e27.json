@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with team as (\n           insert into teams (id, key, name, default_status_id) values ($1, $2, $3, $4)\n         ), key as (\n           insert into team_keys (key, team_id) values ($2, $1)\n         )\n         insert into statuses (id, team_id, name, category, position, color, review)\n         select s.id, $1, s.name, s.category, s.position, s.color, s.review\n         from unnest($5::uuid[], $6::text[], $7::text[], $8::int4[], $9::text[], $10::bool[])\n           as s(id, name, category, position, color, review)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "UuidArray",
+        "TextArray",
+        "TextArray",
+        "Int4Array",
+        "TextArray",
+        "BoolArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5de125d8bbfa85e0fe70ff6daa65dc4e2cc4c6e8c02f9d727deb6637e8e53e27"
+}

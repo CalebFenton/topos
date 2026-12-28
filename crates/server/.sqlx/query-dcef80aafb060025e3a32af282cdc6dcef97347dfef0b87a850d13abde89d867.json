@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select text.body, strpos(ts_headline('english', without_punctuation(\n               case when hit.start_offset is null then text.body\n                    else substr(text.body, hit.start_offset + 1, $5) end),\n             to_tsquery('english', $4),\n             'HighlightAll=true, StartSel=' || chr(1) || ', StopSel=' || chr(2)), chr(1)) as place\n           from unnest($1::uuid[], $2::uuid[], $3::int4[]) with ordinality\n             as hit(issue_id, comment_id, start_offset, n)\n           join issues i on i.id = hit.issue_id\n           left join comments c on c.id = hit.comment_id\n           cross join lateral (select coalesce(c.body, i.description) as body) text\n           order by hit.n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "body",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "place",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "UuidArray",
+        "Int4Array",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "dcef80aafb060025e3a32af282cdc6dcef97347dfef0b87a850d13abde89d867"
+}

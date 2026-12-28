@@ -219,7 +219,7 @@ async fn a_search_follows_the_trash_a_merge_and_a_purge(owner: PgPool) {
 
 pub async fn all_read(server: &Server) {
     for _ in 0..world::TRIES {
-        let unread = "select count(*) from passages where unread";
+        let unread = "select count(*) from passages where needs_embedding";
         let unread: i64 = sqlx::query_scalar(unread)
             .fetch_one(&server.owner)
             .await

@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use axum::body::Body;
 use axum::extract::{MatchedPath, Request};
+use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -43,14 +44,23 @@ impl Clone for Refusal {
     }
 }
 
-/// Workspace and credential IDs populated by auth extractors for access logging.
-#[derive(Clone, Debug, Default)]
-pub struct Sender(Arc<OnceLock<(Uuid, Uuid)>>);
+/// The ID of a request, and who sent it: workspace and credential IDs that the auth extractors
+/// set for access logging.
+#[derive(Clone, Debug)]
+pub struct Sender {
+    request_id: Uuid,
+    known: Arc<OnceLock<(Uuid, Uuid)>>,
+}
 
 impl Sender {
     pub fn set(&self, workspace: Uuid, credential: Uuid) {
-        let _ = self.0.set((workspace, credential));
+        let _ = self.known.set((workspace, credential));
     }
+}
+
+pub fn request_id(parts: &Parts) -> Option<Uuid> {
+    let sender = parts.extensions.get::<Sender>();
+    sender.map(|sender| sender.request_id)
 }
 
 pub async fn wrap(mut request: Request, next: Next) -> Response {
@@ -61,7 +71,10 @@ pub async fn wrap(mut request: Request, next: Next) -> Response {
         .extensions()
         .get::<MatchedPath>()
         .map(|path| path.as_str().to_owned());
-    let sender = Sender::default();
+    let sender = Sender {
+        request_id: id,
+        known: Arc::default(),
+    };
     request.extensions_mut().insert(sender.clone());
 
     let answered = AssertUnwindSafe(next.run(request)).catch_unwind().await;
@@ -71,7 +84,7 @@ pub async fn wrap(mut request: Request, next: Next) -> Response {
     let id_text = HeaderValue::from_str(&id.to_string()).expect("a UUID is a header value");
     response.headers_mut().insert("X-Request-Id", id_text);
 
-    let (workspace, credential) = sender.0.get().copied().unzip();
+    let (workspace, credential) = sender.known.get().copied().unzip();
     // Omit path, query, and body to avoid logging user content.
     tracing::info!(
         request_id = %id,

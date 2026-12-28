@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use topos_api::{File, Name, TokenKind, Username};
 use topos_server::store::Store;
 use topos_server::store::workspace::{self, NewWorkspace, OperatorToken};
-use topos_server::{Disk, Limits, Mail, Model, Most, read_issues};
+use topos_server::{Disk, Limits, Mail, Model, StorageLimits, read_issues};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -197,7 +197,7 @@ async fn create_token(options: CreateToken) -> anyhow::Result<()> {
 }
 
 /// Timeout per database operation.
-const PATIENCE: Duration = Duration::from_secs(10);
+const STATEMENT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Grace period for in-flight requests and mail after SIGTERM.
 const DRAIN: Duration = Duration::from_secs(10);
@@ -207,13 +207,13 @@ async fn serve(options: Serve) -> anyhow::Result<()> {
     std::panic::set_hook(Box::new(|panic| tracing::error!(%panic, "a panic")));
 
     let from = options.mail_from.parse().context("TOPOS_MAIL_FROM")?;
-    let mail = Mail::new(&options.mail_url, from, PATIENCE).context("TOPOS_MAIL_URL")?;
+    let mail = Mail::new(&options.mail_url, from, STATEMENT_TIMEOUT).context("TOPOS_MAIL_URL")?;
     let connections = options.database_connections;
     let store = Store::new(
         options.database_url,
         connections,
         &options.public_url,
-        PATIENCE,
+        STATEMENT_TIMEOUT,
     );
     let stopping = CancellationToken::new();
     let mut background = Background::default();
@@ -221,11 +221,11 @@ async fn serve(options: Serve) -> anyhow::Result<()> {
         let (store, stopping) = (store.clone(), stopping.clone());
         async move { _ = stopping.run_until_cancelled(store.listen()).await }
     });
-    let most = Most {
-        of_file: File::MOST,
-        of_workspace: u64::from(options.files_gb) * 1_000_000_000,
+    let limits = StorageLimits {
+        per_file: File::MOST,
+        per_workspace: u64::from(options.files_gb) * 1_000_000_000,
     };
-    let disk = Disk::open(options.files_dir, most);
+    let disk = Disk::open(options.files_dir, limits);
     let disk = disk.context("writing to the directory of TOPOS_FILES_DIR")?;
     let clock = topos_server::keep_time(
         store.clone(),

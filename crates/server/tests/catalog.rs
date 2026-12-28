@@ -9,44 +9,43 @@ use topos_server::store::workspace::{self, NewWorkspace};
 /// Non-workspace tables (own RLS policy or no `topos_app` privileges).
 const GLOBAL: [&str; 4] = ["sessions", "sign_in_codes", "users", "workspaces"];
 
-/// Tables without the `logged` trigger: per-user tables use `record_own`,
+/// Tables without the `require_change_row` trigger: per-user tables use `record_own`,
 /// settings are admin-only, `files` logs its trash and erasure but no upload,
 /// and `pull_requests` logs via its issue links.
-const UNLOGGED: [&str; 20] = [
+const UNLOGGED: [&str; 19] = [
     "changes",
     "comment_words",
     "favorites",
     "file_uses",
     "files",
-    "github",
+    "github_connections",
     "idempotency_keys",
     "invitations",
     "issue_numbers",
-    "issue_vectors",
     "issue_words",
     "notifications",
     "passage_vectors",
     "passages",
+    "pull_request_issues",
     "pull_requests",
     "subscriptions",
     "team_keys",
     "tokens",
     "usernames",
-    "webhooks",
 ];
 
-/// UUID `*_id` columns intentionally without foreign keys because rows outlive their targets, or
-/// because the column is generated from others that have them (`passages.source_id`).
-const NOT_REFERENCES: [&str; 5] = [
+/// UUID `*_id` columns without foreign keys, because rows outlive their targets.
+const NOT_REFERENCES: [&str; 6] = [
     "changes.issue_id",
     "changes.object_id",
+    "changes.previous_team_id",
+    "changes.request_id",
     "changes.team_id",
     "idempotency_keys.credential_id",
-    "passages.source_id",
 ];
 
 /// Unique indexes not prefixed with `workspace_id` because tokens are looked up before workspace resolution.
-const UNIQUE_EVERYWHERE: [&str; 1] = ["tokens_secret_hash_key"];
+const UNIQUE_EVERYWHERE: [&str; 1] = ["uq_tokens_secret_hash"];
 
 async fn names(owner: &PgPool, query: &'static str) -> Vec<String> {
     sqlx::query_scalar(query).fetch_all(owner).await.unwrap()
@@ -85,7 +84,7 @@ async fn every_table_has_the_shape_that_keeps_workspaces_apart(owner: PgPool) {
     assert_only(
         &unprotected.await,
         &[],
-        "tables without a policy: call workspace_table",
+        "tables without a policy: call enable_workspace_rls",
     );
 
     // Multiple permissive policies are OR'd in Postgres, so each table must have only this one.
@@ -133,6 +132,8 @@ async fn every_reference_stays_in_its_workspace(owner: PgPool) {
          join pg_class c on c.oid = a.attrelid
          where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
            and a.attname like '%\\_id' and a.atttypid = 'uuid'::regtype
+           -- One that is generated is made from others that refer.
+           and a.attgenerated = ''
            and not exists (select from pg_constraint k
                            where k.conrelid = c.oid and k.contype = 'f' and a.attnum = any(k.conkey))",
     );
@@ -147,11 +148,159 @@ async fn every_table_that_a_client_holds_refuses_an_unlogged_change(owner: PgPoo
          where relnamespace = 'public'::regnamespace and relkind = 'r'
            and relname not in ('_sqlx_migrations', 'sessions', 'sign_in_codes', 'users', 'workspaces')
            and not exists (select from pg_trigger t
-                           where t.tgrelid = c.oid and t.tgname = 'logged' and t.tgenabled = 'O'
+                           where t.tgrelid = c.oid and t.tgname = 'require_change_row' and t.tgenabled = 'O'
                              and t.tgdeferrable and t.tginitdeferred)",
     );
-    let what = "tables without the log trigger: call logged_table";
+    let what = "tables without the log trigger: call require_change_log";
     assert_only(&unlogged.await, &UNLOGGED, what);
+}
+
+/// Foreign keys to members, users and teams, which nothing deletes: Postgres never looks for the
+/// rows that refer to one.
+const UNINDEXED_FOREIGN_KEYS: [&str; 16] = [
+    "fk_changes_members",
+    "fk_comment_versions_members",
+    "fk_comments_members_created_by",
+    "fk_comments_members_edited_by",
+    "fk_description_versions_members",
+    "fk_files_members",
+    "fk_invitations_members",
+    "fk_issues_members_created_by",
+    "fk_issues_members_read_by",
+    "fk_links_members",
+    "fk_members_users",
+    "fk_notifications_members_created_by",
+    "fk_project_teams_teams",
+    "fk_projects_members_created_by",
+    "fk_projects_members_lead",
+    "fk_subscriptions_members",
+];
+
+/// A delete looks for the rows that refer to it, once for each foreign key.
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn every_foreign_key_has_an_index_serving_its_lookup(owner: PgPool) {
+    // An index serves when its first columns are those of the key, or when it is unique on some of
+    // them. A partial one serves when all it leaves out are the rows without a reference.
+    let unindexed = names(
+        &owner,
+        "with keys as (
+           select k.conname::text as name, k.conrelid, k.conkey,
+                  array(select a.attnum from pg_attribute a
+                        where a.attrelid = k.conrelid and a.attnum = any(k.conkey)
+                          and (a.attname <> 'workspace_id' or cardinality(k.conkey) = 1)) as own,
+                  array(select format('(%I IS NOT NULL)', a.attname) from pg_attribute a
+                        where a.attrelid = k.conrelid and a.attnum = any(k.conkey)) as present
+           from pg_constraint k
+           where k.contype = 'f' and k.connamespace = 'public'::regnamespace
+         )
+         select name from keys k where not exists (
+           select from pg_index x
+           join pg_class i on i.oid = x.indexrelid
+           join pg_am m on m.oid = i.relam and m.amname = 'btree'
+           cross join lateral (
+             select array_agg(c.attnum order by c.place) as columns,
+                    min(c.place) filter (where c.attnum <> all(k.conkey)) as first_other
+             from unnest(x.indkey::int2[]) with ordinality as c(attnum, place)
+             where c.place <= x.indnkeyatts) c
+           where x.indrelid = k.conrelid and x.indisvalid
+             and (x.indpred is null or pg_get_expr(x.indpred, x.indrelid) = any(k.present))
+             and (k.own <@ c.columns[:coalesce(c.first_other - 1, x.indnkeyatts)]
+                  or x.indisunique and c.columns <@ k.conkey))
+         order by 1",
+    )
+    .await;
+    assert_only(
+        &unindexed,
+        &UNINDEXED_FOREIGN_KEYS,
+        "foreign keys without an index",
+    );
+    let stale = UNINDEXED_FOREIGN_KEYS.iter();
+    let stale: Vec<_> = stale
+        .filter(|name| !unindexed.iter().any(|found| found == *name))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "gone or indexed, so take them out: {stale:?}"
+    );
+}
+
+/// Under a row-level policy, Postgres uses a comparison with an index only when its operator is
+/// leakproof. One that is not would turn a lookup by key into a scan of the workspace.
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn every_rls_key_column_has_a_leakproof_equality(owner: PgPool) {
+    let leaky = names(
+        &owner,
+        "select format('%s.%s (%s)', c.conrelid::regclass, a.attname, p.proname)
+         from pg_constraint c
+         join pg_class t on t.oid = c.conrelid and t.relrowsecurity
+         join pg_index i on i.indexrelid = c.conindid
+         cross join lateral unnest(i.indkey::int2[], i.indclass::oid[]) as k(attnum, opclass)
+         join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.attnum
+         join pg_opclass oc on oc.oid = k.opclass
+         join pg_amop am on am.amopfamily = oc.opcfamily
+           and am.amoplefttype = oc.opcintype and am.amoprighttype = oc.opcintype
+           and am.amopstrategy = 3
+           and am.amopmethod = (select oid from pg_am where amname = 'btree')
+         join pg_operator o on o.oid = am.amopopr
+         join pg_proc p on p.oid = o.oprcode
+         where c.contype in ('p', 'u') and not p.proleakproof",
+    );
+    assert_only(&leaky.await, &[], "key columns that leak");
+}
+
+/// What a request may do as the owner, which no policy binds.
+const RUNS_AS_THE_OWNER: [&str; 11] = [
+    "authenticate_session",
+    "authenticate_token",
+    "github_secret",
+    "invalidate_stale_model_embeddings",
+    "list_user_workspaces",
+    "list_workspaces",
+    "request_code",
+    "search_issue_text",
+    "sign_in",
+    "sign_out",
+    "workspaces_needing_embeddings",
+];
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn security_definer_functions_and_role_acls_are_locked_down(owner: PgPool) {
+    let definers = "select proname::text from pg_proc
+         where pronamespace = 'public'::regnamespace and prosecdef order by 1";
+    assert_eq!(names(&owner, definers).await, RUNS_AS_THE_OWNER);
+
+    // A caller's own `search_path` could put another table in the place of the one it reads.
+    let loose = names(
+        &owner,
+        "select proname::text from pg_proc
+         where pronamespace = 'public'::regnamespace and prosecdef and (
+           proowner <> 'postgres'::regrole
+           or proconfig is distinct from '{\"search_path=public, pg_temp\"}'
+           or proacl is null
+           or exists (select from aclexplode(proacl)
+                      where grantee not in (proowner, 'topos_app'::regrole)))",
+    );
+    assert_only(&loose.await, &[], "functions of the owner that are open");
+
+    let powers = names(
+        &owner,
+        "select rolname::text from pg_roles where rolname = 'topos_app' and (
+           rolsuper or rolbypassrls or rolcreaterole or rolcreatedb or rolreplication
+           or exists (select from pg_auth_members where member = pg_roles.oid))
+         union all
+         select relname::text from pg_class
+         where relnamespace = 'public'::regnamespace and relowner = 'topos_app'::regrole
+         union all
+         select t.name || ': ' || p.privilege
+         from unnest('{sessions,sign_in_codes}'::text[]) as t(name)
+         cross join unnest('{select,insert,update,delete,truncate}'::text[]) as p(privilege)
+         where has_table_privilege('topos_app', t.name, p.privilege)
+         union all
+         select 'users: ' || p.privilege
+         from unnest('{insert,update,delete,truncate}'::text[]) as p(privilege)
+         where has_table_privilege('topos_app', 'users', p.privilege)",
+    );
+    assert_only(&powers.await, &[], "what `topos_app` has too much of");
 }
 
 /// `issues` is read with `to_json` and written with `jsonb_populate_recordset`: a column that
@@ -162,7 +311,7 @@ async fn an_issue_row_has_a_field_for_each_column(owner: PgPool) {
     let at = "2026-12-28T00:00:00Z";
     let row = json!({
         "id": id, "team_id": id, "number": 1, "title": "x", "description_version": 1,
-        "status_id": id, "priority": "none", "rank": 1, "created_by_agent": false,
+        "status_id": id, "priority": "none", "rank": 1, "created_by_is_agent": false,
         "created_by_client": "test", "created_at": at, "updated_at": at, "read_current": false
     });
     let row = IssueRow {
@@ -294,8 +443,8 @@ async fn a_part_does_not_commit_without_a_log_row_of_its_object(owner: PgPool) {
            workspace_id uuid not null default current_workspace() references workspaces,
            issue_id uuid not null,
            primary key (workspace_id, issue_id));
-         call workspace_table('parts');
-         call logged_table('parts', id => 'issue_id')",
+         call enable_workspace_rls('parts');
+         call require_change_log('parts', id => 'issue_id')",
     )
     .execute(&owner)
     .await
@@ -306,7 +455,7 @@ async fn a_part_does_not_commit_without_a_log_row_of_its_object(owner: PgPool) {
     assert!(error.to_string().contains("has no row in changes"));
     let logged = format!(
         "with log as (
-           insert into changes (seq, at, agent, client, object, object_id, op, changed)
+           insert into changes (seq, created_at, actor_is_agent, actor_client, object, object_id, op, changed)
            values (99, now(), false, 'test', 'issue', '{issue}', 'update', '{{}}'))
          {part}"
     );
@@ -321,11 +470,12 @@ async fn an_earlier_text_moves_only_with_a_log_row_of_the_issue_it_leaves(owner:
     let before = format!(
         "begin; set local session_replication_role = replica;
          insert into issues (workspace_id, id, team_id, number, title, status_id, priority,
-                             created_by_agent, created_by_client, created_at, updated_at)
+                             created_by_is_agent, created_by_client, created_at, updated_at)
            select '{one}', id::uuid, uuidv7(), 1, 'x', uuidv7(), 'none', true, 'test', now(), now()
            from unnest(array['{goes}', '{stays}']) id;
-         insert into description_versions (workspace_id, issue_id, version, description)
-           values ('{one}', '{goes}', 1, 'x');
+         insert into description_versions (workspace_id, issue_id, version, description,
+                                           created_by_is_agent, created_by_client, created_at)
+           values ('{one}', '{goes}', 1, 'x', true, 'test', now());
          commit"
     );
     sqlx::raw_sql(AssertSqlSafe(before))
@@ -339,7 +489,7 @@ async fn an_earlier_text_moves_only_with_a_log_row_of_the_issue_it_leaves(owner:
     let with_a_row_of = |issue: &str, seq: i32| {
         format!(
             "with log as (
-               insert into changes (seq, at, agent, client, object, object_id, op, changed)
+               insert into changes (seq, created_at, actor_is_agent, actor_client, object, object_id, op, changed)
                values ({seq}, now(), false, 'test', 'issue', '{issue}', 'delete', '{{}}'))
              {moves}"
         )

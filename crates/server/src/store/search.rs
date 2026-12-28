@@ -1,5 +1,6 @@
 //! Full-text and semantic search. Embedding vectors are computed outside DB
-//! transactions via `workspaces_to_read`, `unread`, and `keep`.
+//! transactions via `workspaces_needing_embeddings`, `unembedded`,
+//! and `keep_embeddings`.
 
 mod passage;
 mod rank;
@@ -7,10 +8,10 @@ mod rank;
 use jiff::tz::TimeZone;
 use sqlx::types::Uuid;
 use topos_api::{
-    Filter, Found, Issue, IssueId, Miss, Names, Ref, SearchPage, SearchQuery, SimilarQuery,
+    Filter, Found, Issue, IssueId, Names, Ref, SearchPage, SearchQuery, SimilarQuery, UnresolvedRef,
 };
 
-pub use self::passage::{Unread, head, keep, unread};
+pub use self::passage::{UnembeddedText, head, keep_embeddings, unembedded};
 use self::rank::{Hit, Wanted, rank};
 use crate::store::issue::{self, filter};
 use crate::store::tx::{Tx, WriteTx};
@@ -69,11 +70,13 @@ pub async fn similar(
     let names = names::load(tx).await?;
     let only = query.filter.as_deref().unwrap_or_default();
     let filter = filter::parse(tx, &names, &[only], zone).await?;
-    let issue = issue::resolve(tx, issue).await?.map_err(Miss::in_path)?;
+    let issue = issue::resolve(tx, issue)
+        .await?
+        .map_err(UnresolvedRef::in_path)?;
     let own = sqlx::query!(
         r#"select i.title, p.model as "model?", v.vector::text as "vector?"
            from issues i
-           left join passages p on p.source_id = i.id and p.part = 0 and not p.unread
+           left join passages p on p.source_id = i.id and p.part = 0 and not p.needs_embedding
            left join passage_vectors v on v.source_id = p.source_id and v.part = p.part
            where i.id = $1"#,
         issue.0,
@@ -90,7 +93,9 @@ pub async fn similar(
 
 /// What the model reads to find issues like this one.
 pub async fn text(tx: &mut Tx, issue: &Ref) -> Result<String, Error> {
-    let issue = issue::resolve(tx, issue).await?.map_err(Miss::in_path)?;
+    let issue = issue::resolve(tx, issue)
+        .await?
+        .map_err(UnresolvedRef::in_path)?;
     let text = sqlx::query!(
         "select title, description from issues where id = $1",
         issue.0
@@ -135,7 +140,8 @@ async fn like(
 }
 
 async fn page(tx: &mut Tx, items: Vec<Found>) -> Result<SearchPage, Error> {
-    let pending = sqlx::query_scalar!(r#"select count(*) as "count!" from passages where unread"#);
+    let pending =
+        sqlx::query_scalar!(r#"select count(*) as "count!" from passages where needs_embedding"#);
     let pending = pending.fetch_one(&mut *tx.db).await?;
     Ok(SearchPage {
         items,
@@ -152,11 +158,12 @@ async fn show(tx: &mut Tx, names: &Names, hits: &[Hit], words: &str) -> Result<V
     // A match by meaning looks for the words in its passage only.
     let texts = sqlx::query!(
         r#"select text.body, strpos(ts_headline('english', without_punctuation(
-               case when hit.at is null then text.body else substr(text.body, hit.at + 1, $5) end),
+               case when hit.start_offset is null then text.body
+                    else substr(text.body, hit.start_offset + 1, $5) end),
              to_tsquery('english', $4),
              'HighlightAll=true, StartSel=' || chr(1) || ', StopSel=' || chr(2)), chr(1)) as place
            from unnest($1::uuid[], $2::uuid[], $3::int4[]) with ordinality
-             as hit(issue_id, comment_id, at, n)
+             as hit(issue_id, comment_id, start_offset, n)
            join issues i on i.id = hit.issue_id
            left join comments c on c.id = hit.comment_id
            cross join lateral (select coalesce(c.body, i.description) as body) text
@@ -166,7 +173,7 @@ async fn show(tx: &mut Tx, names: &Names, hits: &[Hit], words: &str) -> Result<V
             .iter()
             .map(|hit| hit.comment.map(|id| id.0))
             .collect::<Vec<Option<Uuid>>>() as _,
-        &hits.iter().map(|hit| hit.at).collect::<Vec<_>>() as _,
+        &hits.iter().map(|hit| hit.start_offset).collect::<Vec<_>>() as _,
         words,
         passage::LENGTH,
     )
@@ -176,7 +183,10 @@ async fn show(tx: &mut Tx, names: &Names, hits: &[Hit], words: &str) -> Result<V
     let found = found.into_iter().zip(texts);
     let items = hits.iter().zip(found).map(|(hit, ((_, issue), text))| {
         let whole = |place: i32| usize::try_from(place).unwrap_or_default();
-        let place = match (whole(hit.at.unwrap_or(0)), whole(text.place.unwrap_or(0))) {
+        let place = match (
+            whole(hit.start_offset.unwrap_or(0)),
+            whole(text.place.unwrap_or(0)),
+        ) {
             // The passage begins the snippet, after the space that ended the one before.
             (at, 0) if at > 0 => at + BEFORE,
             (at, word) => at + word,

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update projects set name = $2, status = $3, lead_id = $4, start_date = $5,\n           target_date = $6, updated_at = $7\n         where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Date",
+        "Date",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d17d814b409b17f99810638db1bf722b980e8c34d31e0828444e7b82d19d489b"
+}

@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select distinct m.id as \"id: UserId\", u.email\n           from notifications n\n           join members m on m.id = n.user_id and m.email_notifications and m.removed_at is null\n           join users u on u.id = m.id\n           cross join lateral (select trashed_at from issues where id = n.issue_id offset 0) i\n           where not n.mail_done and n.created_at between $1 and $2\n             and (i.trashed_at is null or n.created_at >= i.trashed_at)\n             and (n.mail_tried_at is null or n.mail_tried_at < $3)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: UserId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "members",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "email"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "070bcc8a98f941e443a19b18e257fd306189863d0e8fe42e981d98a42ba19baf"
+}

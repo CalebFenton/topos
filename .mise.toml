@@ -11,11 +11,12 @@ sccache = "0.22.0"
 
 # One after the other: clippy (in the push stage) and the tests both wait for the lock of target/.
 [tasks.check]
-description = "What a change passes before it lands: both hook stages (clippy is in the second), every test, and the browser checks"
+description = "What a change passes before it lands: both hook stages (clippy is in the second), what `sqlx-prepare` writes, every test, and the browser checks"
 run = """
 scripts/timed check \
   'prek run --all-files --show-diff-on-failure' \
   'prek run --stage pre-push --all-files --show-diff-on-failure' \
+  'mise run sqlx-prepare -- --check' \
   'mise run test' \
   'mise run e2e'
 """
@@ -132,11 +133,10 @@ scripts/search-eval "$@"
 """
 
 [tasks.release-check]
-description = "What a release passes after `check`: the .sqlx/ cache, then the browser checks and the requests at size on the release build"
+description = "What a release passes after `check`: the browser checks and the requests at size on the release build"
 depends = ["db"]
 run = """
 scripts/timed release-check \
-  'mise run sqlx-prepare -- --check' \
   'mise run build' \
   scripts/check-release
 """
@@ -152,9 +152,9 @@ exec scripts/timed "drill ${1:-both}" "scripts/drill $*"
 description = "Clippy over every crate, for the host and for the browser"
 run = "scripts/clippy"
 
-# Extra args pass to `cargo sqlx prepare` (e.g. `mise run sqlx-prepare -- --check`).
+# `--check` compares instead of writing, and changes nothing: `mise run sqlx-prepare -- --check`.
 [tasks.sqlx-prepare]
-description = "Rewrite crates/server/.sqlx/, the query cache topos-server compiles against, from its queries and migrations"
+description = "Rewrite what is generated from the migrations and the queries: crates/server/schema.generated.sql and crates/server/.sqlx/"
 depends = ["db"]
 run = """
 #!/usr/bin/env bash
@@ -163,9 +163,22 @@ export DATABASE_URL=postgres://postgres:topos@127.0.0.1:${TOPOS_POSTGRES_PORT:-5
 unset RUSTUP_TOOLCHAIN
 cd crates/server
 cargo sqlx database reset -y --force
+schema=$(mktemp)
 # Restore file mtimes that `cargo sqlx prepare` touches and isolate target dir
 # so the main target/ stays warm unless .sqlx/ changed.
-trap "$(stat -c 'touch -d "%y" %n' build.rs src/lib.rs src/main.rs tests/*.rs tests/it/main.rs)" EXIT
+trap "rm $schema; $(stat -c 'touch -d "%y" %n' build.rs src/lib.rs src/main.rs tests/*.rs tests/it/main.rs)" EXIT
+# The key makes the dump the same each time: pg_dump draws a new one otherwise.
+docker compose exec -T postgres pg_dump -U postgres -d sqlx_prepare \
+  --schema-only --no-tablespaces --format=plain --encoding=UTF8 \
+  --restrict-key=toposdbschema '--exclude-table=public._sqlx_migrations' >"$schema"
+if [[ " $* " == *" --check "* ]]; then
+  diff -u schema.generated.sql "$schema" || {
+    echo "crates/server/schema.generated.sql is stale. Run: mise run sqlx-prepare" >&2
+    exit 1
+  }
+else
+  cat "$schema" >schema.generated.sql
+fi
 export CARGO_TARGET_DIR=$PWD/../../target/sqlx-prepare
 cargo sqlx prepare "$@"
 """

@@ -17,8 +17,8 @@ use std::collections::HashMap;
 use sqlx::AssertSqlSafe;
 use sqlx::types::Json;
 use topos_api::{
-    DescriptionVersion, Issue, IssueId, IssueRow, LabelId, Miss, Names, ObjectKind, Op, Page,
-    Parts, Problem, ProjectId, Ref, SubIssues, TeamId,
+    DescriptionVersion, Issue, IssueId, IssueRow, LabelId, Names, ObjectKind, Op, Page, Parts,
+    Problem, ProjectId, Ref, SubIssues, TeamId, UnresolvedRef,
 };
 use uuid::Uuid;
 
@@ -60,47 +60,57 @@ impl Logged for Issue {
 const fn scope(row: &IssueRow) -> Scope {
     Scope {
         team: Some(row.team_id),
+        previous_team: None,
         issue: Some(row.id),
     }
 }
 
 pub async fn get(tx: &mut Tx, issue: &Ref) -> Result<Issue, Error> {
-    let id = resolve(tx, issue).await?.map_err(Miss::in_path)?;
+    let id = resolve(tx, issue).await?.map_err(UnresolvedRef::in_path)?;
     let names = names::load(tx).await?;
     Ok(load_one(tx, &names, id).await?.1)
 }
 
 pub async fn versions(tx: &mut Tx, issue: &Ref) -> Result<Page<DescriptionVersion>, Error> {
-    let id = resolve(tx, issue).await?.map_err(Miss::in_path)?;
-    let versions = description::before(tx, id.0, i32::MAX).await?;
+    let found = find(tx, issue).await?;
+    let versions = description::before(tx, found.id.0, found.description_version).await?;
     Ok(whole(tx, versions))
 }
 
 /// A key of a merged issue names the texts of that issue, not those of the one that holds them.
 pub async fn version(tx: &mut Tx, issue: &Ref, version: &Ref) -> Result<DescriptionVersion, Error> {
-    let found = resolve_all(tx, [issue]).await?;
-    let found = found.0.get(issue).ok_or_else(|| Miss::issue(issue));
-    let Found {
-        id, merged_from, ..
-    } = *found.map_err(Miss::in_path)?;
-    let written_for = merged_from.unwrap_or(id);
-    let mut versions = description::before(tx, written_for.0, i32::MAX).await?;
-    if merged_from.is_none() {
+    let found = find(tx, issue).await?;
+    let versions = if let Some(merged) = found.merged_from {
+        description::before(tx, merged.0, i32::MAX).await?
+    } else {
+        let present = found.description_version;
+        let mut versions = description::before(tx, found.id.0, present).await?;
         versions.retain(|known| known.from_issue.is_none());
-    }
+        versions
+    };
     Ok(description::pick(versions, issue, version)?)
 }
 
-pub(super) async fn resolve(tx: &mut Tx, issue: &Ref) -> Result<Result<IssueId, Miss>, Error> {
+async fn find(tx: &mut Tx, issue: &Ref) -> Result<Found, Error> {
     let found = resolve_all(tx, [issue]).await?;
-    Ok(found.id(issue).ok_or_else(|| Miss::issue(issue)))
+    let found = found.0.get(issue).copied();
+    let found = found.ok_or_else(|| UnresolvedRef::issue(issue));
+    Ok(found.map_err(UnresolvedRef::in_path)?)
+}
+
+pub(super) async fn resolve(
+    tx: &mut Tx,
+    issue: &Ref,
+) -> Result<Result<IssueId, UnresolvedRef>, Error> {
+    let found = resolve_all(tx, [issue]).await?;
+    Ok(found.id(issue).ok_or_else(|| UnresolvedRef::issue(issue)))
 }
 
 pub(super) async fn writable(tx: &mut Tx, issue: &Ref) -> Result<IssueId, Error> {
     let found = resolve_all(tx, [issue]).await?;
     found.refuse_trashed()?;
-    let id = found.id(issue).ok_or_else(|| Miss::issue(issue));
-    Ok(id.map_err(Miss::in_path)?)
+    let id = found.id(issue).ok_or_else(|| UnresolvedRef::issue(issue));
+    Ok(id.map_err(UnresolvedRef::in_path)?)
 }
 
 #[derive(Default)]
@@ -111,6 +121,7 @@ struct Found {
     id: IssueId,
     /// The issue that had this key until a merge gave it to `id`.
     merged_from: Option<IssueId>,
+    description_version: i32,
     project: Option<ProjectId>,
     rank: i64,
     trashed: bool,
@@ -157,7 +168,7 @@ pub(super) async fn resolve_all(
     let rows = sqlx::query!(
         r#"select asked.place as "place!", i.id as "id: IssueId",
                   n.merged_from as "merged_from?: IssueId",
-                  i.project_id as "project: ProjectId", i.rank,
+                  i.description_version, i.project_id as "project: ProjectId", i.rank,
                   i.trashed_at is not null as "trashed!"
            from unnest($1::uuid[], $2::text[], $3::int4[]) with ordinality
              as asked(id, key, number, place)
@@ -177,6 +188,7 @@ pub(super) async fn resolve_all(
         let found = Found {
             id: row.id,
             merged_from: row.merged_from,
+            description_version: row.description_version,
             project: row.project,
             rank: row.rank,
             trashed: row.trashed,
@@ -246,12 +258,16 @@ pub(super) async fn load(
                 Some((*team, *number))
             };
             let issue = row.shown(names, number, sub_issues, &base);
-            (
-                row,
-                issue.expect("the foreign keys of a row hold in one transaction"),
-            )
+            let missing = || {
+                let id = row.id;
+                Error::Inconsistent(format!(
+                    "the issue {id} refers to what `Names` does not have"
+                ))
+            };
+            let issue = issue.ok_or_else(missing)?;
+            Ok((row, issue))
         });
-    Ok(shown.collect())
+    shown.collect()
 }
 
 /// Derives the `issues` column list from `IssueRow`'s serialized fields (excluding `parts`).
@@ -289,19 +305,15 @@ async fn rewrite(
         differ.then_some(&**new)
     });
     set_labels(tx, labeled).await?;
-    let mut replaced = Vec::new();
-    for (old, new) in old.into_iter().zip(&new) {
-        let (present, text) = (old.description_version, old.description.as_deref());
-        let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
-            continue;
-        };
-        if present != new.description_version
-            && !description::is_step(tx, old.id.0, present, new.description.as_deref()).await?
-        {
-            replaced.push((old, text));
-        }
-    }
-    description::keep(tx, &replaced).await?;
+    let written = old.iter().zip(&new);
+    let written = written.filter(|(old, new)| old.description_version != new.description_version);
+    let written = written.map(|(old, new)| description::Written {
+        object: new.id.0,
+        replaced: old.description_version,
+        version: new.description_version,
+        text: new.description.as_deref(),
+    });
+    description::write(tx, description::Of::Issues, &written.collect::<Vec<_>>()).await?;
     save(tx, &new).await?;
     // Only notify on direct issue edits (which bump `updated_at`), not cascade updates.
     let written = before.iter().zip(&after);
@@ -402,8 +414,12 @@ pub(super) async fn log(
 ) -> Result<Vec<Issue>, Error> {
     let ids: Vec<_> = before.iter().map(|(row, _)| row.id).collect();
     let after = load(tx, names, &ids).await?;
-    for ((_, before), (row, after)) in before.iter().zip(&after) {
-        tx.record(scope(row), Some(before), Some(after));
+    for ((old, before), (row, after)) in before.iter().zip(&after) {
+        let scope = Scope {
+            previous_team: Some(old.team_id).filter(|team| *team != row.team_id),
+            ..scope(row)
+        };
+        tx.record(scope, Some(before), Some(after));
     }
     Ok(after.into_iter().map(|(_, issue)| issue).collect())
 }

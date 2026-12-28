@@ -52,7 +52,7 @@ async fn the_saves_of_a_person_who_types_are_one_edit_and_those_of_an_agent_are_
     }
     sqlx::raw_sql(
         "begin; set local session_replication_role = replica;
-         update changes set at = at - interval '11 minutes';
+         update description_versions set created_at = created_at - interval '11 minutes';
          commit",
     )
     .execute(&server.owner)

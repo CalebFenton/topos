@@ -142,9 +142,9 @@ async fn set_times(owner: &PgPool) {
         .unwrap();
     sqlx::query(
         "update issues set
-           created_by_agent = number % 4 <> 1,
+           created_by_is_agent = number % 4 <> 1,
            read_version = case when number % 3 > 0 then number % 2 + 1 end,
-           read_by = case when number % 3 > 0 then created_by end,
+           read_by_user_id = case when number % 3 > 0 then created_by_user_id end,
            read_at = case when number % 3 > 0 then now() end,
            read_current = number % 6 in (1, 2),
            created_at = date_trunc('day', now(), 'Asia/Kolkata') - make_interval(days => number % 9)

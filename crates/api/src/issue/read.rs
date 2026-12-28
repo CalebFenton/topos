@@ -7,7 +7,7 @@ use crate::{Call, Ref, UserId};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadMark {
     pub read_version: Option<i32>,
-    pub read_by: Option<UserId>,
+    pub read_by_user_id: Option<UserId>,
     pub read_at: Option<Timestamp>,
     /// Cleared by `IssuePatch::apply` when title or description changes.
     pub read_current: bool,

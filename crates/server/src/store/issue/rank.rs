@@ -1,5 +1,6 @@
 use topos_api::{
-    FieldCode, FieldError, IssueId, IssueRow, Miss, Names, Place, Problem, Ref, ranks_between,
+    FieldCode, FieldError, IssueId, IssueRow, Names, Place, Problem, Ref, UnresolvedRef,
+    ranks_between,
 };
 
 use super::{Found, Named, load, rewrite};
@@ -12,7 +13,7 @@ use uuid::Uuid;
 pub(super) fn beside(place: Place<&Ref>, found: &Named) -> Result<Place<Found>, FieldError> {
     let find = |field, issue: Option<&Ref>| {
         let known = |issue| found.0.get(issue).copied();
-        let known = |issue| known(issue).ok_or_else(|| Miss::issue(issue).in_field(field));
+        let known = |issue| known(issue).ok_or_else(|| UnresolvedRef::issue(issue).in_field(field));
         issue.map(known).transpose()
     };
     Ok(match place {

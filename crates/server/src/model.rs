@@ -24,7 +24,7 @@ struct Loaded {
 /// Max input tokens (~2,000 characters); truncating skips trailing logs and bounds CPU latency.
 const TOKENS: usize = 512;
 
-/// Truncated embedding dimension matching `issue_vectors` (Matryoshka prefix).
+/// Truncated embedding dimension matching `passage_vectors` (Matryoshka prefix).
 const KEPT: usize = 384;
 
 /// ONNX Runtime build that `scripts/model` puts beside the model.

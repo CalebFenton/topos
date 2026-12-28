@@ -89,7 +89,7 @@ pub async fn mail_unread(
     delay: SignedDuration,
     stopping: &CancellationToken,
 ) -> Result<(), Error> {
-    for topos in store.every_workspace().await? {
+    for topos in store.list_workspaces().await? {
         let round = mail_members(store, mail, &topos, delay, stopping).await;
         // Continue to remaining workspaces if one fails (for example, locked by an import).
         if let Err(error) = round {

@@ -156,9 +156,12 @@ pub async fn create_token(owner: &PgPool, new: OperatorToken) -> Result<String, 
     let topos = Caller::topos(WorkspaceId(workspace_id), slug);
     let mut tx = WriteTx::open(owner, topos, "".into(), None, None).await?;
     let name = new.name.into_inner();
+    // The owner sees every workspace, and the same person may be in more than one.
     let taken: Option<String> = sqlx::query_scalar(
-        "select name from tokens where user_id = $1 and lower(name) = lower($2)",
+        "select name from tokens
+         where workspace_id = $1 and user_id = $2 and lower(name) = lower($3)",
     )
+    .bind(workspace_id)
     .bind(user_id)
     .bind(&name)
     .fetch_optional(&mut *tx.db)
@@ -192,7 +195,8 @@ pub async fn after_restore(owner: &PgPool) -> Result<(), Error> {
            update workspaces set seq = seq + 1000000, names_seq = seq + 1000000
            returning id, slug, seq
          )
-         insert into changes (workspace_id, seq, at, agent, client, object, object_id, handle, op, changed)
+         insert into changes (workspace_id, seq, created_at, actor_is_agent, actor_client, object,
+                              object_id, handle, op, changed)
          select id, seq, now(), false, 'topos', 'workspace', id, slug, 'reset', '{}' from jumped"
     )
     .execute(owner)

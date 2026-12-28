@@ -49,7 +49,7 @@ use utoipa_axum::router::OpenApiRouter;
 use uuid::Uuid;
 
 use crate::contract::Contract;
-pub use crate::disk::{Disk, Most};
+pub use crate::disk::{Disk, StorageLimits};
 pub use crate::mail::Mail;
 pub use crate::model::Model;
 pub use crate::notification::mail_unread;

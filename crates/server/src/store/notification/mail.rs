@@ -82,7 +82,7 @@ async fn due(
     let due = sqlx::query!(
         r#"select distinct m.id as "id: UserId", u.email
            from notifications n
-           join members m on m.id = n.user_id and m.mail and m.removed_at is null
+           join members m on m.id = n.user_id and m.email_notifications and m.removed_at is null
            join users u on u.id = m.id
            cross join lateral (select trashed_at from issues where id = n.issue_id offset 0) i
            where not n.mail_done and n.created_at between $1 and $2

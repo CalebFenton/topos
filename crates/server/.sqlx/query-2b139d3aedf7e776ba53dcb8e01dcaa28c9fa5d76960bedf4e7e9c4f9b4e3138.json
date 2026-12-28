@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select created_at, last_call_at from github_connections",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "github_connections",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "last_call_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "github_connections",
+            "name": "last_call_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "2b139d3aedf7e776ba53dcb8e01dcaa28c9fa5d76960bedf4e7e9c4f9b4e3138"
+}

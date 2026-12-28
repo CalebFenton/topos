@@ -776,11 +776,11 @@ async fn the_trash_empties_in_writes_of_at_most_200_rows(owner: PgPool) {
     agent.issues(["one"]).await;
     sqlx::raw_sql(
         "begin; set local session_replication_role = replica;
-         insert into comments (workspace_id, id, issue_id, body, created_by_agent,
+         insert into comments (workspace_id, id, issue_id, body, created_by_is_agent,
                                created_by_client, created_at, updated_at, trashed_at)
            select workspace_id, uuidv7(), id, 'x', true, 'test', now(), now(), now()
            from issues, generate_series(1, 250);
-         insert into files (workspace_id, id, name, content_type, size, created_by_agent,
+         insert into files (workspace_id, id, name, content_type, size, created_by_is_agent,
                             created_by_client, created_at, trashed_at)
            select id, uuidv7(), 'x', 'text/plain', 1, true, 'test', now(), now()
            from workspaces, generate_series(1, 250);

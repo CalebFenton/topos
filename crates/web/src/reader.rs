@@ -12,7 +12,7 @@ impl Workspace {
             let Some(row) = replica.issue(issue) else {
                 return;
             };
-            let is_mine = row.is_read() && row.read.read_by == replica.names().me;
+            let is_mine = row.is_read() && row.read.read_by_user_id == replica.names().me;
             (is_mine, row.title.clone())
         };
         let named = Ref::from(issue.to_string());
@@ -55,8 +55,8 @@ pub fn ReadBy(issue: IssueId, version: i32) -> Element {
     };
     let (read, is_now) = (row.read, row.is_read());
     let names = replica.names();
-    let user = read.read_by.and_then(|user| names.user_of(user));
-    let is_mine = is_now && read.read_by == names.me;
+    let user = read.read_by_user_id.and_then(|user| names.user_of(user));
+    let is_mine = is_now && read.read_by_user_id == names.me;
     let name = user.map(|user| user.name.as_str());
     let title = match read.read_version {
         _ if is_mine => "Clear read mark (V)".to_owned(),

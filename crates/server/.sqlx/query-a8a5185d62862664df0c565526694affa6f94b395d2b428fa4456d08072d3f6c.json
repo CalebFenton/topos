@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update github_connections set last_call_at = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a8a5185d62862664df0c565526694affa6f94b395d2b428fa4456d08072d3f6c"
+}

@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select v.version, v.body, m.username as \"username?\", v.created_by_is_agent,\n                  v.created_by_client, v.created_at\n           from comment_versions v left join members m on m.id = v.created_by_user_id\n           where v.comment_id = $1 order by v.version desc",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "comment_versions",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "body",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "comment_versions",
+            "name": "body"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "username?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "members",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "created_by_is_agent",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "comment_versions",
+            "name": "created_by_is_agent"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "created_by_client",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "comment_versions",
+            "name": "created_by_client"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "comment_versions",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9405f71d7aa6910ef18a53e9caa813cd90e64b9bc21d62457bb2046eab29c3a3"
+}

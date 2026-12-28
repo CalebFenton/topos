@@ -5,7 +5,7 @@ use strum::VariantArray as _;
 use super::days::Compare;
 use super::{Address, Filter, MAX_LENGTH, MAX_TERMS, MAX_VALUES, Scope, Span, Term, Test};
 use crate::problem::name_of;
-use crate::{Category, FieldCode, FieldError, LinkUrl, Miss, Names, Priority, Ref};
+use crate::{Category, FieldCode, FieldError, LinkUrl, Names, Priority, Ref, UnresolvedRef};
 
 pub const FIELDS: &[&str] = &[
     "key",
@@ -146,7 +146,7 @@ fn meaning(word: &Word, scope: &Scope<'_>) -> Result<Test, FieldError> {
     let names = scope.names;
     let issue = |value: &str| {
         let handle = Ref::from(value);
-        known((scope.issue)(&handle).ok_or_else(|| Miss::issue(&handle)))
+        known((scope.issue)(&handle).ok_or_else(|| UnresolvedRef::issue(&handle)))
     };
     let user = |value: &str| known(names.user(&value.into()).map(|user| user.id));
     let team = |value: &str| known(names.team(&value.into()).map(|team| team.id));
@@ -220,8 +220,8 @@ fn planned(field: &str, word: &Word, names: &Names) -> Result<Test, FieldError> 
     })
 }
 
-fn known<T>(found: Result<T, Miss>) -> Result<T, FieldError> {
-    found.map_err(|miss| miss.in_field(FILTER))
+fn known<T>(found: Result<T, UnresolvedRef>) -> Result<T, FieldError> {
+    found.map_err(|unresolved| unresolved.in_field(FILTER))
 }
 
 fn each<T>(

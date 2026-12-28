@@ -240,7 +240,7 @@ A single filter syntax is shared by `?filter=`, the CLI, and the web UI. Space-s
 
 Every workspace write appends one ordered log row per modified object in the same transaction. Batches add one row per object, and cascades (deleting a status or label) add a row for each affected issue. Renaming a status, label, project, milestone, or team logs only that object, as does moving an issue between teams; clients caching handle-based responses must propagate renames locally.
 
-Sequence numbers (`seq`) increase monotonically per workspace in commit order and are never reused. Gaps are normal (from rollbacks or per-member `own_seq` writes) and do not indicate lost rows.
+Sequence numbers (`seq`) increase monotonically per workspace in commit order and are never reused. Gaps are normal (from rollbacks or per-member `private_seq` writes) and do not indicate lost rows.
 
 Start tailing from a list `head` or response `Topos-Seq` via `GET /changes?after=N` (oldest first; `0` starts from the beginning; `after > head` returns `422`):
 

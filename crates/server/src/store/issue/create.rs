@@ -11,7 +11,7 @@ use super::relation::Edge;
 use super::tell::tell;
 use super::{Named, columns, give_numbers, load, resolve_all, rewrite, scope, set_labels};
 use crate::store::tx::WriteTx;
-use crate::store::{Error, names, project};
+use crate::store::{Error, description, names, project};
 
 const ENTRY: &str = "ref:";
 
@@ -270,6 +270,14 @@ async fn write(tx: &mut WriteTx, names: &Names, rows: &[IssueRow]) -> Result<Vec
     );
     let insert = sqlx::query(AssertSqlSafe(sql)).bind(Json(rows));
     insert.execute(&mut *tx.db).await?;
+    let described = rows.iter().filter(|row| row.description.is_some());
+    let described = described.map(|row| description::Written {
+        object: row.id.0,
+        replaced: 0,
+        version: row.description_version,
+        text: row.description.as_deref(),
+    });
+    description::write(tx, description::Of::Issues, &described.collect::<Vec<_>>()).await?;
     set_labels(tx, rows.iter()).await?;
     relate(tx, names, rows).await?;
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();

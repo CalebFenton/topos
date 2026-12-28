@@ -132,8 +132,8 @@ pub struct IssueRow {
     pub due_date: Option<Date>,
     pub estimate: Option<i32>,
     pub rank: i64,
-    pub created_by: Option<UserId>,
-    pub created_by_agent: bool,
+    pub created_by_user_id: Option<UserId>,
+    pub created_by_is_agent: bool,
     pub created_by_client: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -167,7 +167,7 @@ pub struct IssueRow {
 #[cfg_attr(
     feature = "sqlx",
     derive(sqlx::Type),
-    sqlx(type_name = "priority", rename_all = "lowercase")
+    sqlx(type_name = "text", rename_all = "lowercase")
 )]
 pub enum Priority {
     Urgent,

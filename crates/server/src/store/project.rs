@@ -2,9 +2,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use jiff_sqlx::ToSqlx;
 use topos_api::{
-    Actor, Category, DescriptionVersion, Field, FieldCode, FieldError, IssueId, IssueRow, Miss,
-    Misses, Name, Names, NewProject, ObjectKind, Page, Problem, Progress, Project, ProjectId,
-    ProjectPatch, ProjectStatus, Reason, Ref, Rewrite,
+    Actor, Category, DescriptionVersion, Field, FieldCode, FieldError, IssueId, IssueRow, Name,
+    Names, NewProject, ObjectKind, Page, Problem, Progress, Project, ProjectId, ProjectPatch,
+    ProjectStatus, Reason, Ref, Rewrite, UnresolvedRef, UnresolvedRefs,
 };
 use uuid::Uuid;
 
@@ -35,7 +35,7 @@ pub async fn list(tx: &mut Tx) -> Result<Page<Project>, Error> {
 
 pub async fn get(tx: &mut Tx, project: &Ref) -> Result<Project, Error> {
     let names = names::load(tx).await?;
-    let project = names.project(project).map_err(Miss::in_path)?;
+    let project = names.project(project).map_err(UnresolvedRef::in_path)?;
     filled(tx, project).await
 }
 
@@ -108,14 +108,16 @@ fn id_of(names: &Names, username: Option<&str>) -> Option<Uuid> {
 async fn insert(tx: &mut WriteTx, names: &Names, project: &Project) -> Result<(), Error> {
     sqlx::query!(
         "insert into projects (id, name, status, lead_id, start_date, target_date,
-                               description_version, user_id, agent, client, created_at, updated_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                               description, description_version, created_by_user_id,
+                               created_by_is_agent, created_by_client, created_at, updated_at)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
         project.id.0,
         project.name,
         project.status as _,
         id_of(names, project.lead.as_deref()),
         project.start_date.map(ToSqlx::to_sqlx) as _,
         project.target_date.map(ToSqlx::to_sqlx) as _,
+        project.description,
         project.description_version,
         id_of(names, project.created_by.user.as_deref()),
         project.created_by.agent,
@@ -126,7 +128,7 @@ async fn insert(tx: &mut WriteTx, names: &Names, project: &Project) -> Result<()
     .execute(&mut *tx.db)
     .await?;
     save_teams(tx, project).await?;
-    save_text(tx, project).await?;
+    keep_text(tx, project, 0).await?;
     tx.record(Scope::default(), None, Some(project));
     Ok(())
 }
@@ -137,7 +139,7 @@ pub async fn update(
     patch: ProjectPatch,
 ) -> Result<Project, Error> {
     let names = names::load(tx).await?;
-    let before = names.project(project).map_err(Miss::in_path)?;
+    let before = names.project(project).map_err(UnresolvedRef::in_path)?;
     let before = filled(tx, before).await?;
     patch.expect.check(&before)?;
     let mut after = edited(&names, &before, patch)?;
@@ -157,15 +159,15 @@ pub async fn update(
         save_teams(tx, &after).await?;
     }
     if after.description_version != before.description_version {
-        let (id, present) = (after.id.0, before.description_version);
-        if description::is_step(tx, id, present, after.description.as_deref()).await? {
-            sqlx::query("delete from description_versions where project_id = $1 and version = $2")
-                .bind(id)
-                .bind(present)
-                .execute(&mut *tx.db)
-                .await?;
-        }
-        save_text(tx, &after).await?;
+        sqlx::query!(
+            "update projects set description = $2, description_version = $3 where id = $1",
+            after.id.0,
+            after.description,
+            after.description_version,
+        )
+        .execute(&mut *tx.db)
+        .await?;
+        keep_text(tx, &after, before.description_version).await?;
     }
     tx.record(Scope::default(), Some(&before), Some(&after));
     Ok(after)
@@ -173,7 +175,7 @@ pub async fn update(
 
 pub async fn delete(tx: &mut WriteTx, project: &Ref) -> Result<(), Error> {
     let names = names::load(tx).await?;
-    let project = names.project(project).map_err(Miss::in_path)?;
+    let project = names.project(project).map_err(UnresolvedRef::in_path)?;
     vacate(tx, &names, project, None, "").await?;
     favorite::remove_all(tx, &[project.id.0]).await?;
     sqlx::query!("delete from projects where id = $1", project.id.0)
@@ -188,7 +190,7 @@ pub async fn delete(tx: &mut WriteTx, project: &Ref) -> Result<(), Error> {
 
 pub async fn versions(tx: &mut Tx, project: &Ref) -> Result<Page<DescriptionVersion>, Error> {
     let names = names::load(tx).await?;
-    let project = names.project(project).map_err(Miss::in_path)?;
+    let project = names.project(project).map_err(UnresolvedRef::in_path)?;
     let found = description::before(tx, project.id.0, project.description_version).await?;
     Ok(whole(tx, found))
 }
@@ -200,7 +202,7 @@ pub async fn version(
     version: &Ref,
 ) -> Result<DescriptionVersion, Error> {
     let names = names::load(tx).await?;
-    let id = names.project(project).map_err(Miss::in_path)?.id;
+    let id = names.project(project).map_err(UnresolvedRef::in_path)?.id;
     let versions = description::before(tx, id.0, i32::MAX).await?;
     Ok(description::pick(versions, project, version)?)
 }
@@ -251,10 +253,13 @@ fn edited(names: &Names, before: &Project, patch: ProjectPatch) -> Result<Projec
         expect: _,
     } = patch;
     let mut after = before.clone();
-    let mut misses = Misses::default();
+    let mut unresolved = UnresolvedRefs::default();
     if let Some(teams) = teams.0 {
         let key = |team: &Ref| names.team(team).map(|team| team.key.clone());
-        let keys: BTreeSet<_> = misses.check_all("teams", &teams, key).into_iter().collect();
+        let keys: BTreeSet<_> = unresolved
+            .check_all("teams", &teams, key)
+            .into_iter()
+            .collect();
         after.teams = keys.into_iter().collect();
         if teams.is_empty() {
             let message = "A project has at least one team.";
@@ -264,13 +269,13 @@ fn edited(names: &Names, before: &Project, patch: ProjectPatch) -> Result<Projec
     }
     match &lead.0 {
         Some(Some(user)) => {
-            let found = misses.check("lead", names.active_user(user));
+            let found = unresolved.check("lead", names.active_user(user));
             after.lead = found.map(|user| user.username.clone());
         }
         Some(None) => after.lead = None,
         None => {}
     }
-    misses.done()?;
+    unresolved.done()?;
     after.name = name.0.map_or(after.name, Name::into_inner);
     after.status = status.or(after.status);
     after.start_date = start_date.or(after.start_date);
@@ -329,10 +334,11 @@ async fn vacate(
     Err(conflict.with("count", count).into())
 }
 
+/// Leaves out the description, which a project of `Names` does not have.
 async fn save(tx: &mut Tx, names: &Names, project: &Project) -> Result<(), Error> {
     sqlx::query!(
         "update projects set name = $2, status = $3, lead_id = $4, start_date = $5,
-           target_date = $6, description_version = $7, updated_at = $8
+           target_date = $6, updated_at = $7
          where id = $1",
         project.id.0,
         project.name,
@@ -340,7 +346,6 @@ async fn save(tx: &mut Tx, names: &Names, project: &Project) -> Result<(), Error
         id_of(names, project.lead.as_deref()),
         project.start_date.map(ToSqlx::to_sqlx) as _,
         project.target_date.map(ToSqlx::to_sqlx) as _,
-        project.description_version,
         project.updated_at.to_sqlx() as _,
     )
     .execute(&mut *tx.db)
@@ -363,18 +368,14 @@ async fn save_teams(tx: &mut Tx, project: &Project) -> Result<(), Error> {
     Ok(())
 }
 
-/// Stores the current description in `description_versions` rather than
-/// `projects` so `names::load` stays small.
-async fn save_text(tx: &mut Tx, project: &Project) -> Result<(), Error> {
-    sqlx::query!(
-        "insert into description_versions (project_id, version, description) values ($1, $2, $3)",
-        project.id.0,
-        project.description_version,
-        project.description,
-    )
-    .execute(&mut *tx.db)
-    .await?;
-    Ok(())
+async fn keep_text(tx: &mut WriteTx, project: &Project, replaced: i32) -> Result<(), Error> {
+    let written = description::Written {
+        object: project.id.0,
+        replaced,
+        version: project.description_version,
+        text: project.description.as_deref(),
+    };
+    description::write(tx, description::Of::Projects, &[written]).await
 }
 
 async fn filled(tx: &mut Tx, project: &Project) -> Result<Project, Error> {
@@ -387,9 +388,7 @@ async fn filled(tx: &mut Tx, project: &Project) -> Result<Project, Error> {
 async fn fill(tx: &mut Tx, projects: &mut [Project]) -> Result<(), Error> {
     let ids: Vec<_> = projects.iter().map(|project| project.id.0).collect();
     let texts = sqlx::query!(
-        r#"select p.id as "id: ProjectId", v.description from projects p
-           join description_versions v on v.object = p.id and v.version = p.description_version
-           where p.id = any($1)"#,
+        r#"select id as "id: ProjectId", description from projects where id = any($1)"#,
         &ids,
     )
     .fetch_all(&mut *tx.db)

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with written as (\n           select * from unnest($1::uuid[], $2::int4[], $3::int4[], $4::text[])\n             as w(object_id, replaced, version, description)\n         ), step as (\n           delete from description_versions v using written w\n           where v.object_id = w.object_id and v.version = w.replaced and v.version > 1\n             and not $6 and not v.created_by_is_agent and v.created_by_user_id = $5\n             and v.created_by_client = $7 and v.created_at > $9\n             and not exists (\n               select from description_versions earlier\n               where earlier.object_id = v.object_id and earlier.version < v.version\n                 and earlier.description = w.description)\n         )\n         insert into description_versions (issue_id, project_id, version, description,\n           created_by_user_id, created_by_is_agent, created_by_client, created_at)\n         select case when not $10 then object_id end, case when $10 then object_id end,\n                version, description, $5, $6, $7, $8\n         from written where description is not null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Int4Array",
+        "Int4Array",
+        "TextArray",
+        "Uuid",
+        "Bool",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3f58c511add84224bd3df5ef117dfa7f9dffe7427d08927a3faa4485e5dbde7e"
+}

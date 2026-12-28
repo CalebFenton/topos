@@ -1,8 +1,7 @@
 use jiff_sqlx::ToSqlx;
-use sqlx::types::Json;
 use topos_api::{
-    IssueId, Milestone, MilestoneId, MilestonePatch, Miss, Name, Names, NewMilestone, ObjectKind,
-    Page, Problem, Project, ProjectId, Ref,
+    IssueId, Milestone, MilestoneId, MilestonePatch, Name, Names, NewMilestone, ObjectKind, Page,
+    Problem, Project, ProjectId, Ref, UnresolvedRef,
 };
 use uuid::Uuid;
 
@@ -26,7 +25,7 @@ impl Logged for Milestone {
 
 pub async fn list(tx: &mut Tx, project: &Ref) -> Result<Page<Milestone>, Error> {
     let names = names::load(tx).await?;
-    let project = names.project(project).map_err(Miss::in_path)?;
+    let project = names.project(project).map_err(UnresolvedRef::in_path)?;
     Ok(whole(tx, project.milestones.clone()))
 }
 
@@ -42,7 +41,7 @@ pub async fn create(
         position,
     } = new;
     let names = names::load(tx).await?;
-    let project = names.project(project).map_err(Miss::in_path)?;
+    let project = names.project(project).map_err(UnresolvedRef::in_path)?;
     let mut others = project.milestones.clone();
     let place = position.0.map_or(others.len(), |p| place(p, others.len()));
     let milestone = Milestone {
@@ -53,29 +52,25 @@ pub async fn create(
         position: index(place),
     };
     refuse_taken(&others, &milestone)?;
-    insert(tx, project.id, std::slice::from_ref(&milestone)).await?;
+    insert(tx, project.id, &milestone).await?;
     others.insert(place, milestone.clone());
     save(tx, project, others).await?;
     Ok(milestone)
 }
 
-pub(super) async fn insert(
-    tx: &mut WriteTx,
-    project: ProjectId,
-    milestones: &[Milestone],
-) -> Result<(), Error> {
+async fn insert(tx: &mut WriteTx, project: ProjectId, new: &Milestone) -> Result<(), Error> {
     sqlx::query!(
         "insert into milestones (id, project_id, name, target_date, position)
-         select id, $1, name, target_date, position
-         from jsonb_populate_recordset(null::milestones, $2)",
+         values ($1, $2, $3, $4, $5)",
+        new.id.0,
         project.0,
-        Json(milestones) as _,
+        new.name,
+        new.target_date.map(ToSqlx::to_sqlx) as _,
+        new.position,
     )
     .execute(&mut *tx.db)
     .await?;
-    for milestone in milestones {
-        tx.record(Scope::default(), None, Some(milestone));
-    }
+    tx.record(Scope::default(), None, Some(new));
     Ok(())
 }
 
@@ -157,9 +152,9 @@ fn named<'a>(
     project: &Ref,
     milestone: &Ref,
 ) -> Result<(&'a Project, &'a Milestone), Problem> {
-    let project = names.project(project).map_err(Miss::in_path)?;
+    let project = names.project(project).map_err(UnresolvedRef::in_path)?;
     let milestone = names
         .milestone(Some(project.id), milestone)
-        .map_err(Miss::in_path)?;
+        .map_err(UnresolvedRef::in_path)?;
     Ok((project, milestone))
 }

@@ -122,11 +122,11 @@ pub async fn list(tx: &mut Tx, query: &ChangesQuery) -> Result<Changes, Error> {
     if query.after > head {
         return Err(not_yet(head).into());
     }
-    let mut misses = topos_api::Misses::default();
+    let mut unresolved = topos_api::UnresolvedRefs::default();
     let issue_id = match &query.issue {
         Some(issue) => {
             let found = issue::resolve(tx, issue).await?;
-            misses.check("issue", found).map(Some)
+            unresolved.check("issue", found).map(Some)
         }
         None => Some(None),
     };
@@ -134,29 +134,26 @@ pub async fn list(tx: &mut Tx, query: &ChangesQuery) -> Result<Changes, Error> {
         Some(team) => {
             let names = names::load(tx).await?;
             let found = names.team(team).map(|team| team.id);
-            misses.check("team", found).map(Some)
+            unresolved.check("team", found).map(Some)
         }
         None => Some(None),
     };
     let (Some(issue_id), Some(team_id)) = (issue_id, team_id) else {
-        return Err(misses.into_problem().into());
+        return Err(unresolved.into_problem().into());
     };
     let limit = limit(query.limit);
     let rows = sqlx::query!(
-        r#"select c.seq, c.at, m.username as "username?", c.agent, c.client,
+        r#"select c.seq, c.created_at, m.username as "username?", c.actor_is_agent, c.actor_client,
                   c.op as "op: Op", c.object as "object: ObjectKind", c.object_id, c.handle,
                   o.key as "team?", t.key || '-' || i.number as issue, c.changed
            from changes c
-           left join members m on m.id = c.user_id
+           left join members m on m.id = c.actor_user_id
            left join teams o on o.id = c.team_id
            left join issues i on i.id = c.issue_id
            left join teams t on t.id = i.team_id
            where c.seq > $1
              and ($2::uuid is null or c.issue_id = $2 or c.op = 'reset')
-             -- An issue that left the team is a change of both teams.
-             and ($3::uuid is null or c.team_id = $3 or c.op = 'reset' or exists (
-               select from team_keys k
-               where k.team_id = $3 and k.key = c.changed #>> '{team,from}'))
+             and ($3::uuid is null or c.team_id = $3 or c.previous_team_id = $3 or c.op = 'reset')
            order by c.seq limit $4"#,
         query.after,
         issue_id as _,
@@ -169,11 +166,11 @@ pub async fn list(tx: &mut Tx, query: &ChangesQuery) -> Result<Changes, Error> {
         .into_iter()
         .map(|row| Change {
             seq: row.seq,
-            at: row.at.to_jiff(),
+            at: row.created_at.to_jiff(),
             actor: Actor {
                 user: row.username,
-                agent: row.agent,
-                client: row.client,
+                agent: row.actor_is_agent,
+                client: row.actor_client,
             },
             op: row.op,
             object: row.object,

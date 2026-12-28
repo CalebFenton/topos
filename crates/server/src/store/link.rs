@@ -1,7 +1,7 @@
 use jiff_sqlx::ToSqlx as _;
 use topos_api::{
-    Actor, DeleteLink, IssueId, Link, LinkId, Miss, ObjectKind, Page, PullRequestState, PutLink,
-    Ref, TeamId, Title,
+    Actor, DeleteLink, IssueId, Link, LinkId, ObjectKind, Page, PullRequestState, PutLink, Ref,
+    TeamId, Title, UnresolvedRef,
 };
 use uuid::Uuid;
 
@@ -23,7 +23,9 @@ impl Logged for Link {
 }
 
 pub async fn list(tx: &mut Tx, issue: &Ref) -> Result<Page<Link>, Error> {
-    let id = issue::resolve(tx, issue).await?.map_err(Miss::in_path)?;
+    let id = issue::resolve(tx, issue)
+        .await?
+        .map_err(UnresolvedRef::in_path)?;
     let links = of_issue(tx, id).await?;
     Ok(whole(tx, links))
 }
@@ -44,13 +46,13 @@ pub(super) async fn load(
         r#"select l.id as "id: LinkId", t.key || '-' || i.number as "issue!", l.url,
                   coalesce(l.title, p.title) as title,
                   p.state as "pull_request?: PullRequestState",
-                  l.created_at, m.username as "user?", l.created_by_agent, l.created_by_client,
+                  l.created_at, m.username as "user?", l.created_by_is_agent, l.created_by_client,
                   i.id as "issue_id: IssueId", i.team_id as "team_id: TeamId"
            from links l
            -- First the link, then its issue: see `load` in issue.rs.
            cross join lateral (select * from issues where id = l.issue_id offset 0) i
            join teams t on t.id = i.team_id
-           left join members m on m.id = l.created_by
+           left join members m on m.id = l.created_by_user_id
            left join pull_requests p on p.url = l.url
            where l.issue_id = any($1) and ($2::text is null or l.url = $2)
            order by l.created_at, l.id"#,
@@ -62,6 +64,7 @@ pub(super) async fn load(
     let shown = links.into_iter().map(|link| {
         let scope = Scope {
             team: Some(link.team_id),
+            previous_team: None,
             issue: Some(link.issue_id),
         };
         let link = Link {
@@ -72,7 +75,7 @@ pub(super) async fn load(
             pull_request: link.pull_request,
             created_by: Actor {
                 user: link.user,
-                agent: link.created_by_agent,
+                agent: link.created_by_is_agent,
                 client: link.created_by_client,
             },
             created_at: link.created_at.to_jiff(),
@@ -90,7 +93,7 @@ pub async fn put(tx: &mut WriteTx, issue: &Ref, link: PutLink) -> Result<Link, E
     let caller = &tx.caller;
     sqlx::query!(
         "insert into links (id, issue_id, url, site, title,
-                            created_by, created_by_agent, created_by_client, created_at)
+                            created_by_user_id, created_by_is_agent, created_by_client, created_at)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          on conflict (workspace_id, issue_id, url) do update
            set title = case when $10 then excluded.title else links.title end",
@@ -142,7 +145,9 @@ pub(super) async fn move_all(tx: &mut WriteTx, from: IssueId, to: IssueId) -> Re
     .execute(&mut *tx.db)
     .await?;
     sqlx::query!(
-        "update pull_requests set named = array_replace(named, $1, $2) where $1 = any(named)",
+        "with moved as (delete from pull_request_issues where issue_id = $1 returning pull_request_id)
+         insert into pull_request_issues (pull_request_id, issue_id)
+         select pull_request_id, $2 from moved on conflict do nothing",
         from.0,
         to.0,
     )
@@ -158,8 +163,9 @@ pub(super) async fn move_all(tx: &mut WriteTx, from: IssueId, to: IssueId) -> Re
     Ok(())
 }
 
-pub(super) async fn erase_all(tx: &mut WriteTx, issue: IssueId) -> Result<(), Error> {
-    for (scope, link) in load(tx, &[issue.0], None).await? {
+pub(super) async fn erase_all(tx: &mut WriteTx, issues: &[IssueId]) -> Result<(), Error> {
+    let issues: Vec<_> = issues.iter().map(|issue| issue.0).collect();
+    for (scope, link) in load(tx, &issues, None).await? {
         tx.record_erased(scope, &link);
     }
     Ok(())

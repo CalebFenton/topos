@@ -1,6 +1,6 @@
 use topos_api::{
-    Filter, GroupBy, Layout, Miss, Name, Names, NewView, ObjectKind, Page, Ref, View, ViewId,
-    ViewPatch,
+    Filter, GroupBy, Layout, Name, Names, NewView, ObjectKind, Page, Ref, UnresolvedRef, View,
+    ViewId, ViewPatch,
 };
 use uuid::Uuid;
 
@@ -81,7 +81,7 @@ pub async fn update(tx: &mut WriteTx, view: &Ref, patch: ViewPatch) -> Result<Vi
         expect,
     } = patch;
     let names = names::load(tx).await?;
-    let before = names.view(view).map_err(Miss::in_path)?;
+    let before = names.view(view).map_err(UnresolvedRef::in_path)?;
     expect.check(before)?;
     let after = View {
         id: before.id,
@@ -114,7 +114,7 @@ pub async fn update(tx: &mut WriteTx, view: &Ref, patch: ViewPatch) -> Result<Vi
 
 pub async fn delete(tx: &mut WriteTx, view: &Ref) -> Result<(), Error> {
     let names = names::load(tx).await?;
-    let view = names.view(view).map_err(Miss::in_path)?;
+    let view = names.view(view).map_err(UnresolvedRef::in_path)?;
     favorite::remove_all(tx, &[view.id.0]).await?;
     sqlx::query!("delete from views where id = $1", view.id.0)
         .execute(&mut *tx.db)

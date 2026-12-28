@@ -14,7 +14,7 @@ const LIFE: SignedDuration = SignedDuration::from_hours(14 * 24);
 pub async fn list(tx: &mut Tx) -> Result<Page<Invitation>, Error> {
     let rows = sqlx::query!(
         r#"select i.email, i.role as "role: Role", m.username, i.created_at, i.expires_at
-           from invitations i join members m on m.id = i.invited_by
+           from invitations i join members m on m.id = i.invited_by_user_id
            where i.expires_at > now() order by i.email"#
     )
     .fetch_all(&mut *tx.db)
@@ -62,10 +62,10 @@ pub async fn create(
         "with expired as (
            delete from invitations where expires_at <= $4 and email <> all ($1)
          )
-         insert into invitations (email, role, invited_by, created_at, expires_at)
+         insert into invitations (email, role, invited_by_user_id, created_at, expires_at)
          select email, $2, $3, $4, $5 from unnest($1::text[]) email
          on conflict (workspace_id, email) do update
-           set role = excluded.role, invited_by = excluded.invited_by,
+           set role = excluded.role, invited_by_user_id = excluded.invited_by_user_id,
                created_at = excluded.created_at, expires_at = excluded.expires_at",
         &emails,
         role as _,

@@ -40,13 +40,13 @@ pub struct Names {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Miss {
+pub struct UnresolvedRef {
     message: String,
     candidates: Vec<String>,
 }
 
 impl Names {
-    pub fn team(&self, team: &Ref) -> Result<&Team, Miss> {
+    pub fn team(&self, team: &Ref) -> Result<&Team, UnresolvedRef> {
         let mut now = self.teams.iter();
         let mut before = self.team_keys.iter();
         now.find(|found| team.names(found.id.0, &found.key))
@@ -56,15 +56,15 @@ impl Names {
             })
             .ok_or_else(|| {
                 let keys = self.teams.iter().map(|found| found.key.as_str());
-                Miss::new("team", team, keys)
+                UnresolvedRef::new("team", team, keys)
             })
     }
 
-    pub fn status<'a>(&self, team: &'a Team, status: &Ref) -> Result<&'a Status, Miss> {
+    pub fn status<'a>(&self, team: &'a Team, status: &Ref) -> Result<&'a Status, UnresolvedRef> {
         let mut statuses = team.statuses.iter();
         statuses
             .find(|found| status.names(found.id.0, &found.name))
-            .ok_or_else(|| Miss {
+            .ok_or_else(|| UnresolvedRef {
                 message: format!("Team {} has no status \"{status}\".", team.key),
                 candidates: nearest(
                     status.as_str(),
@@ -74,7 +74,7 @@ impl Names {
     }
 
     /// All statuses matching `status` across every team.
-    pub fn statuses(&self, status: &Ref) -> Result<Vec<StatusId>, Miss> {
+    pub fn statuses(&self, status: &Ref) -> Result<Vec<StatusId>, UnresolvedRef> {
         let all = || self.teams.iter().flat_map(|team| &team.statuses);
         let found: Vec<_> = all()
             .filter(|found| status.names(found.id.0, &found.name))
@@ -82,38 +82,38 @@ impl Names {
             .collect();
         if found.is_empty() {
             let names = all().map(|found| found.name.as_str());
-            return Err(Miss::new("status", status, names));
+            return Err(UnresolvedRef::new("status", status, names));
         }
         Ok(found)
     }
 
-    pub fn label(&self, label: &Ref) -> Result<&Label, Miss> {
+    pub fn label(&self, label: &Ref) -> Result<&Label, UnresolvedRef> {
         let mut labels = self.labels.iter();
         labels
             .find(|found| label.names(found.id.0, &found.name))
             .ok_or_else(|| {
                 let names = self.labels.iter().map(|found| found.name.as_str());
-                Miss::new("label", label, names)
+                UnresolvedRef::new("label", label, names)
             })
     }
 
-    pub fn view(&self, view: &Ref) -> Result<&View, Miss> {
+    pub fn view(&self, view: &Ref) -> Result<&View, UnresolvedRef> {
         let mut views = self.views.iter();
         views
             .find(|found| view.names(found.id.0, &found.name))
             .ok_or_else(|| {
                 let names = self.views.iter().map(|found| found.name.as_str());
-                Miss::new("view", view, names)
+                UnresolvedRef::new("view", view, names)
             })
     }
 
-    pub fn project(&self, project: &Ref) -> Result<&Project, Miss> {
+    pub fn project(&self, project: &Ref) -> Result<&Project, UnresolvedRef> {
         let mut projects = self.projects.iter();
         projects
             .find(|found| project.names(found.id.0, &found.name))
             .ok_or_else(|| {
                 let names = self.projects.iter().map(|found| found.name.as_str());
-                Miss::new("project", project, names)
+                UnresolvedRef::new("project", project, names)
             })
     }
 
@@ -121,9 +121,9 @@ impl Names {
         &self,
         project: Option<ProjectId>,
         milestone: &Ref,
-    ) -> Result<&Milestone, Miss> {
+    ) -> Result<&Milestone, UnresolvedRef> {
         let Some(project) = project.and_then(|id| self.project_of(id)) else {
-            return Err(Miss {
+            return Err(UnresolvedRef {
                 message: "An issue without a project has no milestone. Name its `project` too."
                     .to_owned(),
                 candidates: Vec::new(),
@@ -132,7 +132,7 @@ impl Names {
         let mut milestones = project.milestones.iter();
         milestones
             .find(|found| milestone.names(found.id.0, &found.name))
-            .ok_or_else(|| Miss {
+            .ok_or_else(|| UnresolvedRef {
                 message: format!(
                     "Project \"{}\" has no milestone \"{milestone}\".",
                     project.name
@@ -145,7 +145,7 @@ impl Names {
     }
 
     /// All milestones matching `milestone` across every project.
-    pub fn milestones(&self, milestone: &Ref) -> Result<Vec<MilestoneId>, Miss> {
+    pub fn milestones(&self, milestone: &Ref) -> Result<Vec<MilestoneId>, UnresolvedRef> {
         let all = || self.projects.iter().flat_map(|project| &project.milestones);
         let found: Vec<_> = all()
             .filter(|found| milestone.names(found.id.0, &found.name))
@@ -153,7 +153,7 @@ impl Names {
             .collect();
         if found.is_empty() {
             let names = all().map(|found| found.name.as_str());
-            return Err(Miss::new("milestone", milestone, names));
+            return Err(UnresolvedRef::new("milestone", milestone, names));
         }
         Ok(found)
     }
@@ -168,7 +168,7 @@ impl Names {
         cycles.find(|cycle| cycle.state != CycleState::Completed)
     }
 
-    pub fn cycle(&self, team: &Team, cycle: &Ref) -> Result<&Cycle, Miss> {
+    pub fn cycle(&self, team: &Team, cycle: &Ref) -> Result<&Cycle, UnresolvedRef> {
         let mut cycles = self.cycles_of(team);
         cycles
             .find(|found| self.is_cycle(cycle, found))
@@ -179,7 +179,7 @@ impl Names {
     }
 
     /// Resolves a cycle for issue assignment, rejecting completed cycles.
-    pub fn cycle_to_fill(&self, team: &Team, cycle: &Ref) -> Result<&Cycle, Miss> {
+    pub fn cycle_to_fill(&self, team: &Team, cycle: &Ref) -> Result<&Cycle, UnresolvedRef> {
         let found = self.cycle(team, cycle)?;
         if found.state == CycleState::Completed {
             let Cycle { team, number, .. } = found;
@@ -190,14 +190,14 @@ impl Names {
     }
 
     /// Matching cycles across every team. `active` and `next` return empty instead of erroring when none exist.
-    pub fn cycles(&self, cycle: &Ref) -> Result<Vec<CycleId>, Miss> {
+    pub fn cycles(&self, cycle: &Ref) -> Result<Vec<CycleId>, UnresolvedRef> {
         let found = self.cycles.iter().filter(|one| self.is_cycle(cycle, one));
         let found: Vec<_> = found.map(|cycle| cycle.id).collect();
         let word = cycle.as_str().to_lowercase();
         if found.is_empty() && !matches!(word.as_str(), "active" | "next") {
             let message = format!("No team has a cycle \"{cycle}\".");
             let candidates = vec!["active".to_owned(), "next".to_owned()];
-            return Err(Miss {
+            return Err(UnresolvedRef {
                 message,
                 candidates,
             });
@@ -218,27 +218,27 @@ impl Names {
         }
     }
 
-    fn no_cycle(&self, message: String, team: &str) -> Miss {
+    fn no_cycle(&self, message: String, team: &str) -> UnresolvedRef {
         let open = self
             .cycles
             .iter()
             .filter(|cycle| cycle.team == team && cycle.state != CycleState::Completed);
-        Miss {
+        UnresolvedRef {
             message,
             candidates: open.map(|cycle| cycle.number.to_string()).collect(),
         }
     }
 
     /// Resolves any member (including former members) by ID, email, or current/historical username.
-    pub fn user(&self, user: &Ref) -> Result<&User, Miss> {
+    pub fn user(&self, user: &Ref) -> Result<&User, UnresolvedRef> {
         self.find_user(user, |_| true)
     }
 
-    pub fn active_user(&self, user: &Ref) -> Result<&User, Miss> {
+    pub fn active_user(&self, user: &Ref) -> Result<&User, UnresolvedRef> {
         self.find_user(user, |found| found.active)
     }
 
-    fn find_user(&self, user: &Ref, allowed: fn(&User) -> bool) -> Result<&User, Miss> {
+    fn find_user(&self, user: &Ref, allowed: fn(&User) -> bool) -> Result<&User, UnresolvedRef> {
         let me = self.me.filter(|_| user.as_str().eq_ignore_ascii_case("me"));
         let mut users = self.users.iter().filter(|found| allowed(found));
         users
@@ -255,7 +255,7 @@ impl Names {
             })
             .ok_or_else(|| {
                 let names: Vec<_> = users.by_ref().map(|u| u.username.as_str()).collect();
-                Miss::new("active user", user, names.into_iter())
+                UnresolvedRef::new("active user", user, names.into_iter())
             })
     }
 
@@ -287,7 +287,7 @@ impl Names {
     }
 }
 
-impl Miss {
+impl UnresolvedRef {
     fn new<'a>(what: &str, given: &Ref, handles: impl Iterator<Item = &'a str>) -> Self {
         let mut handles: Vec<_> = handles.collect();
         handles.sort_unstable();
@@ -332,18 +332,20 @@ impl Miss {
 
 /// Accumulates reference-resolution errors across a request so one 422 reports all of them.
 #[derive(Debug, Default)]
-pub struct Misses(Vec<FieldError>);
+pub struct UnresolvedRefs(Vec<FieldError>);
 
-impl Misses {
-    pub fn check<T>(&mut self, field: &str, found: Result<T, Miss>) -> Option<T> {
-        found.map_err(|miss| self.0.push(miss.in_field(field))).ok()
+impl UnresolvedRefs {
+    pub fn check<T>(&mut self, field: &str, found: Result<T, UnresolvedRef>) -> Option<T> {
+        found
+            .map_err(|unresolved| self.0.push(unresolved.in_field(field)))
+            .ok()
     }
 
     pub fn check_all<T>(
         &mut self,
         field: &str,
         given: &[Ref],
-        find: impl Fn(&Ref) -> Result<T, Miss>,
+        find: impl Fn(&Ref) -> Result<T, UnresolvedRef>,
     ) -> Vec<T> {
         let places = given.iter().enumerate();
         places

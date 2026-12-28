@@ -59,12 +59,14 @@ impl Test {
             Self::Category(all) => all.contains(&(around.category)(issue.status_id)),
             Self::Priority(priorities) => priorities.contains(&issue.priority),
             Self::Assignee(users) => users.contains(&issue.assignee_id),
-            Self::Creator(users) => issue.created_by.is_some_and(|user| users.contains(&user)),
+            Self::Creator(users) => issue
+                .created_by_user_id
+                .is_some_and(|user| users.contains(&user)),
             Self::Label(labels) => labels.iter().any(|label| match label {
                 Some(label) => parts.label_ids.contains(label),
                 None => parts.label_ids.is_empty(),
             }),
-            Self::ByAgent(agent) => agent.contains(&issue.created_by_agent),
+            Self::ByAgent(agent) => agent.contains(&issue.created_by_is_agent),
             Self::Read(answers) => answers.contains(&issue.is_read()),
             Self::Parent(parents) => {
                 // Issues with a trashed parent match `parent:none`.

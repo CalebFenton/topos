@@ -8,7 +8,7 @@ impl Store {
     /// returned at the end.
     pub async fn prune(&self) -> Result<(), Error> {
         let mut pruned = Ok(());
-        for topos in self.every_workspace().await? {
+        for topos in self.list_workspaces().await? {
             if let Err(error) = self.prune_workspace(&topos).await {
                 tracing::error!(?error, workspace = %topos.workspace, "pruning a workspace");
                 pruned = Err(error);

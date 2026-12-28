@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into github_connections (secret, created_at) values ($1, $2)\n         on conflict (workspace_id) do update\n           set secret = excluded.secret, created_at = excluded.created_at, last_call_at = null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "00580d58e89b2dfd13474f081d13074aa9bdf5d3904719625f3db5cb5c4aa1c2"
+}

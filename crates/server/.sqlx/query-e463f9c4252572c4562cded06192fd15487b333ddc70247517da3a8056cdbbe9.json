@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with expired as (\n           delete from invitations where expires_at <= $4 and email <> all ($1)\n         )\n         insert into invitations (email, role, invited_by_user_id, created_at, expires_at)\n         select email, $2, $3, $4, $5 from unnest($1::text[]) email\n         on conflict (workspace_id, email) do update\n           set role = excluded.role, invited_by_user_id = excluded.invited_by_user_id,\n               created_at = excluded.created_at, expires_at = excluded.expires_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Text",
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e463f9c4252572c4562cded06192fd15487b333ddc70247517da3a8056cdbbe9"
+}

@@ -64,7 +64,7 @@ pub use issue::{
 };
 pub use label::{Color, Label, LabelPatch, NewLabel};
 pub use link::{DeleteLink, Link, LinkUrl, PullRequestState, PutLink};
-pub use names::{Miss, Misses, Names};
+pub use names::{Names, UnresolvedRef, UnresolvedRefs};
 pub use notification::{
     Followers, InboxState, Notification, NotificationReason, NotificationRow, NotificationsPatch,
     TrashedIssue,

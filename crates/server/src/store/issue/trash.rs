@@ -1,6 +1,6 @@
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx as _;
-use topos_api::{Issue, IssueId, IssueRow, Miss, Ref};
+use topos_api::{Issue, IssueId, IssueRow, Ref, UnresolvedRef};
 
 use super::{load, load_one, resolve, rewrite, scope};
 use crate::store::tx::WriteTx;
@@ -23,7 +23,7 @@ async fn set(
     issue: &Ref,
     trashed_at: impl Fn(Option<Timestamp>) -> Option<Timestamp>,
 ) -> Result<Issue, Error> {
-    let id = resolve(tx, issue).await?.map_err(Miss::in_path)?;
+    let id = resolve(tx, issue).await?.map_err(UnresolvedRef::in_path)?;
     let names = names::load(tx).await?;
     let (row, shown) = load_one(tx, &names, id).await?;
     let mut after = row.clone();
@@ -77,10 +77,10 @@ pub(in crate::store) async fn purge(tx: &mut WriteTx) -> Result<bool, Error> {
         // Return early in case more than `BATCH` children remain before deleting parents.
         return Ok(false);
     }
+    comment::erase_all(tx, &due).await?;
+    link::erase_all(tx, &due).await?;
     let mut related = Vec::new();
     for (row, issue) in load(tx, &names, &due).await? {
-        comment::erase_all(tx, row.id).await?;
-        link::erase_all(tx, row.id).await?;
         tx.record_erased(scope(&row), &issue);
         related.extend(row.parts.relations.iter().map(|(_, other)| *other));
     }
@@ -92,7 +92,8 @@ pub(in crate::store) async fn purge(tx: &mut WriteTx) -> Result<bool, Error> {
     favorite::remove_all(tx, &ids).await?;
     notification::remove_all(tx, &ids).await?;
     sqlx::query!(
-        "with blanked as (update changes set changed = '{}' where issue_id = any($1))
+        "with blanked as (update changes set changed = '{}', previous_team_id = null
+                          where issue_id = any($1))
          delete from issues where id = any($1)",
         &ids,
     )

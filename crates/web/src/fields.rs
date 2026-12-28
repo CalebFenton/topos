@@ -150,10 +150,10 @@ fn Times(row: IssueRow) -> Element {
     let workspace: Workspace = use_context();
     let replica = workspace.replica.read();
     let names = replica.names();
-    let creator = row.created_by.and_then(|id| names.user_of(id));
+    let creator = row.created_by_user_id.and_then(|id| names.user_of(id));
     let created_by = Actor {
         user: creator.map(|user| user.username.clone()),
-        agent: row.created_by_agent,
+        agent: row.created_by_is_agent,
         client: row.created_by_client.clone(),
     };
     let ended = row.times.completed_at.or(row.times.canceled_at);

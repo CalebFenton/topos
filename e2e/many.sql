@@ -25,12 +25,12 @@ insert into statuses (id, team_id, name, category, position, color, review)
          new.id, s.name, s.category, s.position, s.color, s.review
   from new, statuses s join teams t on t.id = s.team_id where t.key = 'ENG';
 
-insert into issues (id, team_id, number, title, status_id, priority, assignee_id, created_by,
-                    created_by_agent, created_by_client, created_at, updated_at)
+insert into issues (id, team_id, number, title, status_id, priority, assignee_id, created_by_user_id,
+                    created_by_is_agent, created_by_client, created_at, updated_at)
   select uuidv7(at - now()), t.id, 1000 + n,
          w.what || ' ' || d.does || ' ' || o.moment,
          s.id,
-         ('{urgent,high,high,medium,medium,medium,low,low,none,none}'::priority[])[1 + i.h / 17 % 10],
+         ('{urgent,high,high,medium,medium,medium,low,low,none,none}'::text[])[1 + i.h / 17 % 10],
          a.id, c.id, true, 'seed', at, at + interval '3 hours'
   from (select n, now() - (100000 - n) * interval '10 minutes' as at,
                abs(hashint4(n)) as h from generate_series(1, 100000) n) i

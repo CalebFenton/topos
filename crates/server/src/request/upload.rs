@@ -60,7 +60,7 @@ impl<Q: DeserializeOwned + Send> FromRequest<App> for Upload<Q> {
         } = operation.query(parts.uri.query().unwrap_or_default())?;
         let input = decode_query(query.clone())?;
         check_media_type(&parts.headers, "application/octet-stream")?;
-        let length = length(&parts.headers, app.disk.most.of_file)?;
+        let length = length(&parts.headers, app.disk.limits.per_file)?;
         let received = app.disk.receive(caller.workspace(), length, body);
         let (stored, hash) = received.await?;
         let write = Write {

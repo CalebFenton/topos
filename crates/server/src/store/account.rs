@@ -129,7 +129,7 @@ impl Store {
             Place,
             r#"select workspace_id as "workspace_id!: WorkspaceId", slug as "slug!", name as "name!",
                       role as "role!: Role", invited_by, expires_at
-               from workspaces_of($1)"#,
+               from list_user_workspaces($1)"#,
             session.user.0,
         );
         Ok(places.fetch_all(&self.pool).await?)

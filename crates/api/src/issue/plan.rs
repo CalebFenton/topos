@@ -1,5 +1,5 @@
 use super::IssueRow;
-use crate::{CycleState, Field, Misses, Names, Ref, Team};
+use crate::{CycleState, Field, Names, Ref, Team, UnresolvedRefs};
 
 pub(super) struct Plan {
     pub project: Field<Option<Ref>>,
@@ -13,12 +13,12 @@ impl Plan {
         row: &mut IssueRow,
         team: Option<&Team>,
         names: &Names,
-        misses: &mut Misses,
+        unresolved: &mut UnresolvedRefs,
     ) {
         let mut unknown = false;
         if let Some(project) = self.project.0 {
             let id = project.and_then(|project| {
-                let found = misses.check("project", names.project(&project));
+                let found = unresolved.check("project", names.project(&project));
                 unknown = found.is_none();
                 Some(found?.id)
             });
@@ -31,7 +31,7 @@ impl Plan {
         if let Some(milestone) = self.milestone.0.filter(|_| !unknown) {
             row.milestone_id = milestone.and_then(|milestone| {
                 let found = names.milestone(row.project_id, &milestone);
-                Some(misses.check("milestone", found)?.id)
+                Some(unresolved.check("milestone", found)?.id)
             });
         }
         if let (Some(team), Some(cycle)) = (team, self.cycle.0) {
@@ -41,7 +41,7 @@ impl Plan {
                     return Some(stays.id);
                 }
                 let found = names.cycle_to_fill(team, &cycle);
-                Some(misses.check("cycle", found)?.id)
+                Some(unresolved.check("cycle", found)?.id)
             });
         }
     }

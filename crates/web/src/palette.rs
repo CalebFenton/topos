@@ -264,7 +264,7 @@ fn is_on(command: Command, commands: &Commands, workspace: Workspace) -> bool {
         }),
         Command::MarkRead => {
             let row = commands.current().and_then(|issue| replica.issue(issue));
-            row.is_some_and(|row| row.is_read() && row.read.read_by == names.me)
+            row.is_some_and(|row| row.is_read() && row.read.read_by_user_id == names.me)
         }
         Command::Follow => {
             let me = names.me.and_then(|me| names.user_of(me));

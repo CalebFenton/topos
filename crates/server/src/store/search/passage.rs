@@ -21,7 +21,7 @@ struct Passage {
 
 /// A description or a comment whose present text has no vectors yet.
 #[derive(Debug)]
-pub struct Unread {
+pub struct UnembeddedText {
     /// The id of the issue or of the comment.
     source: Uuid,
     version: i32,
@@ -30,8 +30,8 @@ pub struct Unread {
     passages: Vec<Passage>,
 }
 
-impl Unread {
-    /// What the model reads, in the order in which `keep` takes its meanings.
+impl UnembeddedText {
+    /// What the model reads, in the order in which `keep_embeddings` takes its meanings.
     pub fn texts(&self) -> impl Iterator<Item = &str> {
         self.passages.iter().map(|passage| passage.text.as_str())
     }
@@ -84,39 +84,43 @@ pub fn head(title: &str, description: Option<&str>) -> String {
 }
 
 /// Texts with about `most` passages in all, and at least one text if there is any.
-pub async fn unread(tx: &mut Tx, most: u32) -> Result<Vec<Unread>, Error> {
+pub async fn unembedded(tx: &mut Tx, most: u32) -> Result<Vec<UnembeddedText>, Error> {
     let texts = sqlx::query!(
         "select p.source_id, p.version, i.title,
                 case when p.comment_id is null then i.description else c.body end as body
          from passages p
          join issues i on i.id = p.issue_id
          left join comments c on c.id = p.comment_id
-         where p.unread limit $1",
+         where p.needs_embedding limit $1",
         i64::from(most),
     )
     .fetch_all(&mut *tx.db)
     .await?;
     let mut room = most as usize;
-    let mut unread = Vec::new();
+    let mut unembedded = Vec::new();
     for text in texts {
         if room == 0 {
             break;
         }
         let passages = cut(&text.title, text.body.as_deref().unwrap_or_default());
         room = room.saturating_sub(passages.len());
-        unread.push(Unread {
+        unembedded.push(UnembeddedText {
             source: text.source_id,
             version: text.version,
             is_whole: true,
             passages,
         });
     }
-    Ok(unread)
+    Ok(unembedded)
 }
 
 /// Stores what the model made of `read`: one meaning for each of its `texts`. A text
-/// that changed meanwhile keeps what it had and stays unread.
-pub async fn keep(tx: &mut WriteTx, read: &[Unread], meanings: &[Meaning]) -> Result<(), Error> {
+/// that changed meanwhile keeps what it had and still needs an embedding.
+pub async fn keep_embeddings(
+    tx: &mut WriteTx,
+    read: &[UnembeddedText],
+    meanings: &[Meaning],
+) -> Result<(), Error> {
     let Some(Meaning { model, .. }) = meanings.first() else {
         return Ok(());
     };
@@ -136,17 +140,19 @@ pub async fn keep(tx: &mut WriteTx, read: &[Unread], meanings: &[Meaning]) -> Re
         "with made as (
            select head.issue_id, head.comment_id, made.*
            from unnest($1::uuid[], $2::int4[], $3::bool[], $4::int4[], $5::int4[], $6::text[])
-             as made(source_id, version, is_whole, part, at, vector)
+             as made(source_id, version, is_whole, part, start_offset, vector)
            join passages head on head.source_id = made.source_id and head.part = 0
              and head.version = made.version
          ), kept as (
-           insert into passages (issue_id, comment_id, part, at, version, made_from, model, bits)
-           select issue_id, comment_id, part, at, version, case when is_whole then version end, $7,
-                  binary_quantize(vector::halfvec(384))::bit(384)
+           insert into passages (issue_id, comment_id, part, start_offset, version,
+                                 embedded_version, model, bits)
+           select issue_id, comment_id, part, start_offset, version,
+                  case when is_whole then version end, $7, binary_quantize(vector::halfvec(384))::bit(384)
            from made
            on conflict (workspace_id, source_id, part) do update
-             set at = excluded.at, version = excluded.version, made_from = excluded.made_from,
-                 model = excluded.model, bits = excluded.bits
+             set start_offset = excluded.start_offset, version = excluded.version,
+                 embedded_version = excluded.embedded_version, model = excluded.model,
+                 bits = excluded.bits
          ), past_the_end as (
            delete from passages p
            using (select source_id, max(part) as last from made group by source_id) made
@@ -178,27 +184,27 @@ pub(super) async fn keep_head(
     let mut passages = cut(&new.title, new.description.as_deref().unwrap_or_default());
     let is_whole = passages.len() == 1;
     passages.truncate(1);
-    let head = Unread {
+    let head = UnembeddedText {
         source: new.id.0,
         version: 1,
         is_whole,
         passages,
     };
-    keep(tx, &[head], std::slice::from_ref(meaning)).await
+    keep_embeddings(tx, &[head], std::slice::from_ref(meaning)).await
 }
 
 impl Store {
-    /// Marks texts read by other models unread; call once at startup before `unread`.
-    pub async fn forget_other_models(&self, model: &str) -> Result<(), Error> {
-        let forget = sqlx::query!("select forget_passages_of_other_models($1)", model);
+    /// Has the texts that other models read embedded again; call once at startup before `unembedded`.
+    pub async fn invalidate_stale_model_embeddings(&self, model: &str) -> Result<(), Error> {
+        let forget = sqlx::query!("select invalidate_stale_model_embeddings($1)", model);
         forget.fetch_one(&self.pool).await?;
         Ok(())
     }
 
-    pub async fn workspaces_to_read(&self) -> Result<Vec<Caller>, Error> {
+    pub async fn workspaces_needing_embeddings(&self) -> Result<Vec<Caller>, Error> {
         let workspaces = sqlx::query!(
             r#"select id as "id!: topos_api::WorkspaceId", slug as "slug!"
-               from workspaces_with_unread_passages()"#
+               from workspaces_needing_embeddings()"#
         );
         let workspaces = workspaces.fetch_all(&self.pool).await?;
         Ok(workspaces

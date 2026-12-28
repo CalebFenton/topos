@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use topos_api::{Code, Problem};
 
 use crate::App;
-use crate::outer::Refusal;
+use crate::outer::{Refusal, request_id};
 use crate::request::{Reply, input, limited, text_header, too_many};
 
 /// `__Host-` restricts the cookie to HTTPS (or localhost) and this exact host.
@@ -75,12 +75,12 @@ impl<B: DeserializeOwned> FromRequest<App> for SignedIn<B> {
             }
             None => return Err(Problem::new(Code::Unauthenticated, "Sign in first.").into()),
         };
-        let session = app.store.session_holder(secret).await?;
+        let session = app.store.authenticate_session(secret).await?;
         limited(app, session.id())?;
         let input = input(&parts, body, app).await?;
         Ok(Self {
             input: input.value,
-            session,
+            session: session.in_request(request_id(&parts)),
             app: app.clone(),
             success: input.success,
         })

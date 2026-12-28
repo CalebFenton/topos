@@ -1,6 +1,6 @@
 use jiff::tz::TimeZone;
 use sqlx::{Postgres, QueryBuilder, Row as _};
-use topos_api::{Issue, IssueId, IssueQuery, Misses, Page, Sort};
+use topos_api::{Issue, IssueId, IssueQuery, Page, Sort, UnresolvedRefs};
 
 use super::{filter, load};
 use crate::store::page::Paged;
@@ -10,10 +10,10 @@ use crate::store::{Error, names};
 pub async fn list(tx: &mut Tx, query: &IssueQuery, zone: &TimeZone) -> Result<Page<Issue>, Error> {
     let text = query.filter.as_deref().unwrap_or_default();
     let names = names::load(tx).await?;
-    let mut misses = Misses::default();
+    let mut unresolved = UnresolvedRefs::default();
     let view = query.view.as_ref();
-    let view = view.and_then(|view| misses.check("view", names.view(view)));
-    misses.done()?;
+    let view = view.and_then(|view| unresolved.check("view", names.view(view)));
+    unresolved.done()?;
     let sort = view.map_or(Sort::default(), |view| view.sort);
     let sort = query.sort.unwrap_or(sort);
     let saved = view.map_or("", |view| view.filter.as_str());
@@ -71,7 +71,11 @@ impl Order {
             Sort::Created | Sort::CreatedDown => ("i.created_at", "timestamptz", false),
             Sort::Completed | Sort::CompletedDown => ("i.completed_at", "timestamptz", true),
             Sort::Due | Sort::DueDown => ("i.due_date", "date", true),
-            Sort::Priority | Sort::PriorityDown => ("i.priority", "priority", false),
+            Sort::Priority | Sort::PriorityDown => (
+                "array_position('{urgent,high,medium,low,none}'::text[], i.priority)",
+                "integer",
+                false,
+            ),
             Sort::Estimate | Sort::EstimateDown => ("i.estimate", "integer", true),
             Sort::Rank | Sort::RankDown => ("i.rank", "bigint", false),
         };

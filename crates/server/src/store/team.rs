@@ -1,14 +1,15 @@
 use sqlx::types::Json;
 use topos_api::{
-    Category, Color, Miss, Misses, Name, Names, NewTeam, ObjectKind, Page, Problem, Ref, Status,
-    StatusId, Team, TeamId, TeamKey, TeamPatch,
+    Category, Color, Name, Names, NewTeam, ObjectKind, Page, Problem, Ref, Status, StatusId, Team,
+    TeamId, TeamKey, TeamPatch, UnresolvedRef, UnresolvedRefs,
 };
 use uuid::Uuid;
 
 use crate::store::change::Logged;
+use crate::store::cycle::{self, ScheduleColumn};
 use crate::store::page::whole;
 use crate::store::tx::{Scope, Tx, WriteTx};
-use crate::store::{Error, cycle, names};
+use crate::store::{Error, names};
 
 impl Logged for Team {
     const OBJECT: ObjectKind = ObjectKind::Team;
@@ -50,6 +51,7 @@ fn standard_statuses() -> Vec<Status> {
 pub(super) const fn scope(team: TeamId) -> Scope {
     Scope {
         team: Some(team),
+        previous_team: None,
         issue: None,
     }
 }
@@ -61,7 +63,7 @@ pub async fn list(tx: &mut Tx) -> Result<Page<Team>, Error> {
 
 pub async fn get(tx: &mut Tx, team: &Ref) -> Result<Team, Error> {
     let names = names::load(tx).await?;
-    Ok(names.team(team).map_err(Miss::in_path)?.clone())
+    Ok(names.team(team).map_err(UnresolvedRef::in_path)?.clone())
 }
 
 pub async fn create(tx: &mut WriteTx, new: NewTeam) -> Result<Team, Error> {
@@ -82,22 +84,30 @@ pub async fn create(tx: &mut WriteTx, new: NewTeam) -> Result<Team, Error> {
 async fn insert(tx: &mut WriteTx, team: Team) -> Result<Team, Error> {
     let mut statuses = team.statuses.iter();
     let default = statuses.find(|status| status.name == team.default_status);
+    let statuses = &team.statuses;
     sqlx::query!(
         "with team as (
-           insert into teams (id, key, name, default_status_id, cycles) values ($1, $2, $3, $4, $6)
+           insert into teams (id, key, name, default_status_id) values ($1, $2, $3, $4)
          ), key as (
            insert into team_keys (key, team_id) values ($2, $1)
          )
          insert into statuses (id, team_id, name, category, position, color, review)
          select s.id, $1, s.name, s.category, s.position, s.color, s.review
-         from jsonb_to_recordset($5) as s(id uuid, name text, category text, position integer,
-                                          color text, review boolean)",
+         from unnest($5::uuid[], $6::text[], $7::text[], $8::int4[], $9::text[], $10::bool[])
+           as s(id, name, category, position, color, review)",
         team.id.0,
         team.key,
         team.name,
         default.expect("it is one of the team's").id.0,
-        Json(&team.statuses) as _,
-        team.cycles.as_ref().map(Json) as _,
+        &statuses.iter().map(|s| s.id.0).collect::<Vec<_>>(),
+        &statuses.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
+        &statuses.iter().map(|s| s.category).collect::<Vec<_>>() as _,
+        &statuses.iter().map(|s| s.position).collect::<Vec<_>>(),
+        &statuses
+            .iter()
+            .map(|s| s.color.0.clone())
+            .collect::<Vec<_>>(),
+        &statuses.iter().map(|s| s.review).collect::<Vec<_>>(),
     )
     .execute(&mut *tx.db)
     .await?;
@@ -117,13 +127,13 @@ pub async fn update(tx: &mut WriteTx, team: &Ref, patch: TeamPatch) -> Result<Te
         expect,
     } = patch;
     let names = names::load(tx).await?;
-    let before = names.team(team).map_err(Miss::in_path)?;
+    let before = names.team(team).map_err(UnresolvedRef::in_path)?;
     expect.check(before)?;
-    let mut misses = Misses::default();
+    let mut unresolved = UnresolvedRefs::default();
     let default_status = default_status.or(before.default_status.as_str().into());
     let found = names.status(before, &default_status);
-    let Some(default_status) = misses.check("default_status", found) else {
-        return Err(misses.into_problem().into());
+    let Some(default_status) = unresolved.check("default_status", found) else {
+        return Err(unresolved.into_problem().into());
     };
     let after = Team {
         key: key
@@ -148,7 +158,7 @@ pub async fn update(tx: &mut WriteTx, team: &Ref, patch: TeamPatch) -> Result<Te
         after.key,
         after.name,
         default_status.id.0,
-        after.cycles.as_ref().map(Json) as _,
+        after.cycles.as_ref().map(ScheduleColumn::from).map(Json) as _,
     )
     .execute(&mut *tx.db)
     .await?;

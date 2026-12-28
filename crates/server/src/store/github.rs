@@ -11,7 +11,7 @@ use crate::store::tx::{Tx, WriteTx};
 use crate::store::{Caller, Error, Store, issue, link, names};
 
 pub async fn get(tx: &mut Tx) -> Result<GitHub, Error> {
-    let kept = sqlx::query!("select created_at, last_call_at from github")
+    let kept = sqlx::query!("select created_at, last_call_at from github_connections")
         .fetch_optional(&mut *tx.db)
         .await?;
     let slug = &tx.caller.workspace_slug;
@@ -26,7 +26,7 @@ pub async fn get(tx: &mut Tx) -> Result<GitHub, Error> {
 pub async fn connect(tx: &mut WriteTx, _by: &Admin) -> Result<GitHub, Error> {
     let secret = new_secret("");
     sqlx::query!(
-        "insert into github (secret, created_at) values ($1, $2)
+        "insert into github_connections (secret, created_at) values ($1, $2)
          on conflict (workspace_id) do update
            set secret = excluded.secret, created_at = excluded.created_at, last_call_at = null",
         secret,
@@ -42,7 +42,7 @@ pub async fn connect(tx: &mut WriteTx, _by: &Admin) -> Result<GitHub, Error> {
 }
 
 pub async fn disconnect(tx: &mut WriteTx, _by: &Admin) -> Result<(), Error> {
-    sqlx::query!("delete from github")
+    sqlx::query!("delete from github_connections")
         .execute(&mut *tx.db)
         .await?;
     Ok(())
@@ -93,9 +93,12 @@ fn from_hex(text: &str) -> Option<Vec<u8>> {
 }
 
 pub async fn hear(tx: &mut WriteTx, event: GitHubEvent) -> Result<Heard, Error> {
-    sqlx::query!("update github set last_call_at = $1", tx.now.to_sqlx() as _)
-        .execute(&mut *tx.db)
-        .await?;
+    sqlx::query!(
+        "update github_connections set last_call_at = $1",
+        tx.now.to_sqlx() as _
+    )
+    .execute(&mut *tx.db)
+    .await?;
     let pull = event.pull_request.filter(|pull| !pull.is_from_a_fork());
     let Some(pull) = pull else {
         return Ok(Heard { issues: Vec::new() });
@@ -126,8 +129,10 @@ async fn follow(
     open: &[IssueId],
 ) -> Result<Vec<IssueId>, Error> {
     let known = sqlx::query!(
-        r#"select url, state as "state: PullRequestState", changed_at, named from pull_requests
-           where id = $1"#,
+        r#"select url, state as "state: PullRequestState", changed_at,
+                  array(select issue_id from pull_request_issues where pull_request_id = p.id)
+                    as "named!"
+           from pull_requests p where id = $1"#,
         pull.id,
     )
     .fetch_optional(&mut *tx.db)
@@ -220,11 +225,17 @@ async fn keep(tx: &mut WriteTx, pull: &PullRequest, named: &[Uuid]) -> Result<()
     .execute(&mut *tx.db)
     .await?;
     sqlx::query!(
-        "insert into pull_requests (id, url, title, state, changed_at, named)
-         values ($1, $2, nullif($3, ''), $4, $5, $6)
-         on conflict (workspace_id, id) do update
-           set url = excluded.url, title = excluded.title, state = excluded.state,
-               changed_at = excluded.changed_at, named = excluded.named",
+        "with kept as (
+           insert into pull_requests (id, url, title, state, changed_at)
+           values ($1, $2, nullif($3, ''), $4, $5)
+           on conflict (workspace_id, id) do update
+             set url = excluded.url, title = excluded.title, state = excluded.state,
+                 changed_at = excluded.changed_at
+         ), named_no_more as (
+           delete from pull_request_issues where pull_request_id = $1 and issue_id <> all($6)
+         )
+         insert into pull_request_issues (pull_request_id, issue_id) select $1, unnest($6::uuid[])
+         on conflict do nothing",
         pull.id,
         url,
         title,
@@ -237,8 +248,7 @@ async fn keep(tx: &mut WriteTx, pull: &PullRequest, named: &[Uuid]) -> Result<()
     Ok(())
 }
 
-/// Inserts links for `anew` and deletes only auto-created (`created_by is null`)
-/// links for `no_longer`.
+/// Inserts links for `anew` and deletes those for `no_longer` that nobody added by hand.
 async fn write_links(
     tx: &mut WriteTx,
     pull: &PullRequest,
@@ -247,11 +257,11 @@ async fn write_links(
 ) -> Result<(), Error> {
     sqlx::query!(
         "with gone as (
-           delete from links where url = $3 and created_by is null and issue_id = any($9)
+           delete from links where url = $3 and from_github and issue_id = any($9)
          )
-         insert into links (id, issue_id, url, site,
-                            created_by, created_by_agent, created_by_client, created_at)
-         select id, issue_id, $3, $4, $5, $6, $7, $8
+         insert into links (id, issue_id, url, site, from_github,
+                            created_by_user_id, created_by_is_agent, created_by_client, created_at)
+         select id, issue_id, $3, $4, true, $5, $6, $7, $8
          from unnest($1::uuid[], $2::uuid[]) as new(id, issue_id)
          on conflict (workspace_id, issue_id, url) do nothing",
         &anew.iter().map(|_| LinkId::new().0).collect::<Vec<_>>(),

@@ -17,13 +17,23 @@ pub struct Tx {
     pub(super) caller: Caller,
     pub(super) seq: i64,
     pub(super) public_url: Arc<str>,
-    /// Workspace `names_seq` and cache handle. Taken on first `names::load` so
-    /// subsequent loads in a write transaction read fresh state from Postgres.
-    pub(super) kept: Option<(i64, Kept)>,
+    /// Taken on first `names::load` so subsequent loads in a write transaction
+    /// read fresh state from Postgres.
+    pub(super) cached_names: Option<CachedNames>,
 }
 
 /// Cached `Names` per workspace keyed by `names_seq`.
-pub(super) type Kept = Arc<Mutex<HashMap<WorkspaceId, (i64, Arc<Names>)>>>;
+pub(super) type NamesCache = Arc<Mutex<HashMap<WorkspaceId, (i64, Arc<Names>)>>>;
+
+/// What a transaction may do with the cache.
+pub(super) struct CachedNames {
+    /// The workspace's `names_seq` when the transaction began.
+    pub seq: i64,
+    pub cache: NamesCache,
+    /// False in a write transaction: what it loads may hold changes of its own, which another
+    /// transaction must not see under `seq`, and never if this one rolls back.
+    pub may_fill: bool,
+}
 
 /// Transaction holding the workspace write lock from open to commit.
 pub struct WriteTx {
@@ -74,6 +84,8 @@ pub struct Answer {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Scope {
     pub team: Option<TeamId>,
+    /// The team that the issue leaves with this change.
+    pub previous_team: Option<TeamId>,
     pub issue: Option<IssueId>,
 }
 
@@ -105,13 +117,17 @@ impl Store {
             caller: caller.clone(),
             seq: 0,
             public_url: self.public_url.clone(),
-            kept: None,
+            cached_names: None,
         };
         let at = sqlx::query!("select seq, names_seq from workspaces")
             .fetch_one(&mut *tx.db)
             .await?;
         tx.seq = at.seq;
-        tx.kept = Some((at.names_seq, self.names.clone()));
+        tx.cached_names = Some(CachedNames {
+            seq: at.names_seq,
+            cache: self.names.clone(),
+            may_fill: true,
+        });
         let value = work(&mut tx).await?;
         Ok((value, tx.seq))
     }
@@ -173,7 +189,7 @@ impl WriteTx {
         pool: &PgPool,
         caller: Caller,
         public_url: Arc<str>,
-        names: Option<Kept>,
+        names: Option<NamesCache>,
         retry: Option<Retry>,
     ) -> sqlx::Result<Self> {
         let workspace = caller.workspace;
@@ -190,7 +206,7 @@ impl WriteTx {
             caller,
             seq: 0,
             public_url,
-            kept: None,
+            cached_names: None,
         };
         // Separate statement from `FOR NO KEY UPDATE`: under READ COMMITTED,
         // the locking statement still sees pre-wait rows for other tables.
@@ -218,7 +234,11 @@ impl WriteTx {
         .await?;
         // `workspace::create` opens a `WriteTx` before the workspace row exists.
         tx.seq = row.seq.unwrap_or_default();
-        tx.kept = row.names_seq.zip(names);
+        tx.cached_names = row.names_seq.zip(names).map(|(seq, cache)| CachedNames {
+            seq,
+            cache,
+            may_fill: false,
+        });
         // Read again under the lock, in case the role changed while waiting for it.
         if tx.caller.user.is_some() {
             tx.caller.role = row.role;
@@ -282,7 +302,7 @@ impl WriteTx {
     }
 
     /// Marks a member's unlogged per-user rows (favorites, notifications) dirty,
-    /// bumping `members.own_seq` so `sync::own` resends them.
+    /// bumping `members.private_seq` so `sync::own` resends them.
     pub(super) fn record_own(&mut self, member: UserId) {
         self.own.push(member);
     }
@@ -290,19 +310,22 @@ impl WriteTx {
     pub(super) async fn finish(mut self, status: u16, body: Vec<u8>) -> Result<Answer, Error> {
         let rows = &self.recorded;
         let first = self.tx.seq + 1;
-        // Reserve one sequence number for unlogged per-user changes so `own_seq` advances.
+        // Reserve one sequence number for unlogged per-user changes so `private_seq` advances.
         let numbers = rows.len() + usize::from(!self.own.is_empty());
         let seq = self.tx.seq + i64::try_from(numbers).expect("a write fits in memory");
         let caller = &self.tx.caller;
         sqlx::query!(
             r#"with log as (
-                 insert into changes (seq, at, user_id, agent, client,
-                                      object, object_id, team_id, issue_id, handle, op, changed)
-                 select $1 + c.place - 1, $2, $3, $4, $5,
-                        c.object, c.object_id, c.team_id, c.issue_id, c.handle, c.op, c.changed
+                 insert into changes (seq, created_at, actor_user_id, actor_is_agent, actor_client,
+                                      request_id, object, object_id, team_id, previous_team_id,
+                                      issue_id, handle, op, changed)
+                 select $1 + c.place - 1, $2, $3, $4, $5, $23,
+                        c.object, c.object_id, c.team_id, c.previous_team_id, c.issue_id, c.handle,
+                        c.op, c.changed
                  from unnest($6::text[], $7::uuid[], $8::uuid[], $9::uuid[], $10::text[],
-                             $11::text[], $12::json[]) with ordinality
-                   as c(object, object_id, team_id, issue_id, handle, op, changed, place)
+                             $11::text[], $12::json[], $24::uuid[]) with ordinality
+                   as c(object, object_id, team_id, issue_id, handle, op, changed,
+                        previous_team_id, place)
                ), touched as (
                  -- A change to a part of an issue moves the issue's time. An
                  -- issue's own change says for itself whether it does.
@@ -310,12 +333,12 @@ impl WriteTx {
                    select part.issue_id
                    from unnest($6::text[], $9::uuid[]) as part(object, issue_id)
                    where part.object <> 'issue' and not $20)
-               ), kept as (
+               ), answered as (
                  insert into idempotency_keys
                    (credential_id, key, request_hash, status, body, seq, created_at)
                  select $13, $14::text, $15, $16, $17, $18, $2 where $14::text is not null
                ), own as (
-                 update members set own_seq = $18 where id = any($22)
+                 update members set private_seq = $18 where id = any($22)
                )
                update workspaces
                set seq = $18, names_seq = case when $21 then $18 else names_seq end
@@ -350,25 +373,32 @@ impl WriteTx {
                 .iter()
                 .map(|member| member.0)
                 .collect::<Vec<Uuid>>(),
+            caller.request_id,
+            &rows
+                .iter()
+                .map(|r| r.scope.previous_team)
+                .collect::<Vec<_>>() as _,
         )
         .fetch_one(&mut *self.tx.db)
         .await?;
-        let seq = if self.dry_run {
-            // Runs now the triggers and foreign keys that wait for a commit.
-            sqlx::query("set constraints all immediate")
-                .execute(&mut *self.tx.db)
-                .await?;
-            self.tx.db.rollback().await?;
-            first - 1
-        } else {
-            self.tx.db.commit().await?;
-            seq
-        };
+        let seq = if self.dry_run { first - 1 } else { seq };
+        self.end().await?;
         Ok(Answer {
             status,
             body,
             seq,
             replayed: false,
         })
+    }
+
+    async fn end(mut self) -> Result<(), Error> {
+        if !self.dry_run {
+            return Ok(self.tx.db.commit().await?);
+        }
+        // Runs now the triggers and foreign keys that wait for a commit.
+        sqlx::query("set constraints all immediate")
+            .execute(&mut *self.tx.db)
+            .await?;
+        Ok(self.tx.db.rollback().await?)
     }
 }

@@ -1,6 +1,6 @@
 use topos_api::{
-    CommentQuery, IssueContext, IssueId, Miss, NearIssue, Nearness, Ref, RelationType, StatusId,
-    TeamId,
+    CommentQuery, IssueContext, IssueId, NearIssue, Nearness, Ref, RelationType, StatusId, TeamId,
+    UnresolvedRef,
 };
 
 use super::{load_one, resolve};
@@ -8,7 +8,7 @@ use crate::store::tx::Tx;
 use crate::store::{Error, comment, file, link, names, subscription};
 
 pub async fn context(tx: &mut Tx, issue: &Ref) -> Result<IssueContext, Error> {
-    let id = resolve(tx, issue).await?.map_err(Miss::in_path)?;
+    let id = resolve(tx, issue).await?.map_err(UnresolvedRef::in_path)?;
     let names = names::load(tx).await?;
     let (row, issue) = load_one(tx, &names, id).await?;
     let relations = row.parts.relations.iter().map(|(_, other)| other.0);

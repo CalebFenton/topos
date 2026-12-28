@@ -55,7 +55,7 @@ async fn request_code(asked: Stranger<CodeRequest>) -> Answer {
 async fn sign_in(asked: Stranger<SignIn>) -> Answer {
     let store = &asked.app.store;
     let secret = store.sign_in(&asked.input).await?;
-    let session = store.session_holder(&secret).await?;
+    let session = store.authenticate_session(&secret).await?;
     let account = store.account(&session).await?;
     Ok(asked.reply(&account).with_cookie(cookie(&secret)))
 }

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with made as (\n           select head.issue_id, head.comment_id, made.*\n           from unnest($1::uuid[], $2::int4[], $3::bool[], $4::int4[], $5::int4[], $6::text[])\n             as made(source_id, version, is_whole, part, start_offset, vector)\n           join passages head on head.source_id = made.source_id and head.part = 0\n             and head.version = made.version\n         ), kept as (\n           insert into passages (issue_id, comment_id, part, start_offset, version,\n                                 embedded_version, model, bits)\n           select issue_id, comment_id, part, start_offset, version,\n                  case when is_whole then version end, $7, binary_quantize(vector::halfvec(384))::bit(384)\n           from made\n           on conflict (workspace_id, source_id, part) do update\n             set start_offset = excluded.start_offset, version = excluded.version,\n                 embedded_version = excluded.embedded_version, model = excluded.model,\n                 bits = excluded.bits\n         ), past_the_end as (\n           delete from passages p\n           using (select source_id, max(part) as last from made group by source_id) made\n           where p.source_id = made.source_id and p.part > made.last\n         )\n         insert into passage_vectors (source_id, part, vector)\n         select source_id, part, vector::halfvec(384) from made\n         on conflict (workspace_id, source_id, part) do update set vector = excluded.vector",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Int4Array",
+        "BoolArray",
+        "Int4Array",
+        "Int4Array",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e0932ca7b1466ee4d1462ae84ae8530b3d45bc8c6f4a41c139c78592108de061"
+}

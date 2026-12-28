@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with moved as (delete from pull_request_issues where issue_id = $1 returning pull_request_id)\n         insert into pull_request_issues (pull_request_id, issue_id)\n         select pull_request_id, $2 from moved on conflict do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "787aa2ae42ffa61acd2cfd6596ad4f10614a9a995d22f5a786efbaa4d30a0a4c"
+}

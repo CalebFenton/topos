@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select from members where id = $1 and private_seq > $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "82fb3966b345d4fd35a4dffb345ef1785e17bc8bd5f5a2dfac4b2aacf179e188"
+}

@@ -67,12 +67,12 @@ fn push_test(sql: &mut Sql, test: &Test) {
                 users.iter().map(|user| user.map(|id| id.0)),
             );
         }
-        Test::Creator(users) => any(sql, "i.created_by", users.iter().map(|id| id.0)),
+        Test::Creator(users) => any(sql, "i.created_by_user_id", users.iter().map(|id| id.0)),
         Test::Label(labels) => labeled(sql, labels),
         Test::Blocked(answers) => held(sql, answers, "other_id", "issue_id"),
         Test::Blocking(answers) => held(sql, answers, "issue_id", "other_id"),
         Test::Link(addresses) => linked(sql, addresses),
-        Test::ByAgent(agent) => is(sql, "i.created_by_agent", agent),
+        Test::ByAgent(agent) => is(sql, "i.created_by_is_agent", agent),
         Test::Read(answers) => is(sql, "i.read_current", answers),
         Test::Parent(parents) => {
             let ids = parents.iter().map(|issue| issue.map(|id| id.0));

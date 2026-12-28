@@ -204,7 +204,7 @@ async fn a_passage_follows_its_issue_and_the_title(owner: PgPool) {
         .await
         .unwrap();
     all_read(&server).await;
-    let read = format!("{parts} and version = 2 and made_from = 2");
+    let read = format!("{parts} and version = 2 and embedded_version = 2");
     assert_eq!(count(&server, &read).await, before);
 
     let into = json!({ "into": to });
@@ -218,50 +218,47 @@ async fn a_passage_follows_its_issue_and_the_title(owner: PgPool) {
 }
 
 #[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn a_text_that_changes_while_the_model_reads_stays_unread(owner: PgPool) {
+async fn a_text_that_changes_while_the_model_reads_still_needs_an_embedding(owner: PgPool) {
     let server = Server::start(owner).await;
     let agent = server.acme().await;
     file(&agent, "Alpha", "One.").await;
     file(&agent, "Bravo", "Two.").await;
-    let topos = server.store.workspaces_to_read().await.unwrap().remove(0);
-    let unread = server
+    let topos = server
         .store
-        .read(&topos, async |tx| search::unread(tx, 9).await);
-    let (unread, _) = unread.await.unwrap();
+        .workspaces_needing_embeddings()
+        .await
+        .unwrap()
+        .remove(0);
+    let texts = server
+        .store
+        .read(&topos, async |tx| search::unembedded(tx, 9).await);
+    let (texts, _) = texts.await.unwrap();
     let mut read: Vec<Meaning> = Vec::new();
-    for text in unread.iter().flat_map(search::Unread::texts) {
+    for text in texts.iter().flat_map(search::UnembeddedText::texts) {
         read.push(model().read(text.to_owned()).await.unwrap());
     }
     let edit = json!({ "title": "Charlie" });
     agent.patch("/issues/ENG-1", edit).await.unwrap();
     let keep = server.store.write(&topos, None, 200, async |tx| {
-        search::keep(tx, &unread, &read).await
+        search::keep_embeddings(tx, &texts, &read).await
     });
     keep.await.unwrap();
     assert_eq!(page(&agent, "ENG-1").await.pending_vectors, 1);
     let kept = "passages p join passage_vectors using (source_id, part)
-                join issues i on i.id = p.issue_id where i.title = 'Bravo' and not p.unread";
+                join issues i on i.id = p.issue_id where i.title = 'Bravo' and not p.needs_embedding";
     assert_eq!(count(&server, kept).await, 1);
     assert_eq!(count(&server, "passage_vectors").await, 1);
 
-    server.store.forget_other_models(Model::NAME).await.unwrap();
+    server
+        .store
+        .invalidate_stale_model_embeddings(Model::NAME)
+        .await
+        .unwrap();
     assert_eq!(page(&agent, "ENG-1").await.pending_vectors, 1);
-    server.store.forget_other_models("another").await.unwrap();
+    server
+        .store
+        .invalidate_stale_model_embeddings("another")
+        .await
+        .unwrap();
     assert_eq!(page(&agent, "ENG-1").await.pending_vectors, 2);
-}
-
-/// The server of the release before runs until a deploy has swapped it, and again after a
-/// rollback. It asks which workspaces have a text to read, and never sleeps while there is one.
-#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
-async fn a_passage_is_no_work_for_the_release_before(owner: PgPool) {
-    let server = Server::start(owner).await;
-    let agent = server.acme().await;
-    file(&agent, "Alpha", "One.").await;
-    assert_eq!(count(&server, "workspaces_with_unread_text()").await, 1);
-    let read = "update issue_vectors set made_from = version, model = 'x',
-                vector = array_fill(1, array[384])::vector::halfvec";
-    sqlx::query(read).execute(&server.owner).await.unwrap();
-    comment(&agent, "ENG-1", "Two.").await;
-    assert_eq!(count(&server, "workspaces_with_unread_text()").await, 0);
-    assert_eq!(count(&server, "workspaces_with_unread_passages()").await, 1);
 }

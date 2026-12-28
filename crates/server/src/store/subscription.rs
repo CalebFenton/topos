@@ -1,7 +1,7 @@
 //! Explicit issue subscriptions and agent auto-follows; effective followers
 //! are computed by `followers_of` in SQL.
 
-use topos_api::{Followers, IssueId, Miss, Ref, UserId};
+use topos_api::{Followers, IssueId, Ref, UnresolvedRef, UserId};
 
 use crate::store::caller::Person;
 use crate::store::tx::{Tx, WriteTx};
@@ -21,7 +21,9 @@ pub async fn set(
     issue: &Ref,
     follows: bool,
 ) -> Result<Followers, Error> {
-    let issue = issue::resolve(tx, issue).await?.map_err(Miss::in_path)?;
+    let issue = issue::resolve(tx, issue)
+        .await?
+        .map_err(UnresolvedRef::in_path)?;
     sqlx::query!(
         "insert into subscriptions (issue_id, user_id, follows) values ($1, $2, $3)
          on conflict (workspace_id, issue_id, user_id) do update set follows = excluded.follows",

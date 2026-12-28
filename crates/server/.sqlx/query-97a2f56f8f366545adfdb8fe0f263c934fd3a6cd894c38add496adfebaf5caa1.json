@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select invalidate_stale_model_embeddings($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "invalidate_stale_model_embeddings",
+        "type_info": "Void",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "97a2f56f8f366545adfdb8fe0f263c934fd3a6cd894c38add496adfebaf5caa1"
+}

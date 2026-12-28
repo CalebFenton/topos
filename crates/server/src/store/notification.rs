@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx as _;
 use topos_api::{
-    Actor, CommentId, InboxState, IssueId, Misses, Notification, NotificationReason,
-    NotificationRow, NotificationsPatch, Page, TeamId, TrashedIssue, UserId,
+    Actor, CommentId, InboxState, IssueId, Notification, NotificationReason, NotificationRow,
+    NotificationsPatch, Page, TeamId, TrashedIssue, UnresolvedRefs, UserId,
 };
 use uuid::Uuid;
 
@@ -116,8 +116,8 @@ pub(super) async fn tell(tx: &mut WriteTx, news: Vec<News>) -> Result<(), Error>
              where n.user_id is null and f.user_id is distinct from $5 and not exists (
                select from news o where o.issue_id = n.issue_id and o.user_id = f.user_id)
            )
-           insert into notifications (id, user_id, issue_id, comment_id, reason, created_by,
-                                      created_by_agent, created_by_client, created_at)
+           insert into notifications (id, user_id, issue_id, comment_id, reason, created_by_user_id,
+                                      created_by_is_agent, created_by_client, created_at)
            select uuidv7(), user_id, issue_id, comment_id, reason, $5, $6, $7, $8 from told
            returning user_id as "user: UserId""#,
         &issues,
@@ -150,7 +150,7 @@ async fn load(tx: &mut Tx, user: Option<UserId>) -> Result<Vec<Told>, Error> {
         r#"select n.id as "id: Uuid", n.issue_id as "issue_id: IssueId",
                   n.reason as "reason: NotificationReason",
                   n.comment_id as "comment_id: CommentId", left(c.body, $3) as text,
-                  n.created_by as "created_by: UserId", n.created_by_agent, n.created_by_client,
+                  n.created_by_user_id as "created_by_user_id: UserId", n.created_by_is_agent, n.created_by_client,
                   n.created_at, n.read_at,
                   t.key || '-' || i.number as "key!", i.title,
                   i.team_id as "team_id: TeamId", i.number, i.trashed_at
@@ -186,8 +186,8 @@ async fn load(tx: &mut Tx, user: Option<UserId>) -> Result<Vec<Told>, Error> {
                 reason: row.reason,
                 comment_id: row.comment_id,
                 text: row.text.map(|text| mention::plain(&text, SHOWN)),
-                created_by: row.created_by,
-                created_by_agent: row.created_by_agent,
+                created_by_user_id: row.created_by_user_id,
+                created_by_is_agent: row.created_by_is_agent,
                 created_by_client: row.created_by_client,
                 created_at,
                 read_at: row.read_at.map(jiff_sqlx::Timestamp::to_jiff),
@@ -223,7 +223,7 @@ async fn shown(tx: &mut Tx, user: impl Into<Option<UserId>>) -> Result<Vec<Notif
         let Told {
             row, key, title, ..
         } = told;
-        let actor = row.created_by.and_then(|user| names.user_of(user));
+        let actor = row.created_by_user_id.and_then(|user| names.user_of(user));
         Notification {
             id: row.id,
             reason: row.reason,
@@ -235,7 +235,7 @@ async fn shown(tx: &mut Tx, user: impl Into<Option<UserId>>) -> Result<Vec<Notif
             text: row.text,
             actor: Actor {
                 user: actor.map(|user| user.username.clone()),
-                agent: row.created_by_agent,
+                agent: row.created_by_is_agent,
                 client: row.created_by_client,
             },
             created_at: row.created_at,
@@ -261,10 +261,14 @@ pub async fn update(
         None => None,
         Some(issues) => {
             let found = issue::resolve_all(tx, &issues).await?;
-            let mut misses = Misses::default();
-            let find = |issue: &_| found.id(issue).ok_or_else(|| topos_api::Miss::issue(issue));
-            let ids = misses.check_all("issues", &issues, find);
-            misses.done()?;
+            let mut unresolved = UnresolvedRefs::default();
+            let find = |issue: &_| {
+                found
+                    .id(issue)
+                    .ok_or_else(|| topos_api::UnresolvedRef::issue(issue))
+            };
+            let ids = unresolved.check_all("issues", &issues, find);
+            unresolved.done()?;
             Some(ids.into_iter().map(|id| id.0).collect::<Vec<_>>())
         }
     };

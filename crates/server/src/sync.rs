@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::store::{Bell, sync};
+use crate::store::{ChangeSubscription, sync};
 use axum::body::{Body, Bytes};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
@@ -34,22 +34,22 @@ const PAUSE: Duration = Duration::from_millis(200);
 
 /// Stream workspace changes after `after` as NDJSON.
 ///
-/// Emits a keepalive line at least every 15 seconds (`Bell::wait`) so both sides
+/// Emits a keepalive line at least every 15 seconds (`ChangeSubscription::wait`) so both sides
 /// detect dead connections.
 #[utoipa::path(get, path = "/sync/stream", operation_id = "sync_stream", tag = "sync",
     params(SyncStreamQuery), responses((status = 200, description = "A `SyncEvent` per line")))]
 async fn follow(mut read: Read<SyncStreamQuery>) -> Result<Response, Refusal> {
-    let bell = read.bell();
+    let subscription = read.subscribe();
     // Fetch the first event before starting the stream so errors return a Problem.
     let first = look(&mut read).await?;
-    let state = Some((read, bell, Some(first)));
+    let state = Some((read, subscription, Some(first)));
     let lines = stream::unfold(state, |state| async move {
-        let (mut read, mut bell, first) = state?;
+        let (mut read, mut subscription, first) = state?;
         let line = match first {
             Some(line) => line,
-            None => next(&mut read, &mut bell).await?,
+            None => next(&mut read, &mut subscription).await?,
         };
-        let state = line.goes_on.then_some((read, bell, None));
+        let state = line.goes_on.then_some((read, subscription, None));
         Some((Ok::<_, std::convert::Infallible>(line.json), state))
     });
     let headers = [
@@ -65,11 +65,14 @@ struct Line {
 }
 
 /// Return `None` to end the stream on shutdown, revoked credential, or DB error; the client reconnects to learn why.
-async fn next(read: &mut Read<SyncStreamQuery>, bell: &mut Bell) -> Option<Line> {
+async fn next(
+    read: &mut Read<SyncStreamQuery>,
+    subscription: &mut ChangeSubscription,
+) -> Option<Line> {
     tokio::select! {
         () = async {
             tokio::time::sleep(PAUSE).await;
-            bell.wait().await;
+            subscription.wait().await;
         } => {}
         () = read.stopping() => return None,
     }

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update description_versions\n         set merged_from = coalesce(merged_from, issue_id), issue_id = $2 where issue_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8418cd0597837a829b63d64fd613e39aaa27006c6ac8204942f0610e6689ec17"
+}

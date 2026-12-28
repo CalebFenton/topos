@@ -49,7 +49,7 @@ pub async fn page(tx: &mut Tx, after: Option<IssueId>) -> Result<SyncPage, Error
 
 async fn own(tx: &mut Tx, after: i64, rows: &mut SyncRows) -> Result<(), Error> {
     let changed = sqlx::query_scalar!(
-        "select from members where id = $1 and own_seq > $2",
+        "select from members where id = $1 and private_seq > $2",
         tx.caller.user as _,
         after,
     );

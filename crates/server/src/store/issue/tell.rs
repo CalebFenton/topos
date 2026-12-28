@@ -76,7 +76,7 @@ fn news_of(
         }
     }
     if let Some(before) = before.filter(|before| before.is_read() && !after.is_read())
-        && let Some(reader) = before.read.read_by
+        && let Some(reader) = before.read.read_by_user_id
     {
         news.name(reader, NotificationReason::Changed);
     }
@@ -92,7 +92,12 @@ fn news_of(
             (is_trashed, NotificationReason::Trashed),
         ] {
             if happened {
-                news.maker(caller, after.created_by, after.created_by_agent, reason);
+                news.maker(
+                    caller,
+                    after.created_by_user_id,
+                    after.created_by_is_agent,
+                    reason,
+                );
             }
         }
     }

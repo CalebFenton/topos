@@ -177,12 +177,14 @@ seed() { psql --single-transaction >/dev/null; }
 step 'the issues, straight into the database' seed <<END
 select set_config('topos.workspace_id', id::text, true) from workspaces where slug = 'restore';
 insert into issues (id, team_id, number, title, description, status_id, priority,
-                    created_by_agent, created_by_client, created_at, updated_at)
-select uuidv7(), t.id, n, 'Issue ' || n, (select string_agg(md5(n || '-' || word), ' ') from generate_series(1, 30) word), t.default_status_id, (enum_range(null::priority))[1 + n % 5], true, 'drill', now(), now()
+                    created_by_is_agent, created_by_client, created_at, updated_at)
+select uuidv7(), t.id, n, 'Issue ' || n, (select string_agg(md5(n || '-' || word), ' ') from generate_series(1, 30) word), t.default_status_id, ('{none,urgent,high,medium,low}'::text[])[1 + n % 5], true, 'drill', now(), now()
 from teams t, generate_series(1, $TOPOS_DRILL_ISSUES) n where t.workspace_id = current_workspace();
 insert into issue_numbers (team_id, number, issue_id)
 select team_id, number, id from issues where workspace_id = current_workspace();
-insert into changes (seq, at, agent, client, object, object_id, team_id, issue_id, op, changed)
+insert into description_versions (issue_id, version, description, created_by_is_agent, created_by_client, created_at)
+select id, description_version, description, true, 'drill', created_at from issues where workspace_id = current_workspace();
+insert into changes (seq, created_at, actor_is_agent, actor_client, object, object_id, team_id, issue_id, op, changed)
 select w.seq + i.number, now(), true, 'drill', 'issue', i.id, i.team_id, i.id, 'create', '{}'
 from issues i join workspaces w on w.id = i.workspace_id where w.id = current_workspace();
 update workspaces set seq = seq + $TOPOS_DRILL_ISSUES where id = current_workspace();

@@ -33,7 +33,7 @@ pub fn routes() -> OpenApiRouter<App> {
 /// descriptions and comments (English) on Topos's local model; `comment` names
 /// the comment that is nearest. Word search updates immediately; semantic search
 /// updates about a second after write, and `pending_vectors` counts what it still
-/// misses after a large batch. Results are not paginated.
+/// unresolved after a large batch. Results are not paginated.
 #[utoipa::path(get, path = "/search", operation_id = "search", tag = "search",
     params(SearchQuery), responses((status = 200, body = SearchPage)))]
 async fn find(State(app): State<App>, read: Read<SearchQuery>) -> Answer {
@@ -116,7 +116,7 @@ pub async fn read_issues(store: Store, model: Model, stopping: CancellationToken
         loop {
             let done = async {
                 if !fresh {
-                    store.forget_other_models(Model::NAME).await?;
+                    store.invalidate_stale_model_embeddings(Model::NAME).await?;
                     fresh = true;
                 }
                 read_batch(&store, &model).await
@@ -138,7 +138,7 @@ pub async fn read_issues(store: Store, model: Model, stopping: CancellationToken
 /// Embed one small batch per workspace, so that a large one or a fault does not starve the others.
 /// Returns whether more may wait, or the last error once each workspace had its turn.
 async fn read_batch(store: &Store, model: &Model) -> anyhow::Result<bool> {
-    let workspaces = store.workspaces_to_read().await?;
+    let workspaces = store.workspaces_needing_embeddings().await?;
     let mut read = Ok(!workspaces.is_empty());
     for topos in &workspaces {
         if let Err(error) = read_workspace(store, model, topos).await {
@@ -150,15 +150,15 @@ async fn read_batch(store: &Store, model: &Model) -> anyhow::Result<bool> {
 
 /// Keeps what the model could read, so that one text that it cannot read does not hold up the rest.
 async fn read_workspace(store: &Store, model: &Model, topos: &Caller) -> anyhow::Result<()> {
-    let (unread, _) = store
-        .read(topos, async |tx| search::unread(tx, BATCH).await)
+    let (texts, _) = store
+        .read(topos, async |tx| search::unembedded(tx, BATCH).await)
         .await?;
-    let texts = unread.iter().flat_map(search::Unread::texts);
-    let texts: Vec<_> = texts.map(str::to_owned).collect();
-    let read = stream::iter(texts).map(|text| model.read(text));
+    let passages = texts.iter().flat_map(search::UnembeddedText::texts);
+    let passages: Vec<_> = passages.map(str::to_owned).collect();
+    let read = stream::iter(passages).map(|passage| model.read(passage));
     let mut read = read.buffered(AT_ONCE).collect::<Vec<_>>().await.into_iter();
     let (mut whole, mut meanings, mut result) = (Vec::new(), Vec::new(), Ok(()));
-    for text in unread {
+    for text in texts {
         let parts: Vec<_> = read.by_ref().take(text.texts().count()).collect();
         match parts.into_iter().collect::<anyhow::Result<Vec<_>>>() {
             Ok(parts) => {
@@ -169,7 +169,7 @@ async fn read_workspace(store: &Store, model: &Model, topos: &Caller) -> anyhow:
         }
     }
     let keep = store.write(topos, None, 200, async |tx| {
-        search::keep(tx, &whole, &meanings).await
+        search::keep_embeddings(tx, &whole, &meanings).await
     });
     keep.await?;
     result

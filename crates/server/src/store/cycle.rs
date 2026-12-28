@@ -3,13 +3,15 @@
 
 mod plan;
 
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan as _};
 use jiff_sqlx::ToSqlx as _;
+use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 use topos_api::{
-    Category, Cycle, CycleId, CycleSchedule, CycleState, FieldCode, FieldError, IssueId, Miss,
-    Names, ObjectKind, Page, Problem, Progress, Ref, Team, TeamId,
+    Category, Cycle, CycleId, CycleSchedule, CycleState, FieldCode, FieldError, IssueId, Names,
+    ObjectKind, Page, Problem, Progress, Ref, Team, TeamId, UnresolvedRef,
 };
 use uuid::Uuid;
 
@@ -18,6 +20,70 @@ use crate::store::page::whole;
 use crate::store::team::scope;
 use crate::store::tx::{Tx, WriteTx};
 use crate::store::{Error, Store, issue, names};
+
+/// `teams.cycles`: a name of the API can change without a change of what is stored.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ScheduleColumn {
+    weeks: u8,
+    starts_on: Date,
+    time_zone: String,
+}
+
+impl From<&CycleSchedule> for ScheduleColumn {
+    fn from(schedule: &CycleSchedule) -> Self {
+        Self {
+            weeks: schedule.weeks,
+            starts_on: schedule.starts_on,
+            time_zone: schedule.time_zone.clone(),
+        }
+    }
+}
+
+impl From<ScheduleColumn> for CycleSchedule {
+    fn from(column: ScheduleColumn) -> Self {
+        Self {
+            weeks: column.weeks,
+            starts_on: column.starts_on,
+            time_zone: column.time_zone,
+        }
+    }
+}
+
+/// `cycles.progress`, as `ScheduleColumn`.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ProgressColumn {
+    backlog: i64,
+    unstarted: i64,
+    started: i64,
+    completed: i64,
+    canceled: i64,
+}
+
+impl From<Progress> for ProgressColumn {
+    fn from(progress: Progress) -> Self {
+        Self {
+            backlog: progress.backlog,
+            unstarted: progress.unstarted,
+            started: progress.started,
+            completed: progress.completed,
+            canceled: progress.canceled,
+        }
+    }
+}
+
+impl From<ProgressColumn> for Progress {
+    fn from(column: ProgressColumn) -> Self {
+        Self {
+            backlog: column.backlog,
+            unstarted: column.unstarted,
+            started: column.started,
+            completed: column.completed,
+            canceled: column.canceled,
+        }
+    }
+}
 
 impl Logged for Cycle {
     const OBJECT: ObjectKind = ObjectKind::Cycle;
@@ -34,7 +100,7 @@ impl Logged for Cycle {
 
 pub async fn list(tx: &mut Tx, team: &Ref) -> Result<Page<Cycle>, Error> {
     let names = names::load(tx).await?;
-    let team = names.team(team).map_err(Miss::in_path)?;
+    let team = names.team(team).map_err(UnresolvedRef::in_path)?;
     let mut cycles: Vec<_> = names.cycles_of(team).cloned().collect();
     count(tx, &mut cycles).await?;
     Ok(whole(tx, cycles))
@@ -42,8 +108,8 @@ pub async fn list(tx: &mut Tx, team: &Ref) -> Result<Page<Cycle>, Error> {
 
 pub async fn get(tx: &mut Tx, team: &Ref, cycle: &Ref) -> Result<Cycle, Error> {
     let names = names::load(tx).await?;
-    let team = names.team(team).map_err(Miss::in_path)?;
-    let cycle = names.cycle(team, cycle).map_err(Miss::in_path)?;
+    let team = names.team(team).map_err(UnresolvedRef::in_path)?;
+    let cycle = names.cycle(team, cycle).map_err(UnresolvedRef::in_path)?;
     let mut one = [cycle.clone()];
     count(tx, &mut one).await?;
     let [cycle] = one;
@@ -176,7 +242,7 @@ async fn save(tx: &mut WriteTx, team: &Team, cycle: &Cycle) -> Result<(), Error>
         cycle.state as _,
         cycle.starts_on.to_sqlx() as _,
         cycle.ends_on.to_sqlx() as _,
-        cycle.progress.map(Json) as _,
+        cycle.progress.map(ProgressColumn::from).map(Json) as _,
     )
     .execute(&mut *tx.db)
     .await?;
@@ -187,7 +253,7 @@ impl Store {
     /// Advances due cycles across workspaces using one write transaction per
     /// team so failures stay isolated; safe to run concurrently across servers.
     pub async fn turn_cycles(&self, now: Timestamp) -> Result<(), Error> {
-        for topos in self.every_workspace().await? {
+        for topos in self.list_workspaces().await? {
             // Pre-check without the write lock to skip idle workspaces.
             let look = self.read(&topos, async |tx| {
                 let names = names::load(tx).await?;

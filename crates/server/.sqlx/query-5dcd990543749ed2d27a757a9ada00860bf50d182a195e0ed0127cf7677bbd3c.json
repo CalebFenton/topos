@@ -1,0 +1,224 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select c.id as \"id: CommentId\", t.key || '-' || i.number as \"issue!\", c.body, c.version,\n                  m.username as \"user?\", c.created_by_is_agent, c.created_by_client,\n                  c.created_at, c.updated_at, c.created_by_user_id as \"author: UserId\",\n                  i.id as \"issue_id: IssueId\", i.team_id as \"team_id: TeamId\",\n                  i.trashed_at is not null as \"issue_trashed!\", c.trashed_at,\n                  editor.username as \"editor?\", c.edited_by_is_agent, c.edited_by_client,\n                  array(select n.user_id from comment_mentions n where n.comment_id = c.id)\n                    as \"mentions!\",\n                  array(select named.username from comment_mentions n\n                        join members named on named.id = n.user_id\n                        where n.comment_id = c.id order by 1) as \"mentioned!\"\n           from comments c\n           -- First the comment, then its issue: see `load` in issue.rs.\n           cross join lateral (select * from issues where id = c.issue_id offset 0) i\n           join teams t on t.id = i.team_id\n           left join members m on m.id = c.created_by_user_id\n           left join members editor on editor.id = c.edited_by_user_id\n           where c.id = any($1) order by c.created_at, c.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: CommentId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "comments",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "issue!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "body",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "comments",
+            "name": "body"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "comments",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "user?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "members",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "created_by_is_agent",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "comments",
+            "name": "created_by_is_agent"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_by_client",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "comments",
+            "name": "created_by_client"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "comments",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "comments",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "author: UserId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "comments",
+            "name": "created_by_user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "issue_id: IssueId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "issues",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "team_id: TeamId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "issues",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "issue_trashed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "trashed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "comments",
+            "name": "trashed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "editor?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "members",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "edited_by_is_agent",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "comments",
+            "name": "edited_by_is_agent"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "edited_by_client",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "comments",
+            "name": "edited_by_client"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "mentions!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 18,
+        "name": "mentioned!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      null,
+      true,
+      false,
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "5dcd990543749ed2d27a757a9ada00860bf50d182a195e0ed0127cf7677bbd3c"
+}

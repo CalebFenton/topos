@@ -1,5 +1,5 @@
 use topos_api::{
-    Code, Join, Me, Miss, Name, Names, ObjectKind, Page, Problem, Reason, Ref, Role, User,
+    Code, Join, Me, Name, Names, ObjectKind, Page, Problem, Reason, Ref, Role, UnresolvedRef, User,
     UserPatch, Username,
 };
 use uuid::Uuid;
@@ -29,12 +29,12 @@ pub async fn list(tx: &mut Tx) -> Result<Page<User>, Error> {
 
 pub async fn get(tx: &mut Tx, user: &Ref) -> Result<User, Error> {
     let names = names::load(tx).await?;
-    Ok(names.user(user).map_err(Miss::in_path)?.clone())
+    Ok(names.user(user).map_err(UnresolvedRef::in_path)?.clone())
 }
 
 pub async fn me(tx: &mut Tx) -> Result<Me, Error> {
     let names = names::load(tx).await?;
-    let me = names.user(&"me".into()).map_err(Miss::in_path)?;
+    let me = names.user(&"me".into()).map_err(UnresolvedRef::in_path)?;
     Ok(Me {
         user: me.username.clone(),
         role: me.role,
@@ -86,7 +86,7 @@ pub async fn update(
         expect,
     } = patch;
     let names = names::load(tx).await?;
-    let before = names.active_user(user).map_err(Miss::in_path)?;
+    let before = names.active_user(user).map_err(UnresolvedRef::in_path)?;
     expect.check(before)?;
     if !role.is_absent() {
         by.admin()?;
@@ -115,7 +115,7 @@ pub async fn update(
 /// authorship and leaves cross-workspace sessions intact.
 pub async fn remove(tx: &mut WriteTx, by: &Person, user: &Ref) -> Result<User, Error> {
     let names = names::load(tx).await?;
-    let before = names.user(user).map_err(Miss::in_path)?;
+    let before = names.user(user).map_err(UnresolvedRef::in_path)?;
     if before.id != by.id {
         by.admin()?;
     }
@@ -140,11 +140,12 @@ pub(super) async fn save(tx: &mut WriteTx, user: &User) -> Result<(), Error> {
         "with kept as (
            insert into usernames (username, user_id) values ($2, $1) on conflict do nothing
          )
-         insert into members (id, username, name, role, removed_at, mail)
+         insert into members (id, username, name, role, removed_at, email_notifications)
          values ($1, $2, $3, $4, case when not $5 then now() end, $6)
          on conflict (workspace_id, id) do update
            set username = excluded.username, name = excluded.name, role = excluded.role,
-               removed_at = excluded.removed_at, mail = excluded.mail",
+               removed_at = excluded.removed_at,
+               email_notifications = excluded.email_notifications",
         user.id.0,
         user.username,
         user.name,

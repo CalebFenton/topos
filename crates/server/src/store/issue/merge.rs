@@ -1,6 +1,6 @@
 use topos_api::{
-    CommentId, Issue, IssueId, IssueRow, MergeIssue, Miss, Misses, NotificationReason, Ref,
-    RelationType,
+    CommentId, Issue, IssueId, IssueRow, MergeIssue, NotificationReason, Ref, RelationType,
+    UnresolvedRef, UnresolvedRefs,
 };
 
 use super::relation::Edge;
@@ -16,12 +16,12 @@ use crate::store::{
 pub async fn merge(tx: &mut WriteTx, issue: &Ref, merge: MergeIssue) -> Result<Issue, Error> {
     let MergeIssue { into } = merge;
     let found = resolve_all(tx, [issue, &into]).await?;
-    let from = found.id(issue).ok_or_else(|| Miss::issue(issue));
-    let from = from.map_err(Miss::in_path)?;
-    let mut misses = Misses::default();
-    let to = found.id(&into).ok_or_else(|| Miss::issue(&into));
-    let Some(to) = misses.check("into", to) else {
-        return Err(misses.into_problem().into());
+    let from = found.id(issue).ok_or_else(|| UnresolvedRef::issue(issue));
+    let from = from.map_err(UnresolvedRef::in_path)?;
+    let mut unresolved = UnresolvedRefs::default();
+    let to = found.id(&into).ok_or_else(|| UnresolvedRef::issue(&into));
+    let Some(to) = unresolved.check("into", to) else {
+        return Err(unresolved.into_problem().into());
     };
     found.refuse_trashed()?;
     let names = names::load(tx).await?;
@@ -40,7 +40,7 @@ pub async fn merge(tx: &mut WriteTx, issue: &Ref, merge: MergeIssue) -> Result<I
     let (kept, _) = &before[before.len() - 1];
     move_relations(tx, &gone, kept).await?;
     comment::move_all(tx, from, to).await?;
-    description::move_all(tx, &gone, to).await?;
+    description::move_all(tx, from, to).await?;
     file::move_all(tx, from, to).await?;
     link::move_all(tx, from, to).await?;
     favorite::move_all(tx, from, to).await?;
@@ -58,10 +58,10 @@ pub async fn merge(tx: &mut WriteTx, issue: &Ref, merge: MergeIssue) -> Result<I
     let said = CommentId::new();
     comment::add(tx, to, said, text.trim_end()).await?;
     let mut news = News::of(to).comment(said);
-    let by_agent = gone.created_by_agent;
+    let by_agent = gone.created_by_is_agent;
     news.maker(
         &tx.caller,
-        gone.created_by,
+        gone.created_by_user_id,
         by_agent,
         NotificationReason::Commented,
     );
@@ -79,23 +79,31 @@ pub async fn merge(tx: &mut WriteTx, issue: &Ref, merge: MergeIssue) -> Result<I
     let after = after.collect();
     rewrite(tx, &names, before, after).await?;
 
-    // Reassign `issue_numbers` and `changes` to `to` so erasing `to` later
-    // also blanks `from`'s log rows.
-    sqlx::query!(
-        "with numbers as (update issue_numbers
-                          set merged_from = coalesce(merged_from, issue_id), issue_id = $2
-                          where issue_id = $1),
-              log as (update changes set issue_id = $2 where issue_id = $1)
-         delete from issues where id = $1",
-        from.0,
-        to.0,
-    )
-    .execute(&mut *tx.db)
-    .await?;
+    erase(tx, &gone, to).await?;
     let mut place = scope(&gone);
     place.issue = Some(to);
     tx.record(place, Some(&shown), None);
     Ok(load_one(tx, &names, to).await?.1)
+}
+
+/// Deletes `gone`. Its numbers and log rows are of `to` from now on, so erasing `to` later also
+/// blanks the log rows.
+async fn erase(tx: &mut WriteTx, gone: &IssueRow, to: IssueId) -> Result<(), Error> {
+    sqlx::query!(
+        "with numbers as (update issue_numbers
+                          set merged_from = coalesce(merged_from, issue_id), issue_id = $2,
+                              is_last_key = is_last_key or (team_id = $3 and number = $4)
+                          where issue_id = $1),
+              log as (update changes set issue_id = $2 where issue_id = $1)
+         delete from issues where id = $1",
+        gone.id.0,
+        to.0,
+        gone.team_id.0,
+        gone.number,
+    )
+    .execute(&mut *tx.db)
+    .await?;
+    Ok(())
 }
 
 /// Returns direct children of `from` and whichever child is `to` or an ancestor of `to`.

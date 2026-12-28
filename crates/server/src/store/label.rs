@@ -1,4 +1,6 @@
-use topos_api::{Color, Label, LabelId, LabelPatch, Miss, Name, NewLabel, ObjectKind, Page, Ref};
+use topos_api::{
+    Color, Label, LabelId, LabelPatch, Name, NewLabel, ObjectKind, Page, Ref, UnresolvedRef,
+};
 use uuid::Uuid;
 
 use crate::store::change::{Logged, refuse_taken};
@@ -50,7 +52,7 @@ pub async fn update(tx: &mut WriteTx, label: &Ref, patch: LabelPatch) -> Result<
         expect,
     } = patch;
     let names = names::load(tx).await?;
-    let before = names.label(label).map_err(Miss::in_path)?;
+    let before = names.label(label).map_err(UnresolvedRef::in_path)?;
     expect.check(before)?;
     let after = Label {
         id: before.id,
@@ -72,7 +74,7 @@ pub async fn update(tx: &mut WriteTx, label: &Ref, patch: LabelPatch) -> Result<
 
 pub async fn delete(tx: &mut WriteTx, label: &Ref) -> Result<(), Error> {
     let names = names::load(tx).await?;
-    let label = names.label(label).map_err(Miss::in_path)?;
+    let label = names.label(label).map_err(UnresolvedRef::in_path)?;
     let labeled = issue::with_label(tx, &names, label.id).await?;
     sqlx::query!("delete from labels where id = $1", label.id.0)
         .execute(&mut *tx.db)

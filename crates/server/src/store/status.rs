@@ -1,6 +1,6 @@
 use topos_api::{
-    Color, Miss, Misses, Names, NewStatus, ObjectKind, Page, Problem, Reason, Ref, Status,
-    StatusDelete, StatusId, StatusPatch, Team,
+    Color, Names, NewStatus, ObjectKind, Page, Problem, Reason, Ref, Status, StatusDelete,
+    StatusId, StatusPatch, Team, UnresolvedRef, UnresolvedRefs,
 };
 use uuid::Uuid;
 
@@ -25,7 +25,7 @@ impl Logged for Status {
 
 pub async fn list(tx: &mut Tx, team: &Ref) -> Result<Page<Status>, Error> {
     let names = names::load(tx).await?;
-    let team = names.team(team).map_err(Miss::in_path)?;
+    let team = names.team(team).map_err(UnresolvedRef::in_path)?;
     Ok(whole(tx, team.statuses.clone()))
 }
 
@@ -39,7 +39,7 @@ pub async fn create(tx: &mut WriteTx, team: &Ref, new: NewStatus) -> Result<Stat
         review,
     } = new;
     let names = names::load(tx).await?;
-    let team = names.team(team).map_err(Miss::in_path)?;
+    let team = names.team(team).map_err(UnresolvedRef::in_path)?;
     let status = Status {
         id: id.0.unwrap_or_else(StatusId::new),
         name: name.into_inner(),
@@ -113,10 +113,10 @@ pub async fn delete(
     let move_to = match &query.move_to {
         None => None,
         Some(name) => {
-            let mut misses = Misses::default();
+            let mut unresolved = UnresolvedRefs::default();
             let found = names.status(team, name).map(|to| to.id);
-            let Some(to) = misses.check("move_to", found) else {
-                return Err(misses.into_problem().into());
+            let Some(to) = unresolved.check("move_to", found) else {
+                return Err(unresolved.into_problem().into());
             };
             after.iter().find(|status| status.id == to)
         }
@@ -190,7 +190,7 @@ fn named<'a>(
     team: &Ref,
     status: &Ref,
 ) -> Result<(&'a Team, &'a Status), Problem> {
-    let team = names.team(team).map_err(Miss::in_path)?;
-    let status = names.status(team, status).map_err(Miss::in_path)?;
+    let team = names.team(team).map_err(UnresolvedRef::in_path)?;
+    let status = names.status(team, status).map_err(UnresolvedRef::in_path)?;
     Ok((team, status))
 }
