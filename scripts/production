@@ -34,11 +34,29 @@ compose() { docker compose -f deploy/compose.yaml "$@"; }
 operator() { compose run --rm --no-TTY operator "$@"; }
 id() { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null; }
 
+# Docker Compose does not include inline `configs:` content in its recreation hash, so recreate
+# caddy or backup when their mounted config files differ from deploy/compose.yaml.
 start() {
+  local wanted
   # Clear any stopped container left by an aborted deploy before recreating.
   compose rm --force server
   compose up --detach --wait --wait-timeout 90 server
-  compose up --detach --wait --wait-timeout 90 caddy
+  wanted=$(compose config --format json | jq -er .configs.caddyfile.content)
+  if [[ $(compose exec -T caddy cat /etc/caddy/Caddyfile 2>/dev/null || true) != "$wanted" ]]; then
+    compose up --detach --force-recreate --no-deps --wait --wait-timeout 90 caddy
+  else
+    compose up --detach --wait --wait-timeout 90 caddy
+  fi
+}
+
+up_backup() {
+  local wanted
+  wanted=$(compose config --format json | jq -er '.configs.backup.content + .configs.files.content')
+  if [[ $(compose exec -T backup cat /topos-backup /topos-files 2>/dev/null || true) != "$wanted" ]]; then
+    compose up --detach --force-recreate --no-deps backup
+  else
+    compose up --detach backup
+  fi
 }
 
 rollback() {
@@ -102,7 +120,7 @@ deploy() {
   had=$(filled)
   before=$(migrations)
   # Start what the dump needs while the old server still serves: a missing backup disk ends the deploy here.
-  if [[ $had == t ]]; then compose up --detach backup; fi
+  if [[ $had == t ]]; then up_backup; fi
   compose stop server
   if [[ $had == t ]]; then
     backup || resume "The dump before the migration failed."
@@ -180,6 +198,7 @@ deploy | rollback | restore)
   "$command" "$@"
   # Start remaining services (including backup) last so an unmounted backup disk does not block deploy.
   compose up --detach
+  up_backup
   compose exec -T server curl -fsS http://127.0.0.1:7310/health
   echo
   ;;
