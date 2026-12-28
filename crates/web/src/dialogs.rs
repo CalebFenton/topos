@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use dioxus::prelude::*;
 use jiff::Timestamp;
+use topos_api::CommandTrigger;
 
 use crate::commands::{Commands, OpenDialog};
 use crate::create::CreateIssue;
@@ -32,7 +33,8 @@ pub fn Dialogs() -> Element {
         if commands.open.read().is_none()
             && let Some(command) = commands.take_next()
         {
-            commands.run(command);
+            // Only the palette queues one.
+            commands.run(command, CommandTrigger::Palette);
         }
     });
     let unread = use_memo(move || {

@@ -1,14 +1,17 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use futures_channel::oneshot;
+use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use topos_api::replica::{
     Api, Edit, Event, Link, Replica, RequestError, Undone, Write, follow, send,
 };
 use topos_api::{
-    Call, CommentId, IssueId, IssuePatch, IssueRow, Name, NewView, Notification,
+    Call, CommandTrigger, CommentId, IssueId, IssuePatch, IssueRow, Name, NewView, Notification,
     NotificationsPatch, Ref, View,
 };
 
@@ -18,7 +21,9 @@ use crate::inline_field::Saved;
 use crate::keys::{Command, shown};
 use crate::platform;
 use crate::route::{Anchor, Route};
+use crate::saved_text::LiveTexts;
 use crate::shell::Shell;
+use crate::telemetry::{self, LinkWatch};
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Workspace {
@@ -26,8 +31,14 @@ pub struct Workspace {
     pub replica: Signal<Replica>,
     /// Every write but the texts and forms, which say themselves what came of them.
     writes: Coroutine<Write>,
-    api: CopyValue<Api>,
+    server: CopyValue<Server>,
     notice: Signal<Message>,
+}
+
+/// What reaches the server beside `writes`.
+struct Server {
+    api: Api,
+    texts: Rc<LiveTexts>,
 }
 
 /// What the page says at its foot for some seconds.
@@ -49,6 +60,14 @@ const MOST: usize = 1000;
 impl Workspace {
     pub fn slug(self) -> String {
         self.slug.read().clone()
+    }
+
+    pub fn api(self) -> Api {
+        self.server.peek().api.clone()
+    }
+
+    pub fn texts(self) -> Rc<LiveTexts> {
+        self.server.peek().texts.clone()
     }
 
     pub fn edit(mut self, issues: &[IssueId], change: &IssuePatch) {
@@ -287,8 +306,7 @@ impl Workspace {
 
     /// Waits through a lost network, and ends when the server fails or refuses.
     pub async fn read<T: DeserializeOwned>(self, call: Call<T>) -> Result<T, RequestError> {
-        let api = self.api.peek().clone();
-        api.read(&call).await
+        self.api().read(&call).await
     }
 
     pub fn route(self, issue: &IssueRow) -> Route {
@@ -310,39 +328,60 @@ impl Workspace {
     }
 }
 
+/// Takes in what the server says, and tells the telemetry how the link to it does.
+fn use_events(mut replica: Signal<Replica>) -> Callback<Event> {
+    let watch = use_hook(|| Rc::new(RefCell::new(LinkWatch::new(Timestamp::now()))));
+    use_callback(move |event| {
+        let loaded = match &event {
+            Event::Loaded { rows, .. } => Some(rows.issues.len()),
+            _ => None,
+        };
+        replica.write().apply(event);
+        let mut watch = watch.borrow_mut();
+        let told = watch.note(Timestamp::now(), replica.peek().link(), loaded);
+        if let Some(told) = told {
+            telemetry::record(told);
+        }
+    })
+}
+
 #[component]
 pub fn Session(workspace: String) -> Element {
-    let mut replica = use_signal(Replica::default);
+    let replica = use_signal(Replica::default);
     let client = use_hook(|| client().workspace(&workspace));
     let api = use_hook(|| api(client.clone()));
+    let take = use_events(replica);
+    telemetry::use_sender(api.clone(), replica);
     let sender = api.clone();
-    let writes = use_coroutine(move |writes| {
-        send(sender.clone(), writes, move |event| {
-            replica.write().apply(event);
-        })
-    });
+    let writes =
+        use_coroutine(move |writes| send(sender.clone(), writes, move |event| take.call(event)));
     use_future(move || {
         follow(client.clone(), platform::online, move |event| {
             if !replica.peek().is_unmoved_by(&event) {
-                replica.write().apply(event);
+                take.call(event);
             }
         })
     });
     let shared = api.clone();
     use_context_provider(|| shared);
     let slug = use_signal(|| workspace);
-    let api = use_hook(|| CopyValue::new(api));
+    let server = use_hook(|| {
+        CopyValue::new(Server {
+            api,
+            texts: Rc::default(),
+        })
+    });
     let notice = use_signal(Default::default);
     use_context_provider(|| Workspace {
         slug,
         replica,
         writes,
-        api,
+        server,
         notice,
     });
     platform::use_offline(move |()| {
         if *replica.peek().link() == Link::Live {
-            replica.write().apply(Event::Link(Link::Lost));
+            take.call(Event::Link(Link::Lost));
         }
     });
     let is_outdated = use_memo(move || *replica.read().link() == Link::Outdated);
@@ -465,7 +504,7 @@ pub fn Notice() -> Element {
                             onclick: move |_| {
                                 // Ends this offer, also when nothing is said about the undo.
                                 workspace.say(String::new());
-                                commands.run(Command::Undo);
+                                commands.run(Command::Undo, CommandTrigger::Button);
                             },
                             "Undo"
                         }

@@ -237,7 +237,6 @@ pub fn ProjectFieldButton(
                 now.write().apply(patch.clone());
                 onpick.call(patch);
             },
-            onclose: move |()| now.set(project.clone()),
             if let Some(value) = value {
                 if let Some(username) = lead {
                     Avatar { name: value.clone(), username }

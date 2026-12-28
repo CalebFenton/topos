@@ -1,7 +1,8 @@
 use dioxus::prelude::*;
 use topos_api::replica::{Address, Group, List, Listing, Replica};
 use topos_api::{
-    FieldViolation, Filter, IssueId, IssuePatch, IssueRow, Layout, Place, SearchResult, Sort,
+    CommandTrigger, FieldViolation, Filter, IssueId, IssuePatch, IssueRow, Layout, Place,
+    SearchResult, Sort,
 };
 
 use crate::board::Board;
@@ -380,7 +381,7 @@ fn Selected(screen: Screen) -> Element {
                     if field == Field::Team { "Move" } else { {field.name()} }
                 }
             }
-            button { onclick: move |_| _ = commands.run(Command::Trash), "Move to trash" }
+            button { onclick: move |_| _ = commands.run(Command::Trash, CommandTrigger::Button), "Move to trash" }
             button { onclick: move |_| _ = cursor.write().select_none(), "Clear" }
         }
     }

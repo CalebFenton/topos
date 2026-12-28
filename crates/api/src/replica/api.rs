@@ -9,7 +9,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{Answer, Call, Client, ClientError, Problem, ProblemType, Request};
+use crate::client::LONGEST_WAIT;
+use crate::{Answer, Call, Client, Problem, ProblemType, Request, TryError};
 
 /// Request timeout to recover from silent dead connections reused by the browser.
 pub(crate) const ANSWER: Duration = Duration::from_secs(20);
@@ -22,22 +23,25 @@ const FAULTS: u32 = 3;
 pub enum RequestError {
     /// The server says no, and would say so again.
     Refused(Problem),
-    /// The server failed (500). The network is fine, and to wait for it changes nothing.
+    /// The server failed (500), or its answer is not one. The network is fine, and to wait for it changes nothing.
     ServerFault(Problem),
     /// No answer, or the server is busy: the same request can succeed later.
     Offline(String),
 }
 
-impl From<ClientError> for RequestError {
-    fn from(error: ClientError) -> Self {
+impl From<TryError> for RequestError {
+    fn from(error: TryError) -> Self {
+        let is_transient = error.is_transient();
         match error {
-            ClientError::Refused(problem) => Self::Refused(*problem),
-            ClientError::NoAnswer {
-                problem, reason, ..
-            } => match problem {
-                Some(problem) if problem.status == 500 => Self::ServerFault(*problem),
-                _ => Self::Offline(reason),
-            },
+            TryError::Status { problem, .. } if is_transient => Self::Offline(problem.detail),
+            TryError::Status { problem, .. } if problem.status >= 500 => {
+                Self::ServerFault(*problem)
+            }
+            TryError::Status { problem, .. } => Self::Refused(*problem),
+            TryError::Unreadable(why) => {
+                Self::ServerFault(Problem::new(ProblemType::Internal, why))
+            }
+            TryError::Lost(why) => Self::Offline(why),
         }
     }
 }
@@ -106,23 +110,29 @@ impl Api {
         let mut pause = Pause::default();
         let mut left = faults;
         loop {
-            match self.once(request).await {
-                Err(RequestError::Offline(_)) => offline(),
-                Err(RequestError::ServerFault(_)) if left > 1 => left -= 1,
-                outcome => return outcome,
+            let error = match self.once(request).await {
+                Ok(answer) => return Ok(answer),
+                Err(error) => error,
+            };
+            let wait = error.wait();
+            match RequestError::from(error) {
+                RequestError::Offline(_) => offline(),
+                RequestError::ServerFault(_) if left > 1 => left -= 1,
+                error => return Err(error),
             }
-            pause.wait_for((self.online)()).await;
+            match wait {
+                Some(wait) => Delay::new(wait.min(LONGEST_WAIT)).await,
+                None => pause.wait_for((self.online)()).await,
+            }
         }
     }
 
-    async fn once(&self, request: &Request) -> Result<Answer<Value>, RequestError> {
+    async fn once(&self, request: &Request) -> Result<Answer<Value>, TryError> {
         // Allows 1 s per 100 kB for uploads on slow connections.
         let bytes = request.file.as_ref().map_or(0, |file| file.len() as u64);
         let patience = ANSWER + Duration::from_secs(bytes / 100_000);
-        match within(patience, self.client.answer(request)).await {
-            Some(answer) => answer.map_err(RequestError::from),
-            None => Err(RequestError::Offline("Topos did not answer.".to_owned())),
-        }
+        let answer = within(patience, self.client.once(request, request.key.as_deref())).await;
+        answer.unwrap_or_else(|| Err(TryError::Lost("Topos did not answer.".to_owned())))
     }
 }
 

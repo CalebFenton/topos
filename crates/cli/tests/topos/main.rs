@@ -12,6 +12,7 @@ mod proxy;
 mod retry;
 mod search;
 mod similar;
+mod telemetry;
 mod trail;
 #[path = "../../../server/tests/it/world.rs"]
 #[expect(dead_code, reason = "the server's own tests use the rest")]

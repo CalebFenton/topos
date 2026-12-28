@@ -1,27 +1,28 @@
 //! A text that a person edits while others can save it too. [`Typing`] decides what to send and
 //! what a text from the server means; [`SavedText`] joins it to the page, the draft and the network.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+mod typing;
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use dioxus::core::{Task, spawn_forever};
 use dioxus::prelude::*;
-use serde::{Deserialize, Serialize};
 use topos_api::replica::Api;
+use topos_api::{AutosaveOutcome, ClientEventKind, ConflictResolution};
 
 use crate::draft::{forget, keep, stored, stored_name, use_kept};
 use crate::platform;
+use crate::session::Workspace;
+use crate::telemetry;
 use crate::text_of::TextOf;
+use typing::Typing;
+pub use typing::{Status, Text, Unsaved};
 
 /// How long nobody types before the text is sent.
 const QUIET: Duration = Duration::from_millis(1200);
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Text {
-    pub markdown: String,
-    pub version: i32,
-}
 
 /// Ignores older versions because responses can arrive out of order. The page of `here` can be
 /// gone by then.
@@ -35,216 +36,29 @@ pub fn take(mut here: Signal<Option<Text>>, new: Text) {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Status {
-    Clean,
-    Dirty,
-    Saving,
-    Saved,
-    Offline,
-    /// The server said no, or failed.
-    Refused(String),
-    /// Someone else saved this text after the one that `mine` began from.
-    Conflict(Text),
-}
+/// The texts of a workspace that are on the page, or not saved yet. A page that opens again finds
+/// its text here with the save that is under way, so that no two of them write over each other.
+#[derive(Default)]
+pub struct LiveTexts(RefCell<HashMap<TextOf, Rc<Shared>>>);
 
-impl Status {
-    /// Whether the text waits for the person, and not for the server.
-    pub const fn is_draft(&self) -> bool {
-        matches!(self, Self::Dirty | Self::Refused(_) | Self::Conflict(_))
-    }
-
-    pub const fn words(&self) -> &'static str {
-        match self {
-            Self::Dirty | Self::Saving => "Saving…",
-            Self::Saved => "Saved",
-            Self::Offline => "Offline — saved locally",
-            Self::Clean | Self::Refused(_) | Self::Conflict(_) => "",
-        }
-    }
-}
-
-pub enum Unsaved {
-    Overtaken(Text),
-    Refused(String),
-}
-
-#[derive(Debug)]
-struct Typing {
-    /// The newest text of the server that `mine` builds on.
-    base: Text,
-    mine: String,
-    sent: Option<Sent>,
-    /// A later text of someone else, which waits until it cannot take words from `mine`.
-    newer: Option<Text>,
-    /// A box on the page holds `mine`, so only the person who types may change it.
-    is_open: bool,
-    has_saved: bool,
-    refused: Option<String>,
-}
-
-/// The request under way.
-#[derive(Debug)]
-struct Sent {
-    markdown: String,
-    /// The page asked to send again before the answer came.
-    is_asked: bool,
-    /// No answer came, and it goes out again.
-    is_lost: bool,
-}
-
-impl Typing {
-    fn new(saved: Text, draft: Option<Text>) -> Self {
-        let draft = draft.filter(|draft| draft.markdown != saved.markdown);
-        let newer = draft
-            .as_ref()
-            .filter(|draft| draft.version < saved.version)
-            .map(|_| saved.clone());
-        let version = match (&draft, &newer) {
-            (Some(draft), Some(_)) => draft.version,
-            _ => saved.version,
-        };
-        let mine = draft.map_or_else(|| saved.markdown.clone(), |draft| draft.markdown);
-        Self {
-            base: Text { version, ..saved },
-            mine,
-            sent: None,
-            newer,
-            is_open: false,
-            has_saved: false,
-            refused: None,
-        }
-    }
-
-    /// The text for a reader: without a draft, and with what is on its way to the server.
-    fn shown(&self) -> &str {
-        let sent = self.sent.as_ref().map(|sent| &sent.markdown);
-        sent.unwrap_or(&self.base.markdown)
-    }
-
-    fn is_dirty(&self) -> bool {
-        self.mine != self.base.markdown
-    }
-
-    fn status(&self) -> Status {
-        if let Some(sent) = &self.sent {
-            return if sent.is_lost {
-                Status::Offline
-            } else {
-                Status::Saving
-            };
-        }
-        match (&self.newer, &self.refused) {
-            _ if !self.is_dirty() && self.has_saved => Status::Saved,
-            _ if !self.is_dirty() => Status::Clean,
-            (Some(newer), _) => Status::Conflict(newer.clone()),
-            (None, Some(why)) => Status::Refused(why.clone()),
-            (None, None) => Status::Dirty,
-        }
-    }
-
-    fn write(&mut self, markdown: String) {
-        self.mine = markdown;
-        self.refused = None;
-        self.settle();
-    }
-
-    fn open(&mut self, is_open: bool) {
-        self.is_open = is_open;
-        // The note is about the last visit to the box.
-        self.has_saved &= !is_open;
-        self.settle();
-    }
-
-    /// The text to send now, if there is one. One request at a time.
-    fn next(&mut self) -> Option<Text> {
-        if let Some(sent) = &mut self.sent {
-            sent.is_asked = true;
-            return None;
-        }
-        if !self.is_dirty() || self.newer.is_some() {
-            return None;
-        }
-        self.sent = Some(Sent {
-            markdown: self.mine.clone(),
-            is_asked: false,
-            is_lost: false,
+impl LiveTexts {
+    fn of(self: &Rc<Self>, of: TextOf, saved: Text, api: Api) -> Rc<Shared> {
+        let mut texts = self.0.borrow_mut();
+        let shared = texts.entry(of).or_insert_with(|| {
+            let name = stored_name(&of.draft_name());
+            let draft: Option<Text> = stored(&name);
+            Rc::new(Shared {
+                typing: RefCell::new(Typing::new(saved, draft.clone())),
+                kept: RefCell::new(draft),
+                views: RefCell::default(),
+                told: Cell::new(None),
+                live: Rc::downgrade(self),
+                name,
+                of,
+                api,
+            })
         });
-        Some(Text {
-            markdown: self.mine.clone(),
-            version: self.base.version,
-        })
-    }
-
-    /// Takes the final answer to the request under way, and returns the text to send after it.
-    fn answered(&mut self, answer: Result<Text, Unsaved>) -> Option<Text> {
-        let sent = self.sent.take()?;
-        match answer {
-            Ok(saved) => {
-                self.has_saved = true;
-                if sent.markdown == self.mine {
-                    self.mine.clone_from(&saved.markdown);
-                }
-                if saved.version >= self.base.version {
-                    self.base = saved;
-                }
-                self.settle();
-            }
-            Err(Unsaved::Overtaken(current)) => self.arrived(current),
-            Err(Unsaved::Refused(why)) => self.refused = Some(why),
-        }
-        if sent.is_asked { self.next() } else { None }
-    }
-
-    /// Takes a text that the server has now. It can be the one that this page sent: the change
-    /// stream can be faster than the answer to the request.
-    fn arrived(&mut self, text: Text) {
-        let known = self.newer.as_ref().unwrap_or(&self.base).version;
-        if text.version > known {
-            if self
-                .sent
-                .as_ref()
-                .is_some_and(|sent| sent.markdown == text.markdown)
-            {
-                self.newer = None;
-                self.base = text;
-            } else {
-                self.newer = Some(text);
-            }
-        }
-        self.settle();
-    }
-
-    /// Takes in the later text when that loses nothing of `mine`.
-    fn settle(&mut self) {
-        if self.sent.is_some() {
-            return;
-        }
-        let Some(newer) = self.newer.take() else {
-            return;
-        };
-        if newer.version <= self.base.version {
-            return;
-        }
-        if newer.markdown == self.mine || (!self.is_dirty() && !self.is_open) {
-            self.has_saved &= newer.markdown == self.mine;
-            self.mine.clone_from(&newer.markdown);
-            self.base = newer;
-        } else {
-            self.newer = Some(newer);
-        }
-    }
-
-    fn replace(&mut self) {
-        if let Some(newer) = self.newer.take() {
-            self.base = newer;
-        }
-    }
-
-    fn discard(&mut self) {
-        self.replace();
-        self.mine.clone_from(&self.base.markdown);
-        self.refused = None;
+        shared.clone()
     }
 }
 
@@ -253,36 +67,41 @@ struct Shared {
     typing: RefCell<Typing>,
     /// The draft that this page wrote to `localStorage`.
     kept: RefCell<Option<Text>>,
+    views: RefCell<Vec<View>>,
+    /// What the telemetry heard last, so that it hears of each trouble once.
+    told: Cell<Option<AutosaveOutcome>>,
+    live: Weak<LiveTexts>,
     name: String,
     of: TextOf,
     api: Api,
 }
 
+/// A place on the page that shows the text.
+#[derive(Clone, Copy, PartialEq)]
+struct View {
+    /// Brings the later texts of the server, and takes each saved one.
+    here: Signal<Option<Text>>,
+    /// Counts the changes of `typing`, for those who read it.
+    changes: Signal<usize>,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub struct SavedText {
     shared: CopyValue<Rc<Shared>>,
-    here: Signal<Option<Text>>,
-    /// Counts the changes of `typing`, for those who read it.
     changes: Signal<usize>,
     status: Memo<Status>,
 }
 
 /// `saved` is the text that `here` has now. `here` brings the later ones and takes each saved one.
 pub fn use_saved_text(of: TextOf, saved: Text, here: Signal<Option<Text>>) -> SavedText {
-    let api: Api = use_context();
-    let name = use_signal(|| stored_name(&of.draft_name()));
-    let shared = use_hook(|| {
-        let name = name.peek().clone();
-        let draft: Option<Text> = stored(&name);
-        CopyValue::new(Rc::new(Shared {
-            typing: RefCell::new(Typing::new(saved, draft.clone())),
-            kept: RefCell::new(draft),
-            name,
-            of,
-            api,
-        }))
-    });
+    let workspace: Workspace = use_context();
     let changes = use_signal(|| 0);
+    let view = View { here, changes };
+    let shared = use_hook(|| {
+        let shared = workspace.texts().of(of, saved, workspace.api());
+        shared.views.borrow_mut().push(view);
+        CopyValue::new(shared)
+    });
     let status = use_memo(move || {
         changes.read();
         shared.peek().typing.borrow().status()
@@ -291,10 +110,11 @@ pub fn use_saved_text(of: TextOf, saved: Text, here: Signal<Option<Text>>) -> Sa
         changes.read();
         shared.peek().kept.borrow().is_some()
     };
+    let name = use_signal(|| shared.peek().name.clone());
     use_kept(name, has_draft, move || shared.peek().kept.borrow().clone());
+    use_drop(move || shared.peek().leave(view));
     let text = SavedText {
         shared,
-        here,
         changes,
         status,
     };
@@ -366,61 +186,119 @@ impl SavedText {
 
     /// Ends a conflict with the text of this page.
     pub fn replace(self) {
+        self.resolve(ConflictResolution::Replaced);
         self.change(Typing::replace);
         self.flush();
     }
 
-    /// Ends a conflict with the text of the server.
+    /// Ends a conflict with the text of the server, or drops a draft.
     pub fn discard(self) {
+        self.resolve(ConflictResolution::Discarded);
         self.change(Typing::discard);
+    }
+
+    fn resolve(self, how: ConflictResolution) {
+        if matches!(*self.status.peek(), Status::Conflict(_)) {
+            telemetry::record(ClientEventKind::Autosave {
+                outcome: AutosaveOutcome::Conflict,
+                resolution: Some(how),
+            });
+        }
     }
 
     fn start(self) {
         let shared = self.shared.peek().clone();
         let next = shared.typing.borrow_mut().next();
         if let Some(text) = next {
-            spawn_forever(self.send(shared, text));
-        }
-    }
-
-    async fn send(self, shared: Rc<Shared>, first: Text) {
-        let mut next = Some(first);
-        while let Some(text) = next {
-            let offline = || {
-                if let Some(sent) = &mut shared.typing.borrow_mut().sent {
-                    sent.is_lost = true;
-                }
-                self.show(&shared);
-            };
-            let answer = shared.of.save(&shared.api, text, offline).await;
-            let now = match &answer {
-                Ok(text) | Err(Unsaved::Overtaken(text)) => Some(text.clone()),
-                Err(Unsaved::Refused(_)) => None,
-            };
-            next = shared.typing.borrow_mut().answered(answer);
-            if let Some(now) = now {
-                take(self.here, now);
-            }
-            self.show(&shared);
+            spawn_forever(shared.send(text));
         }
     }
 
     fn change(self, change: impl FnOnce(&mut Typing)) {
         let shared = self.shared.peek().clone();
         change(&mut shared.typing.borrow_mut());
-        self.show(&shared);
-    }
-
-    /// Stores the draft, or forgets it when all is saved, and tells the page if it is still there.
-    fn show(mut self, shared: &Shared) {
-        shared.store_draft();
-        if let Ok(mut changes) = self.changes.try_write() {
-            *changes += 1;
-        }
+        shared.show();
     }
 }
 
 impl Shared {
+    async fn send(self: Rc<Self>, first: Text) {
+        let _held = platform::Held::new();
+        let mut next = Some(first);
+        while let Some(text) = next {
+            let offline = || {
+                if let Some(sent) = &mut self.typing.borrow_mut().sent {
+                    sent.is_lost = true;
+                }
+                self.show();
+            };
+            let answer = self.of.save(&self.api, text, offline).await;
+            let now = match &answer {
+                Ok(text) | Err(Unsaved::Overtaken(text)) => Some(text.clone()),
+                Err(Unsaved::Refused(_)) => None,
+            };
+            next = self.typing.borrow_mut().answered(answer);
+            if let Some(now) = now {
+                for view in self.views.borrow().iter() {
+                    take(view.here, now.clone());
+                }
+            }
+            self.show();
+        }
+        self.prune();
+    }
+
+    /// Stores the draft, or forgets it when all is saved, and tells the page if it is still there.
+    fn show(&self) {
+        self.store_draft();
+        self.tell();
+        for view in self.views.borrow().iter() {
+            let mut changes = view.changes;
+            if let Ok(mut changes) = changes.try_write() {
+                *changes += 1;
+            }
+        }
+    }
+
+    fn tell(&self) {
+        let outcome = match self.typing.borrow().status() {
+            Status::Conflict(_) => Some(AutosaveOutcome::Conflict),
+            Status::Refused(_) => Some(AutosaveOutcome::Refused),
+            Status::Offline => Some(AutosaveOutcome::Offline),
+            Status::Clean | Status::Dirty | Status::Saving | Status::Saved => None,
+        };
+        if self.told.replace(outcome) != outcome
+            && let Some(outcome) = outcome
+        {
+            telemetry::record(ClientEventKind::Autosave {
+                outcome,
+                resolution: None,
+            });
+        }
+    }
+
+    fn leave(&self, view: View) {
+        let mut views = self.views.borrow_mut();
+        views.retain(|other| *other != view);
+        let is_left = views.is_empty();
+        drop(views);
+        if is_left {
+            self.typing.borrow_mut().open(false);
+            self.prune();
+        }
+    }
+
+    /// Lets go of a text that no page shows and that has nothing to save.
+    fn prune(&self) {
+        let is_done = {
+            let typing = self.typing.borrow();
+            self.views.borrow().is_empty() && typing.sent.is_none() && !typing.is_dirty()
+        };
+        if is_done && let Some(live) = self.live.upgrade() {
+            live.0.borrow_mut().remove(&self.of);
+        }
+    }
+
     fn store_draft(&self) {
         let typing = self.typing.borrow();
         let mut kept = self.kept.borrow_mut();
@@ -437,134 +315,5 @@ impl Shared {
             let draft = kept.insert(Text { markdown, version });
             keep(&self.name, draft);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn text(markdown: &str, version: i32) -> Text {
-        Text {
-            markdown: markdown.to_owned(),
-            version,
-        }
-    }
-
-    fn typed(markdown: &str) -> Typing {
-        let mut typing = Typing::new(text("a", 1), None);
-        typing.open(true);
-        typing.write(markdown.to_owned());
-        typing
-    }
-
-    #[test]
-    fn a_text_is_sent_once_and_what_came_after_it_goes_next() {
-        let mut typing = typed("ab");
-        assert_eq!(typing.status(), Status::Dirty);
-        assert_eq!(typing.next(), Some(text("ab", 1)));
-        assert_eq!(typing.status(), Status::Saving);
-        typing.write("abc".to_owned());
-        assert_eq!(typing.next(), None, "one request at a time");
-        assert_eq!(typing.answered(Ok(text("ab", 2))), Some(text("abc", 2)));
-        assert_eq!(typing.answered(Ok(text("abc", 3))), None);
-        assert_eq!(typing.status(), Status::Saved);
-    }
-
-    #[test]
-    fn an_answer_sends_nothing_that_nobody_asked_to_send() {
-        let mut typing = typed("ab");
-        typing.next();
-        typing.write("abc".to_owned());
-        assert_eq!(typing.answered(Ok(text("ab", 2))), None);
-        assert_eq!(typing.status(), Status::Dirty);
-        assert_eq!(typing.next(), Some(text("abc", 2)));
-    }
-
-    #[test]
-    fn the_echo_of_an_own_save_is_no_conflict() {
-        let mut typing = typed("ab");
-        typing.next();
-        typing.write("abc".to_owned());
-        typing.arrived(text("ab", 2));
-        assert_eq!(typing.answered(Ok(text("ab", 2))), None);
-        assert_eq!(typing.status(), Status::Dirty);
-        assert_eq!(typing.next(), Some(text("abc", 2)));
-        typing.answered(Ok(text("abc", 3)));
-        // Read before the second save, and here after it.
-        typing.arrived(text("ab", 2));
-        typing.arrived(text("abc", 3));
-        assert_eq!(typing.mine, "abc");
-        assert_eq!(typing.status(), Status::Saved);
-    }
-
-    #[test]
-    fn a_text_of_someone_else_is_taken_in_only_when_nobody_types() {
-        let mut typing = Typing::new(text("a", 1), None);
-        typing.arrived(text("b", 2));
-        assert_eq!((&*typing.mine, typing.status()), ("b", Status::Clean));
-
-        typing.open(true);
-        typing.arrived(text("c", 3));
-        assert_eq!((&*typing.mine, typing.status()), ("b", Status::Clean));
-        typing.write("b!".to_owned());
-        assert_eq!(typing.status(), Status::Conflict(text("c", 3)));
-        assert_eq!(typing.next(), None);
-        typing.write("b".to_owned());
-        typing.open(false);
-        assert_eq!((&*typing.mine, typing.status()), ("c", Status::Clean));
-    }
-
-    #[test]
-    fn a_conflict_ends_with_one_of_the_two_texts() {
-        let overtaken = || {
-            let mut typing = typed("mine");
-            typing.next();
-            let theirs = Err(Unsaved::Overtaken(text("theirs", 2)));
-            assert_eq!(typing.answered(theirs), None);
-            assert_eq!(typing.status(), Status::Conflict(text("theirs", 2)));
-            typing
-        };
-        let mut typing = overtaken();
-        typing.replace();
-        assert_eq!(typing.next(), Some(text("mine", 2)));
-        let mut typing = overtaken();
-        typing.discard();
-        assert_eq!((&*typing.mine, typing.status()), ("theirs", Status::Clean));
-        assert_eq!(typing.next(), None);
-    }
-
-    #[test]
-    fn a_text_of_someone_else_that_comes_before_the_answer_waits_for_it() {
-        let mut typing = typed("mine");
-        typing.next();
-        typing.arrived(text("theirs", 3));
-        assert_eq!(typing.status(), Status::Saving);
-        typing.open(false);
-        assert_eq!(typing.answered(Ok(text("mine", 2))), None);
-        assert_eq!((&*typing.mine, typing.base.version), ("theirs", 3));
-    }
-
-    #[test]
-    fn a_draft_goes_on_unless_the_text_moved() {
-        let mut typing = Typing::new(text("a", 2), Some(text("mine", 2)));
-        assert_eq!(typing.next(), Some(text("mine", 2)));
-
-        let mut typing = Typing::new(text("a", 2), Some(text("mine", 1)));
-        assert_eq!(typing.status(), Status::Conflict(text("a", 2)));
-        assert_eq!(typing.next(), None);
-
-        let typing = Typing::new(text("a", 2), Some(text("a", 1)));
-        assert_eq!(typing.status(), Status::Clean);
-    }
-
-    #[test]
-    fn a_refused_text_stays_and_goes_again_when_asked() {
-        let mut typing = typed("mine");
-        typing.next();
-        typing.answered(Err(Unsaved::Refused("Too long.".to_owned())));
-        assert_eq!(typing.status(), Status::Refused("Too long.".to_owned()));
-        assert_eq!(typing.mine, "mine");
-        assert_eq!(typing.next(), Some(text("mine", 1)));
     }
 }

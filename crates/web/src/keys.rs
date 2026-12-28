@@ -84,6 +84,15 @@ pub enum Command {
 }
 
 impl Command {
+    /// Whether it only looks elsewhere on the page.
+    pub const fn is_movement(self) -> bool {
+        use Command::{Down, First, Last, Left, Right, ScreenDown, ScreenUp, Up};
+        matches!(
+            self,
+            Down | Up | ScreenDown | ScreenUp | First | Last | Left | Right
+        )
+    }
+
     pub const fn field(self) -> Option<Field> {
         Some(match self {
             Self::SetStatus => Field::Status,

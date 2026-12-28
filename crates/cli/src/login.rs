@@ -2,12 +2,12 @@ use std::io::{IsTerminal as _, Read as _};
 
 use clap::Subcommand;
 use serde_json::json;
-use topos_api::{Call, Client, ClientError, Me, ProblemType, Role, Token, TokenKind};
+use topos_api::{Call, ClientError, Me, ProblemType, Role, Token, TokenKind};
 
 use crate::connection::{Connection, HOW, Login, Secret, named_server, origin};
 use crate::failure::Failure;
 use crate::output::{line, note};
-use crate::session::{CommandResult, Options};
+use crate::session::{CommandResult, Options, client};
 
 /// Sign in, and see who you are.
 #[derive(Subcommand)]
@@ -36,10 +36,6 @@ impl Command {
     }
 }
 
-fn client(server: &str, token: &Secret) -> Client {
-    Client::new(server, Some(token.expose().to_owned()))
-}
-
 async fn login(url: Option<String>, options: &Options) -> CommandResult {
     Login::can_be_kept()?;
     let server = match url {
@@ -51,7 +47,9 @@ async fn login(url: Option<String>, options: &Options) -> CommandResult {
     };
     let server = server.ok_or_else(|| Failure::usage(format!("Which server? {HOW}")))?;
     let token = read_token(&server)?;
-    let me = client(&server, &token).send(&Me::get()).await?;
+    let me = client(&server, &token, &options.command)
+        .send(&Me::get())
+        .await?;
     let file = Login { server, token }.keep();
     let file = file.map_err(|e| Failure::io("The token works and cannot be saved", &e))?;
     let is_person = me.token.as_ref().map(|token| token.kind) == Some(TokenKind::Person);
@@ -95,7 +93,9 @@ async fn status(options: &Options) -> CommandResult {
         token,
         source,
     } = Connection::find()?;
-    let me = client(&server, &token).send(&Me::get()).await?;
+    let me = client(&server, &token, &options.command)
+        .send(&Me::get())
+        .await?;
     if options.json() {
         let status = json!({
             "server": server, "workspace": me.workspace, "user": me.user, "role": me.role,
@@ -128,7 +128,9 @@ async fn logout(options: &Options) -> CommandResult {
         return Ok(());
     };
     let me: Call<()> = Token::delete(&"me".into());
-    let revoked = client(&login.server, &login.token).send(&me).await;
+    let revoked = client(&login.server, &login.token, &options.command)
+        .send(&me)
+        .await;
     if let Err(ClientError::NoAnswer { .. }) = revoked {
         // Keep the file, so that a retry can still revoke the token.
         return Ok(revoked?);

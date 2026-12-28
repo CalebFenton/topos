@@ -217,3 +217,43 @@ test("the palette closes with the key that opened it", async ({ page }) => {
   await page.keyboard.press("Control+k");
   await expect(palette(page)).toHaveCount(0);
 });
+
+test("a dialog keeps the keys from the page below, also without the focus", async ({ page }) => {
+  await page.goto("projects");
+  await page.getByRole("button", { name: "New project" }).click();
+  const dialog = page.getByRole("dialog", { name: "New project" });
+  await expect(dialog.getByRole("textbox", { name: "Name" })).toBeFocused();
+  await page.keyboard.press("Control+k");
+  await expect(palette(page)).toHaveCount(0);
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press("Control+k");
+  await page.keyboard.press("c");
+  await press(page, "g i");
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/\/projects$/);
+  await page.keyboard.press("Control+k");
+  await expect(palette(page)).toBeVisible();
+});
+
+test("two teams chosen one after the other both join a project", async ({ page, workspace }) => {
+  await workspace.ann.post("teams", { key: "OPS", name: "Operations" });
+  await workspace.ann.post("teams", { key: "WEB", name: "Website" });
+  const { id } = await workspace.ann.post("projects", { name: "Launch", teams: ["ENG"] });
+  await page.goto(`project/${id}`);
+  let go = () => {};
+  const held = new Promise<void>((free) => (go = free));
+  await page.route("**/api/v1/projects/*", async (route) => {
+    if (route.request().method() === "PATCH") await held;
+    await route.fallback();
+  });
+  for (const name of ["Operations", "Website"]) {
+    await page.getByRole("button", { name: /^Teams: / }).click();
+    await page.getByRole("option", { name }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+  go();
+  await expect.poll(async () => (await workspace.ann.get(`projects/${id}`)).teams).toEqual(["ENG", "OPS", "WEB"]);
+});

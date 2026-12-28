@@ -62,6 +62,9 @@ export const field = (page: Page, name: string) => page.locator(`#field-${name}`
 /** The name of the issue or the project that is open. */
 export const heading = (page: Page) => page.getByRole("heading", { level: 1 }).last();
 
+/** Takes what the page tells of itself, for a test that counts each error of the console. */
+export const quiet = (page: Page) => page.route("**/api/v1/telemetry", (route) => route.fulfill({ status: 204 }));
+
 /** Answers a request as Topos does when it has a fault. */
 export const fault = (route: Route) =>
   route.fulfill({

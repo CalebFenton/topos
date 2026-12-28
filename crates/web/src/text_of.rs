@@ -12,7 +12,7 @@ use crate::saved_text::{Text, Unsaved};
 use crate::session::Workspace;
 
 /// What has a text with versions.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TextOf {
     Issue(IssueId),
     Project(ProjectId),

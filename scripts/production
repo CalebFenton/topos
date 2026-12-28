@@ -37,7 +37,8 @@ id() { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null; }
 start() {
   # Clear any stopped container left by an aborted deploy before recreating.
   compose rm --force server
-  compose up --detach --wait --wait-timeout 90 server caddy
+  compose up --detach --wait --wait-timeout 90 server
+  compose up --detach --wait --wait-timeout 90 caddy
 }
 
 rollback() {

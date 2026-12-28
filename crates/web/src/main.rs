@@ -55,6 +55,7 @@ mod settings;
 mod shell;
 mod similar;
 mod teams;
+mod telemetry;
 mod text_box;
 mod text_matches;
 mod text_of;
@@ -82,6 +83,7 @@ fn main() {
 
 #[component]
 fn App() -> Element {
+    use_hook(telemetry::keep_faults);
     use_context_provider(|| Signal::new(Preferences::stored()));
     rsx! {
         document::Link { rel: "icon", r#type: "image/svg+xml", href: platform::ICON }

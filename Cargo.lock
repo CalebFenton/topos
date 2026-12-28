@@ -4838,7 +4838,6 @@ dependencies = [
  "futures-channel",
  "futures-timer",
  "futures-util",
- "gloo-timers 0.3.0",
  "jiff 0.2.46",
  "percent-encoding",
  "reqwest 0.13.5",

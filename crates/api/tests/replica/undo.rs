@@ -1,5 +1,7 @@
 use serde_json::json;
-use topos_api::{Label, LabelId, MilestoneId, NotificationsPatch, ProjectId};
+use topos_api::{
+    Cycle, CycleId, CycleState, Label, LabelId, MilestoneId, NotificationsPatch, ProjectId,
+};
 
 use crate::*;
 
@@ -275,4 +277,165 @@ fn one_undo_takes_back_more_issues_than_one_request_holds() {
     for row in &rows {
         assert_eq!(world.drawn(row).status_id, row.status_id);
     }
+}
+
+fn refuse(world: &mut World, edit: &Edit) {
+    world.replica.apply(Event::Refused {
+        key: edit.key,
+        detail: "No.".to_owned(),
+    });
+}
+
+#[test]
+fn an_undo_passes_over_what_the_server_refused() {
+    let mut world = world();
+    let rows = [1, 2].map(|number| world.issue(number, 0));
+    let [one, two] = rows.each_ref();
+    world.arrive(11, &[one, two]);
+    world.edit(one, &priority(Priority::Low));
+    let refused = world.edit(two, &priority(Priority::High));
+    let trashed = world.replica.trash(&[one.id, two.id]);
+    refuse(&mut world, &refused);
+    refuse(&mut world, &trashed[0]);
+
+    let (edits, issues, _) = undone(&mut world);
+    assert_eq!(edits.len(), 1, "the other one is not in the trash");
+    assert_eq!(issues, [two.id]);
+    assert_eq!(undone(&mut world).1, [one.id]);
+    assert_eq!(world.drawn(one).priority, Priority::None);
+    assert!(world.replica.undo().is_none());
+}
+
+/// Cycle 1 of ENG is over, and cycle 2 is the active one.
+fn cycles(world: &mut World) -> [CycleId; 2] {
+    let cycle = |number, state| Cycle {
+        id: CycleId::new(),
+        team: "ENG".to_owned(),
+        number,
+        state,
+        starts_on: "2027-01-04".parse().unwrap(),
+        ends_on: "2027-01-10".parse().unwrap(),
+        progress: None,
+    };
+    let cycles = vec![
+        cycle(1, CycleState::Completed),
+        cycle(2, CycleState::Active),
+    ];
+    let ids = [cycles[0].id, cycles[1].id];
+    let mut names = teams(&[&world.team]);
+    names.cycles = cycles;
+    let rows = SyncRows {
+        names: Some(names),
+        ..SyncRows::default()
+    };
+    world.replica.apply(Event::Changed { seq: 10, rows });
+    ids
+}
+
+#[test]
+fn an_undo_closes_an_issue_again_that_left_a_completed_cycle() {
+    let mut world = world();
+    let [over, active] = cycles(&mut world);
+    let mut issue = world.issue(1, 3);
+    issue.cycle_id = Some(over);
+    world.arrive(11, &[&issue]);
+    world.edit(&issue, &status(world.team.statuses[1].id));
+    assert_eq!(world.drawn(&issue).cycle_id, Some(active));
+
+    let (edits, _, kept) = undone(&mut world);
+    assert_eq!((edits.len(), kept), (1, 0));
+    let back = world.drawn(&issue);
+    // Nothing goes into a cycle that is over.
+    assert_eq!((back.status_id, back.cycle_id), (issue.status_id, None));
+}
+
+#[test]
+fn an_undo_of_a_status_leaves_the_cycle_that_someone_else_chose() {
+    let mut world = world();
+    let [_, active] = cycles(&mut world);
+    let issue = world.issue(1, 1);
+    world.arrive(11, &[&issue]);
+    let edit = world.edit(&issue, &status(world.team.statuses[2].id));
+    let key = edit.key;
+    world.replica.apply(Event::Saved { key, seq: 12 });
+    let mut now = world.drawn(&issue).clone();
+    now.cycle_id = Some(active);
+    world.arrive(13, &[&now]);
+    assert_eq!(undone(&mut world).1, [issue.id]);
+    let back = world.drawn(&issue);
+    assert_eq!(
+        (back.status_id, back.cycle_id),
+        (issue.status_id, Some(active))
+    );
+}
+
+/// Moves the third issue behind the first, and gives it the rank `rank` as the server does.
+fn moved(world: &mut World, rank: i64) -> (IssueRow, IssueRow) {
+    let rows = [1, 2, 3].map(|number| world.issue(number, 0));
+    world.arrive(11, &rows.each_ref());
+    let [one, _, three] = rows;
+    let after = IssuePatch {
+        rank_after: Field(Some(Some(one.id.to_string().into()))),
+        ..IssuePatch::default()
+    };
+    let key = world.edit(&three, &after).key;
+    world.replica.apply(Event::Saved { key, seq: 12 });
+    let now = IssueRow {
+        rank,
+        ..three.clone()
+    };
+    world.arrive(12, &[&now]);
+    (three, now)
+}
+
+#[test]
+fn an_undo_leaves_an_issue_that_someone_else_moved_since() {
+    let mut world = world();
+    let (three, now) = moved(&mut world, 1500);
+    world.arrive(13, &[&IssueRow { rank: 700, ..now }]);
+    let (edits, _, kept) = undone(&mut world);
+    assert_eq!((edits.len(), kept), (0, 1));
+    assert_eq!(world.drawn(&three).rank, 700);
+}
+
+/// The server counts the issues in the trash too, which the browser does not have.
+#[test]
+fn an_undo_of_a_move_goes_by_the_rank_that_the_server_gave() {
+    let mut world = world();
+    let (three, _) = moved(&mut world, 1200);
+    let (edits, issues, kept) = undone(&mut world);
+    assert_eq!((edits.len(), issues, kept), (1, vec![three.id], 0));
+    assert!(world.drawn(&three).rank > 2000);
+}
+
+#[test]
+fn an_undo_finds_the_parent_whose_key_is_on_its_way() {
+    let mut world = world();
+    let mut ops = world.team.clone();
+    ops.id = TeamId::new();
+    ops.key = "OPS".to_owned();
+    for status in &mut ops.statuses {
+        status.id = StatusId::new();
+    }
+    let [mut child, parent, other] = [1, 2, 3].map(|number| world.issue(number, 0));
+    child.parent_id = Some(parent.id);
+    let rows = SyncRows {
+        names: Some(teams(&[&world.team, &ops])),
+        issues: vec![child.clone(), parent.clone(), other.clone()],
+        ..SyncRows::default()
+    };
+    world.replica.apply(Event::Changed { seq: 11, rows });
+    // Until the server gives it a number there, its key is `OPS-…`.
+    let to_ops = IssuePatch {
+        team: Some("OPS".into()).into(),
+        ..IssuePatch::default()
+    };
+    world.edit(&parent, &to_ops);
+    let under = IssuePatch {
+        parent: Some(Some(other.id.to_string().into())).into(),
+        ..IssuePatch::default()
+    };
+    world.edit(&child, &under);
+    assert_eq!(undone(&mut world).1, [child.id]);
+    assert_eq!(world.drawn(&child).parent_id, Some(parent.id));
 }

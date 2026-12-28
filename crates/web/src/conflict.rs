@@ -5,6 +5,9 @@ use topos_api::Actor;
 use crate::format::{When, Who};
 use crate::saved_text::Text;
 
+/// The answer to the key that saves, before the person chooses.
+pub const UNRESOLVED: &str = "Updated by someone else. Choose which version to keep above.";
+
 /// Someone else saved a text after the one that this person began from.
 #[component]
 pub fn Conflict(

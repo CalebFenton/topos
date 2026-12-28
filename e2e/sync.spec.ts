@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { assignee, current, fault, moveTo, open, pick, plain, priority, row, status } from "./page";
+import { assignee, current, fault, moveTo, open, pick, plain, priority, quiet, row, status } from "./page";
 import { wire } from "./wire";
 import { test } from "./workspace";
 
@@ -164,6 +164,7 @@ test("a page that a new version left behind reloads itself, once, and not over a
 
 test("the page runs under its content security policy, which stops a script in it", async ({ page, workspace }) => {
   await workspace.ann.issue("Under a policy");
+  await quiet(page);
   const refused: string[] = [];
   page.on("console", (message) => {
     if (message.text().includes("Content Security Policy")) refused.push(message.text());

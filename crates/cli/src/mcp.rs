@@ -9,7 +9,7 @@ use rmcp::model::{
 use rmcp::service::{RequestContext, RoleServer, ServerInitializeError};
 use rmcp::{ErrorData, ServiceExt as _};
 use serde_json::{Map, Value};
-use topos_api::{Client, Me, Role, TokenKind};
+use topos_api::{Client, ClientSurface, Me, Role, TokenKind};
 
 use self::operation::{Answered, Operation, compact};
 use self::tools::{CALL, DESCRIBE};
@@ -27,7 +27,7 @@ struct Tools {
 
 pub async fn serve(session: &ApiSession) -> CommandResult {
     let tools = Tools {
-        client: session.client().clone(),
+        client: session.client().clone().surface(ClientSurface::Mcp),
     };
     let running = match tools.serve(rmcp::transport::stdio()).await {
         Ok(running) => running,
@@ -65,7 +65,9 @@ impl Tools {
         mut arguments: Map<String, Value>,
     ) -> Result<Vec<String>, String> {
         if let Some(operation) = tools::direct(tool) {
-            let answered = self.run(operation, arguments).await;
+            let answered = self
+                .run(operation, arguments, &format!("tool:{tool}"))
+                .await;
             return answered.map_err(|failure| failure.to_string());
         }
         if !matches!(tool, DESCRIBE | CALL) {
@@ -95,7 +97,8 @@ impl Tools {
         if tool == DESCRIBE {
             return Ok(vec![operation.describe()]);
         }
-        let answered = self.run(operation, arguments).await;
+        let command = format!("op:{}", operation.name);
+        let answered = self.run(operation, arguments, &command).await;
         answered.map_err(|failure| {
             if failure.is(Exit::Usage) {
                 format!("{failure}\n\n{}", operation.describe())
@@ -105,15 +108,19 @@ impl Tools {
         })
     }
 
+    /// `command` is what the model called, for the server's telemetry.
     async fn run(
         &self,
         operation: &Operation,
         mut arguments: Map<String, Value>,
+        command: &str,
     ) -> Result<Vec<String>, Failure> {
         if operation.lists_similar() {
             arguments.entry("similar").or_insert(true.into());
         }
-        let answered = operation.run(&self.client, arguments).await;
+        let answered = operation
+            .run(&self.client.clone().command(command), arguments)
+            .await;
         let answer = match answered.map_err(|failure| {
             let hint = match operation {
                 _ if !failure.is(Exit::Error) || operation.reads() => return failure,

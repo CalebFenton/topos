@@ -1,5 +1,5 @@
-import { type Page, expect } from "@playwright/test";
-import { description, drawn, fault, field, newComment, open, openIssue, pick } from "./page";
+import { type Page, type Route, expect } from "@playwright/test";
+import { description, drawn, fault, field, newComment, open, openIssue, pick, quiet } from "./page";
 import { test } from "./workspace";
 
 const saved = (page: Page) => page.locator(".description .save-state");
@@ -107,8 +107,14 @@ test.describe("a description that someone else saves", () => {
     await page.keyboard.press("Control+Enter");
     await expect(conflict(page)).toContainText("Theirs.");
     await expect(description(page)).toHaveValue("Mine.");
+    // The key that saves has nothing to save before the person chooses, and says so.
+    await description(page).fill("Mine, still.");
+    await page.keyboard.press("Control+Enter");
+    await expect(page.locator(".description .failure")).toContainText("Choose which version to keep");
+    await expect(description(page)).toBeFocused();
     await page.getByRole("button", { name: "Keep saved text" }).click();
     await expect(drawn(page)).toHaveText("Theirs.");
+    await expect(page.locator(".description .failure")).toHaveCount(0);
   });
 });
 
@@ -130,6 +136,40 @@ test.describe("a description that cannot be saved", () => {
     await page.reload();
     await expect(drawn(page)).toHaveText("Written in a tunnel.");
     await expect.poll(async () => (await workspace.ann.read(key)).description).toBe("Written in a tunnel.");
+  });
+
+  test("goes out once and as it was written last, after a visit elsewhere", async ({ page, workspace }) => {
+    const key = await workspace.ann.issue("Left and opened again", { description: "Old." });
+    const line = page.locator(".issue", { hasText: "Left and opened again" });
+    await open(page);
+    await line.click();
+    await expect(drawn(page)).toHaveText("Old.");
+    const stop = (route: Route) => (route.request().method() === "PATCH" ? route.abort() : route.fallback());
+    await page.route("**/api/v1/issues/*", stop);
+    await page.keyboard.press("e");
+    await description(page).fill("First.");
+    await expect(saved(page)).toHaveText("Offline — saved locally");
+    // Within the app, so that the page goes on trying to send it.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await line.click();
+    await expect(drawn(page)).toHaveText("First.");
+    await expect(saved(page)).toHaveText("Offline — saved locally");
+    await page.keyboard.press("e");
+    await description(page).fill("Second.");
+
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "PATCH") sent.push(request.postDataJSON().description);
+    });
+    await page.unroute("**/api/v1/issues/*", stop);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect.poll(async () => (await workspace.ann.read(key)).description).toBe("Second.");
+    await expect(saved(page)).toHaveText("Saved");
+    await expect(conflict(page)).toHaveCount(0);
+    expect(sent).toEqual(["First.", "Second."]);
+    const drafts = () => Object.keys(localStorage).filter((name) => name.startsWith("draft:"));
+    await expect.poll(() => page.evaluate(drafts)).toEqual([]);
   });
 
   test("because the server fails says so, and not that the page is offline", async ({ page, workspace }) => {
@@ -288,6 +328,7 @@ test("hostile Markdown does nothing", async ({ page, workspace }) => {
   ].join("\n\n");
   const key = await workspace.agent.issue("<img src=x onerror=window.hacked=5>", { description: hostile });
   await workspace.agent.comment(key, hostile);
+  await quiet(page);
   const outside: string[] = [];
   const problems: string[] = [];
   page.on("request", (request) => {

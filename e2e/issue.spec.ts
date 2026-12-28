@@ -190,6 +190,10 @@ test("a create whose answer is lost makes one issue", async ({ page, workspace }
   await page.keyboard.press("c");
   await page.keyboard.type("Only once");
   await page.keyboard.press("Control+Enter");
+  // The person sends it again, and the page does not do so by itself.
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("Could not create issue");
+  expect(sent).toBe(1);
+  await page.keyboard.press("Control+Enter");
   await expect(page.locator(".message a")).toBeVisible();
   expect(sent).toBe(2);
   expect(await workspace.ann.titles('"Only once"')).toEqual(["Only once"]);

@@ -61,6 +61,11 @@ impl Command {
             Self::Delete { issue, url } => {
                 let links = session.send(&Link::list(&issue)).await?.items;
                 let Some(link) = links.iter().find(|link| link.url == url.as_str()) else {
+                    // The answer to the first try was lost, and the link is gone since then.
+                    if session.key().is_some() && !session.dry_run() {
+                        session.say_done("Deleted", "link", url.as_str());
+                        return Ok(());
+                    }
                     let why = format!("{issue} has no link {}.", url.as_str());
                     let all = links.into_iter().map(|link| link.url).collect();
                     return Err(Failure::new(Exit::NotFound, why).with_candidates(all));

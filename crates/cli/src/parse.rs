@@ -194,8 +194,10 @@ pub fn read(arguments: Vec<OsString>) -> Result<(Cli, Flags), Stop> {
             });
         }
     };
-    let cli = Cli::from_arg_matches(&matches)
+    let mut cli = Cli::from_arg_matches(&matches)
         .map_err(|error| Failure::usage(first_line(&error.to_string())))?;
+    let names = std::iter::successors(matches.subcommand(), |(_, verb)| verb.subcommand());
+    cli.options.command = names.map(|(name, _)| name).collect::<Vec<_>>().join(".");
     if cli.options.dry_run && global_flags(&path) != GlobalFlags::Write {
         let why = format!("{} does not take --dry-run.", path.join(" "));
         return Err(Failure::usage(why).into());

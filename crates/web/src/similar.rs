@@ -2,12 +2,16 @@
 //! person judges them by their titles; no score decides.
 
 use dioxus::prelude::*;
-use topos_api::{IssueId, Ref, RelationType, SearchQuery, SearchResult, SimilarQuery};
+use topos_api::{
+    ClientEventKind, IssueId, Ref, RelationType, SearchQuery, SearchResult, SimilarAction,
+    SimilarQuery,
+};
 
 use crate::commands::{Commands, OpenDialog};
 use crate::issue_link::IssueItem;
 use crate::search::{Hit, excerpt, searchable, use_asked};
 use crate::session::Workspace;
+use crate::telemetry;
 
 /// Characters of a draft's description that are searched for along with its title.
 const START: usize = 400;
@@ -24,7 +28,11 @@ pub fn draft_query(title: &str, markdown: &str) -> Option<SearchQuery> {
 }
 
 #[component]
-pub fn SimilarToDraft(query: ReadSignal<Option<SearchQuery>>, onopen: EventHandler) -> Element {
+pub fn SimilarToDraft(
+    query: ReadSignal<Option<SearchQuery>>,
+    onshow: EventHandler<usize>,
+    onopen: EventHandler,
+) -> Element {
     let workspace: Workspace = use_context();
     let asked = use_asked(move || query.read().clone());
     let found = use_memo(move || {
@@ -34,6 +42,7 @@ pub fn SimilarToDraft(query: ReadSignal<Option<SearchQuery>>, onopen: EventHandl
         found.retain(|one| replica.issue(one.id).is_some());
         found
     });
+    use_effect(move || onshow.call(found.read().len()));
     if found.read().is_empty() {
         return rsx! {};
     }
@@ -100,6 +109,10 @@ pub fn SimilarIssues(issue: IssueId) -> Element {
     if hits.read().is_empty() {
         return rsx! {};
     }
+    let tell = move |action| {
+        let shown = hits.peek().len();
+        telemetry::record(ClientEventKind::Similar { shown, action });
+    };
     let relate = move |how: RelationType, other: IssueId| {
         let (named, other) = (issue.to_string().into(), other.to_string().into());
         workspace.change(Some(issue), how.add(&named, &other));
@@ -109,23 +122,36 @@ pub fn SimilarIssues(issue: IssueId) -> Element {
             h2 { "Similar issues" }
             ul {
                 for Hit { issue: other, comment } in hits() {
-                    IssueItem { key: "{other}", issue: other, comment,
+                    IssueItem {
+                        key: "{other}",
+                        issue: other,
+                        comment,
+                        onopen: move |()| tell(SimilarAction::Open),
                         button {
                             class: "quiet",
                             title: "Add as related issue",
-                            onclick: move |_| relate(RelationType::Related, other),
+                            onclick: move |_| {
+                                tell(SimilarAction::Related);
+                                relate(RelationType::Related, other);
+                            },
                             "Related"
                         }
                         button {
                             class: "quiet",
                             title: "Close this issue as a duplicate of that one",
-                            onclick: move |_| relate(RelationType::DuplicateOf, other),
+                            onclick: move |_| {
+                                tell(SimilarAction::Duplicate);
+                                relate(RelationType::DuplicateOf, other);
+                            },
                             "Duplicate"
                         }
                         button {
                             class: "quiet",
                             title: "Merge this issue into that one",
-                            onclick: move |_| commands.show(OpenDialog::Merge { issue, into: other }),
+                            onclick: move |_| {
+                                tell(SimilarAction::Merge);
+                                commands.show(OpenDialog::Merge { issue, into: other });
+                            },
                             "Merge…"
                         }
                     }

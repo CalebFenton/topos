@@ -130,7 +130,6 @@ pub fn FieldButton<T: Clone + PartialEq + 'static>(
     choices: Callback<(), Choices<T>>,
     #[props(default)] stays_open: bool,
     onpick: EventHandler<T>,
-    #[props(default)] onclose: EventHandler,
     children: Element,
 ) -> Element {
     let mut open = use_signal(|| None::<At>);
@@ -153,10 +152,7 @@ pub fn FieldButton<T: Clone + PartialEq + 'static>(
                 choices,
                 stays_open,
                 onpick,
-                onclose: move |()| {
-                    open.set(None);
-                    onclose.call(());
-                },
+                onclose: move |()| open.set(None),
             }
         }
     }

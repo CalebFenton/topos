@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{Api, Event, RequestError, Rows};
+use super::{Api, Event, Link, RequestError, Rows};
 
 /// Server limit per batch update request.
 pub(crate) const BATCH: usize = 50;
@@ -174,7 +174,7 @@ pub async fn send(api: Api, mut writes: UnboundedReceiver<Write>, mut emit: impl
     }) = writes.next().await
     {
         request.key = Some(key.to_string());
-        let answer = api.write(request, || {}).await;
+        let answer = api.write(request, || emit(Event::Link(Link::Lost))).await;
         emit(match &answer {
             Ok(answer) => Event::Saved {
                 key,

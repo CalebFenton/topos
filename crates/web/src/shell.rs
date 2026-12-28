@@ -1,8 +1,8 @@
 use dioxus::prelude::*;
 use topos_api::replica::{Address, Replica};
 use topos_api::{
-    Category, Color, Favorite, IssueId, Layout, Names, ObjectKind, Project, ProjectId,
-    ProjectStatus, View,
+    Category, Color, CommandTrigger, Favorite, IssueId, Layout, Names, ObjectKind, Project,
+    ProjectId, ProjectStatus, View,
 };
 
 use crate::commands::Commands;
@@ -16,6 +16,7 @@ use crate::platform;
 use crate::route::Route;
 use crate::session::{Notice, Workspace};
 use crate::settings::WorkspaceMenu;
+use crate::telemetry::PageVisits;
 
 pub const SIDEBAR: &str = "sidebar";
 
@@ -37,6 +38,7 @@ pub fn Shell() -> Element {
         }
         Dialogs {}
         Notice {}
+        PageVisits {}
     }
 }
 
@@ -263,7 +265,7 @@ fn CommandButton(
         button {
             onclick: move |_| {
                 platform::hide_popover(SIDEBAR);
-                commands.run(command);
+                commands.run(command, CommandTrigger::Button);
             },
             Icon { glyph }
             span { "{name}" }

@@ -2,9 +2,9 @@ use dioxus::prelude::*;
 use jiff::Timestamp;
 use topos_api::Actor;
 
-use crate::api::{Failure, use_form_request};
+use crate::api::{Failure, FormRequest, use_form_request};
 use crate::attach::{AttachButton, Attaching, use_attaching};
-use crate::conflict::Conflict;
+use crate::conflict::{Conflict, UNRESOLVED};
 use crate::format::{When, Who};
 use crate::markdown::{Markdown, toggled};
 use crate::markdown_keys::is_system;
@@ -74,13 +74,13 @@ fn LiveText(
         }
     });
     let onkeydown = use_callback(move |event: KeyboardEvent| {
-        let is_done = match event.key() {
-            Key::Escape => true,
-            Key::Enter => is_system(&event),
-            _ => false,
-        };
+        let saves = event.key() == Key::Enter && is_system(&event);
+        let is_done = saves || event.key() == Key::Escape;
         if is_done && !event.is_composing() {
             event.prevent_default();
+            if saves && matches!(text.status(), Status::Conflict(_)) {
+                return form.fail(UNRESOLVED.to_owned());
+            }
             leave.call(());
             platform::focus(PAGE);
         }
@@ -101,7 +101,7 @@ fn LiveText(
     rsx! {
         section { class: "description", "aria-label": "Description", onfocusout,
             if let Status::Conflict(theirs) = &status {
-                DescriptionConflict { text, saved: theirs.clone(), by: by.clone(), writing }
+                DescriptionConflict { text, saved: theirs.clone(), by: by.clone(), writing, form }
             }
             if is_writing {
                 Writing { text, ontyped, attaching, caret: caret(), focus: writing(), onkeydown }
@@ -151,8 +151,14 @@ fn DescriptionConflict(
     saved: Text,
     by: Option<(Actor, Timestamp)>,
     writing: Signal<bool>,
+    form: FormRequest,
 ) -> Element {
     let mut writing = writing;
+    let mut end = move || {
+        form.dismiss();
+        writing.set(false);
+        platform::focus(PAGE);
+    };
     rsx! {
         Conflict {
             mine: text.mine(),
@@ -160,13 +166,11 @@ fn DescriptionConflict(
             by,
             onreplace: move |()| {
                 text.replace();
-                writing.set(false);
-                platform::focus(PAGE);
+                end();
             },
             ondiscard: move |()| {
                 text.discard();
-                writing.set(false);
-                platform::focus(PAGE);
+                end();
             },
         }
     }

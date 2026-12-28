@@ -111,6 +111,8 @@ async fn page(client: &Client, after: Option<IssueId>) -> Result<SyncPage, Link>
 async fn open(client: &Client, call: &Request) -> Result<reqwest::Response, Link> {
     match within(ANSWER, client.open(call)).await {
         Some(Ok(answer)) => Ok(answer),
+        // A proxy says it, and nothing about what Topos and this page have to say to each other.
+        Some(Err(ClientError::Refused(problem))) if problem.request_id.is_nil() => Err(Link::Lost),
         Some(Err(ClientError::Refused(problem))) => Err(match problem.r#type {
             ProblemType::Unauthenticated | ProblemType::Forbidden => Link::Refused(problem.detail),
             _ => Link::Outdated,

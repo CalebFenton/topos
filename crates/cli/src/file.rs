@@ -189,7 +189,7 @@ pub async fn fetch(
     call: &Request,
     save_to: Option<&Path>,
 ) -> Result<String, Failure> {
-    let answer = client.open(call).await?;
+    let answer = client.download(call).await?;
     if let Some(path) = save_to {
         let size = save(answer, path).await?;
         return Ok(format!("Saved {size} bytes at {}.", path.display()));
@@ -204,7 +204,7 @@ pub async fn fetch(
 
 /// Puts the bytes at `path` when all of them are here. Until then what was there stays.
 async fn save(mut answer: Response, path: &Path) -> Result<usize, Failure> {
-    let cannot = |error| Failure::usage(format!("{}: {error}", path.display()));
+    let cannot = |error| Failure::io(&format!("saving file {}", path.display()), &error);
     let part = Part(path.with_file_name(format!(".{}.part", Uuid::now_v7())));
     let mut file = std::fs::File::create_new(&part.0).map_err(cannot)?;
     let mut size = 0;

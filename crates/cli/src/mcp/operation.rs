@@ -219,7 +219,11 @@ impl Operation {
         client: &Client,
         mut arguments: Map<String, Value>,
     ) -> Result<Answered, Failure> {
-        let save_to = arguments.remove("saveTo").filter(|_| self.gives_file);
+        let save_to = match arguments.remove("saveTo").filter(|_| self.gives_file) {
+            None | Some(Value::Null) => None,
+            Some(Value::String(path)) => Some(path),
+            Some(_) => return Err(Failure::usage("`saveTo` is a file path string.")),
+        };
         let mut call = self.call(arguments).map_err(Failure::usage)?;
         if self.writes_once() {
             call.key = Some(retry_key::of_create(&mut call, []));
@@ -227,7 +231,7 @@ impl Operation {
         if !self.gives_file {
             return Ok(Answered::Json(client.answer(&call).await?));
         }
-        let save_to = save_to.as_ref().and_then(Value::as_str).map(Path::new);
+        let save_to = save_to.as_deref().map(Path::new);
         let file = crate::file::fetch(client, &call, save_to).await?;
         Ok(Answered::File(file))
     }

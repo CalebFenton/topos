@@ -87,13 +87,15 @@ pub enum Event {
 impl Replica {
     pub fn apply(&mut self, event: Event) {
         match event {
+            // Nobody follows the stream after these two, so that nothing brings the link back.
+            Event::Link(_) if matches!(self.link, Link::Outdated | Link::Refused(_)) => {}
             Event::Link(link) => self.link = link,
             Event::Loaded { seq, me, rows } => {
                 self.confirmed = *rows;
                 self.confirmed.names.me = me;
                 // `rows` hold a saved write, or the stream sends it again after `seq`.
                 // After a backup restore, the stream may never reach its `saved_at`.
-                self.pending.retain(|p| p.saved_at.is_none());
+                self.land(|_| true);
                 self.reached(seq);
             }
             Event::Changed { seq, rows } => {
@@ -111,6 +113,7 @@ impl Replica {
                 if let Some(at) = self.pending.iter().position(|p| p.key == key)
                     && let Some(refused) = self.pending.remove(at)
                 {
+                    self.forget(key);
                     let issues = refused.issues;
                     self.refusals.push(Refusal { issues, detail });
                 }
@@ -149,9 +152,11 @@ impl Replica {
         let touched: Vec<_> = touched.map(|(before, _)| before.id).collect();
         let mut patch = patch.clone();
         let mut edits = Vec::new();
+        let mut keys = FxHashMap::default();
         for issues in touched.chunks(edit::BATCH) {
             let part = Edit::new(issues.to_vec(), EditKind::Change(Box::new(patch.clone())));
             self.push(&part);
+            keys.extend(issues.iter().map(|issue| (*issue, part.key)));
             edits.push(part);
             // Chain `rankAfter` onto the previous chunk's last issue so chunks stay in order.
             if patch.rank_after.0.is_some() {
@@ -164,7 +169,8 @@ impl Replica {
         let changed = changed.into_iter().filter_map(|(before, place)| {
             let after = self.issue(before.id)?;
             let place = place.filter(|_| open || before.rank != after.rank);
-            self.difference(&patch, before, after, place)
+            let key = *keys.get(&before.id)?;
+            self.difference(key, &patch, before, after, place)
         });
         (edits, changed.collect())
     }
@@ -174,7 +180,8 @@ impl Replica {
         let here: Vec<_> = here.copied().collect();
         let edits = self.each(&here, &EditKind::Trash);
         if !here.is_empty() {
-            self.remember(Act::Trashed(here));
+            let keys = edits.iter().map(|edit| edit.key);
+            self.remember(Act::Trashed(keys.zip(here).collect()));
         }
         edits
     }
@@ -223,9 +230,20 @@ impl Replica {
 
     fn reached(&mut self, seq: i64) {
         self.seq = seq;
-        self.pending
-            .retain(|p| p.saved_at.is_none_or(|at| at > seq));
+        self.land(|at| at <= seq);
         self.redo();
+    }
+
+    /// Drops the saved writes that the rows of the server have by now.
+    fn land(&mut self, is_there: impl Fn(i64) -> bool) {
+        let (acts, issues) = (&mut self.acts, &self.confirmed.issues);
+        self.pending.retain(|pending| {
+            let has_landed = pending.saved_at.is_some_and(&is_there);
+            if has_landed {
+                undo::landed(acts, pending.key, issues);
+            }
+            !has_landed
+        });
     }
 
     fn redo(&mut self) {

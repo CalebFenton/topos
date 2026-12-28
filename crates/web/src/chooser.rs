@@ -1,11 +1,12 @@
 use dioxus::prelude::*;
-use topos_api::{Category, Color, Priority, User};
+use topos_api::{Category, ClientEventKind, Color, Priority, User};
 
 use crate::dialog::Dialog;
 use crate::fuzzy::{Query, ranked};
 use crate::icons::{Avatar, Dot, Glyph, Icon, Nobody, PriorityIcon, StatusIcon};
 use crate::platform;
 use crate::search::Search;
+use crate::telemetry;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice<T> {
@@ -90,6 +91,34 @@ impl At {
     }
 }
 
+/// What the telemetry hears of a chooser when it closes.
+struct Visit {
+    words: String,
+    shown: usize,
+    picked: Option<usize>,
+}
+
+fn use_visit(title: &str) -> CopyValue<Visit> {
+    let title = use_hook(|| title.to_owned());
+    let visit = use_hook(|| {
+        CopyValue::new(Visit {
+            words: String::new(),
+            shown: 0,
+            picked: None,
+        })
+    });
+    use_drop(move || {
+        let visit = visit.read();
+        telemetry::record(ClientEventKind::Chooser {
+            chooser: title,
+            query: telemetry::short(&visit.words),
+            shown: visit.shown,
+            picked: visit.picked,
+        });
+    });
+    visit
+}
+
 #[component]
 pub fn Chooser<T: Clone + PartialEq + 'static>(
     title: String,
@@ -104,6 +133,8 @@ pub fn Chooser<T: Clone + PartialEq + 'static>(
     // `None` selects the choice marked `now`.
     let mut place = use_signal(|| None::<usize>);
     let found = use_memo(move || find.call(written()));
+    let mut visit = use_visit(&title);
+    visit.write().shown = found.read().len();
     let place_now = use_memo(move || {
         let found = found.read();
         let now = || found.iter().position(|choice| choice.now);
@@ -117,7 +148,10 @@ pub fn Chooser<T: Clone + PartialEq + 'static>(
         place.set(Some(at));
         let value = found.peek().get(at).map(|choice| choice.value.clone());
         match value {
-            Some(value) => onpick.call(value),
+            Some(value) => {
+                visit.write().picked = Some(at);
+                onpick.call(value);
+            }
             None => onclose.call(()),
         }
     };
@@ -154,6 +188,7 @@ pub fn Chooser<T: Clone + PartialEq + 'static>(
                         if let Some(search) = search {
                             search.typed(&words);
                         }
+                        visit.write().words.clone_from(&words);
                         written.set(words);
                     },
                     onkeydown,

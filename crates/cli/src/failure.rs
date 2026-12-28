@@ -182,7 +182,7 @@ impl From<Problem> for Failure {
             401 | 403 => Exit::Auth,
             404 => Exit::NotFound,
             409 => Exit::Conflict,
-            429 | 500.. => Exit::Error,
+            408 | 429 | 500.. => Exit::Error,
             _ if !wrong.is_empty() && wrong.iter().all(unknown) => Exit::NotFound,
             _ => Exit::Usage,
         };

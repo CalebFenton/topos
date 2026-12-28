@@ -4,12 +4,19 @@
 use dioxus::prelude::*;
 use serde::de::DeserializeOwned;
 use topos_api::replica::{Api, RequestError};
-use topos_api::{Call, Client};
+use topos_api::{Call, Client, ClientSurface};
+use uuid::Uuid;
 
 use crate::platform;
 
+thread_local! {
+    /// Names this load of the page in each request.
+    static PAGE_LOAD: String = format!("page:{}", Uuid::now_v7());
+}
+
 pub fn client() -> Client {
-    Client::new(&platform::server(), None)
+    let client = Client::new(&platform::server(), None).surface(ClientSurface::Web);
+    PAGE_LOAD.with(|id| client.session(id))
 }
 
 pub fn api(client: Client) -> Api {

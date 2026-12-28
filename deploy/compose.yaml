@@ -4,9 +4,9 @@ name: topos
 
 x-service: &service
   restart: unless-stopped
-  # The log of a container outlives it, so a deploy keeps that of the server before it. The host's
-  # journal limits the size. `docker compose logs` reads the running container as before.
-  logging: { driver: journald }
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
 
 # Keep pinned to the same image as root compose.yaml (used by tests).
 x-postgres: &postgres
@@ -15,6 +15,9 @@ x-postgres: &postgres
 
 x-topos: &topos
   <<: *service
+  # The log of a container outlives it, so a deploy keeps that of the server before it. The host's
+  # journal limits the size. `docker compose logs` reads the running container as before.
+  logging: { driver: journald }
   pull_policy: never
   read_only: true
   # Uploaded files directory; scripts/production pre-creates it owned by nobody.
@@ -137,13 +140,11 @@ configs:
         }
       }
 
-  # Init script for an empty data dir: creates the unprivileged roles (migrations grant privileges).
-  # topos_analyst has no password: only `scripts/production query` logs in, on the local socket.
+  # Init script for an empty data dir: creates unprivileged topos_app (migrations grant privileges).
   roles:
     content: |
       \getenv password TOPOS_APP_PASSWORD
       create role topos_app login password :'password'; -- a variable, betterleaks:allow
-      create role topos_analyst login;
 
   # Verify each dump with pg_restore and retain 14. Skips empty DBs so a fresh
   # host does not overwrite or mask dumps to restore. Files are deduplicated

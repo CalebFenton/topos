@@ -4,7 +4,7 @@ use topos_api::replica::RequestError;
 use topos_api::{Comment, CommentBody, CommentId, IssueId, NewComment, ProblemType, Ref, Role};
 
 use crate::api::use_form_request;
-use crate::conflict::Conflict;
+use crate::conflict::{Conflict, UNRESOLVED};
 use crate::draft::{Draft, use_draft};
 use crate::format::{When, Who};
 use crate::issue_details::Details;
@@ -145,10 +145,7 @@ fn CommentEditor(comment: Comment, text: SavedText, onclose: EventHandler) -> El
     let is_saving = matches!(status, Status::Saving | Status::Offline);
     let onsave = move |()| match text.status() {
         Status::Clean | Status::Saved => onclose.call(()),
-        Status::Conflict(_) => {
-            let why = "Updated by someone else. Choose which version to keep above.";
-            form.fail(why.to_owned());
-        }
+        Status::Conflict(_) => form.fail(UNRESOLVED.to_owned()),
         Status::Dirty | Status::Refused(_) => text.flush(),
         Status::Saving | Status::Offline => {}
     };

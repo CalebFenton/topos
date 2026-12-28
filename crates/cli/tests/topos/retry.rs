@@ -174,3 +174,78 @@ async fn a_download_that_breaks_off_leaves_the_file_alone(owner: PgPool) {
     };
     Acme::start(owner).await.run(script).await;
 }
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn link_delete_recovers_from_a_lost_answer(owner: PgPool) {
+    let script = |cli: &Cli| {
+        cli.text("issue create -T ENG -t One");
+        cli.text("link create ENG-1 https://x.test/a");
+        let delete = "link delete ENG-1 https://x.test/a";
+        let gone = recover(cli, "DELETE /api/v1/links/", delete);
+        assert_eq!(gone, "Deleted link https://x.test/a.");
+        assert_eq!(cli.text("link list ENG-1"), "");
+        // Without the key it is a mistake, and not another try.
+        cli.error(3, delete);
+    };
+    Acme::start(owner).await.run(script).await;
+}
+
+/// The key that is given again finds the issue where it is now, or as it was.
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_replayed_create_follows_a_merge_and_survives_the_end_of_the_issue(owner: PgPool) {
+    let acme = Acme::start(owner).await;
+    let create = "issue create -T ENG -t Twice --idempotency-key k";
+    let merge = move |cli: &Cli| {
+        cli.text("issue create -T ENG -t Kept");
+        assert_eq!(
+            cli.text(&format!("{create} --fields title")),
+            r#"{"title":"Twice"}"#
+        );
+        let again = cli.text(&format!("{create} --fields title"));
+        assert_eq!(again, r#"{"title":"Twice","replayed":true}"#);
+        cli.error(2, "issue create -T ENG -t Wrong --fields nothing");
+        assert_eq!(
+            count(cli, "issue list"),
+            2,
+            "nothing is made for a wrong field"
+        );
+        cli.text("issue merge ENG-2 --into ENG-1 --yes");
+        assert_eq!(cli.text(create), "ENG-1  Backlog  none  -  Kept");
+        let title = cli.text(&format!("{create} --fields title"));
+        assert_eq!(title, r#"{"title":"Kept","replayed":true}"#);
+        cli.text("issue delete ENG-1");
+    };
+    acme.run(merge).await;
+    let long_ago = "begin; set local session_replication_role = replica;
+                    update issues set trashed_at = now() - interval '31 days'; commit";
+    let long_ago = sqlx::raw_sql(long_ago).execute(&acme.server.owner);
+    long_ago.await.unwrap();
+    acme.server.store.prune().await.unwrap();
+    let erased = move |cli: &Cli| {
+        let made = cli.text(create);
+        assert!(
+            made.starts_with("ENG-2  Backlog  none  -  Twice\n"),
+            "{made}"
+        );
+        let title = cli.text(&format!("{create} --fields title"));
+        assert_eq!(title, r#"{"title":"Twice","replayed":true}"#);
+    };
+    acme.run(erased).await;
+}
+
+#[sqlx::test(migrator = "topos_server::store::MIGRATOR")]
+async fn a_download_waits_for_a_server_that_restarts(owner: PgPool) {
+    let script = |cli: &Cli| {
+        let scratch = Scratch::new();
+        let log = scratch.file("run.log", b"panicked");
+        let markdown = cli.text(&format!("file upload {log}"));
+        let (_, link) = markdown.trim_end_matches(')').rsplit_once('(').unwrap();
+        let through = cli.at(&proxy::start(&cli.url, "GET /api/v1/files/", Fault::Busy));
+        assert_eq!(through.text(&format!("file get {link}")), "panicked");
+        // A disk that takes no file is no mistake of the command.
+        let nowhere = scratch.path("none/run.log");
+        let errors = cli.error(1, &format!("file get {link} -o {nowhere}"));
+        assert!(errors.contains("saving file"), "{errors}");
+    };
+    Acme::start(owner).await.run(script).await;
+}

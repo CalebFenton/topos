@@ -287,6 +287,12 @@ async fn a_file_is_sent_from_a_path_and_saved_to_one(owner: PgPool) {
         let saved = session.other("getFileContent", &save).unwrap();
         assert!(saved.starts_with("Saved 9 bytes"), "{saved}");
         assert_eq!(std::fs::read(&copy).unwrap(), b"panicked\n");
+        let number = json!({ "file": sent["id"], "saveTo": 7 });
+        let number = session.other("getFileContent", &number).unwrap_err();
+        assert!(
+            number.starts_with("`saveTo` is a file path string."),
+            "{number}"
+        );
         let none = json!({ "path": "/nonexistent/x.log" });
         let none = session.other("uploadFile", &none).unwrap_err();
         assert!(none.starts_with("/nonexistent/x.log: "), "{none}");

@@ -2,11 +2,11 @@ use clap::Args;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use topos_api::{Answer, Call, Client, ClientError, Method, Page, Ref};
+use topos_api::{Answer, Call, Client, ClientError, ClientSurface, Method, Page, Ref};
 use uuid::Uuid;
 
-use crate::connection::Connection;
-use crate::failure::Failure;
+use crate::connection::{Connection, Secret, variable};
+use crate::failure::{Exit, Failure};
 use crate::output::{self, Text, note, without_nulls};
 use crate::retry_key;
 
@@ -28,11 +28,37 @@ pub struct Options {
     /// Print help.
     #[arg(short, long, global = true, hide = true, action = clap::ArgAction::Help)]
     help: Option<bool>,
+    /// Which command this is, for the server's telemetry: `issue.claim`.
+    #[arg(skip)]
+    pub command: String,
 }
 
 impl Options {
     pub fn json(&self) -> bool {
         self.json || self.fields.is_some()
+    }
+}
+
+/// Where an agent finds the ID of its own session, and what that ID is of.
+const SESSIONS: [(&str, &str); 5] = [
+    ("PI_SESSION_ID", "pi"),
+    ("CLAUDE_CODE_SESSION_ID", "claude"),
+    ("CODEX_THREAD_ID", "codex"),
+    ("ANTIGRAVITY_CONVERSATION_ID", "antigravity"),
+    ("PASEO_AGENT_ID", "paseo"),
+];
+
+/// A client that says which command sends its requests, and from which session of an agent.
+pub fn client(server: &str, token: &Secret, command: &str) -> Client {
+    let client = Client::new(server, Some(token.expose().to_owned()))
+        .user_agent(concat!("toposctl/", env!("CARGO_PKG_VERSION")))
+        .surface(ClientSurface::Cli)
+        .command(command);
+    let mut sessions = SESSIONS.iter();
+    let session = sessions.find_map(|(name, of)| Some(format!("{of}:{}", variable(name)?)));
+    match session {
+        Some(session) => client.session(&session),
+        None => client,
     }
 }
 
@@ -47,10 +73,7 @@ pub type CommandResult = Result<(), Failure>;
 impl ApiSession {
     pub fn new(options: Options) -> Result<Self, Failure> {
         let connection = Connection::find()?;
-        let client = Client::new(
-            &connection.server,
-            Some(connection.token.expose().to_owned()),
-        );
+        let client = client(&connection.server, &connection.token, &options.command);
         let zone = std::env::var("TOPOS_TIME_ZONE").ok();
         Ok(Self {
             client: client.time_zone(zone.filter(|zone| !zone.is_empty())),
@@ -105,14 +128,17 @@ impl ApiSession {
     /// Sends a write that answers nothing, and says what it did: `Deleted label bug.`
     pub async fn done(&self, call: Call<()>, did: &str, what: &str, name: &str) -> CommandResult {
         self.answer(call).await?;
+        self.say_done(did, what, name);
+        Ok(())
+    }
+
+    pub fn say_done(&self, did: &str, what: &str, name: &str) {
         if !self.json() {
-            output::line(&format!("{did} {what} {name}."));
-            return Ok(());
+            return output::line(&format!("{did} {what} {name}."));
         }
         let mut done = json!({ did.to_lowercase(): true, what: name });
         self.mark(&mut done);
         output::line(&done.to_string());
-        Ok(())
     }
 
     pub async fn list<T: DeserializeOwned + Text>(
@@ -160,8 +186,16 @@ impl ApiSession {
         self.client.send(call).await
     }
 
-    pub async fn answer<T>(&self, mut call: Call<T>) -> Result<Answer<Value>, Failure> {
-        if let Some(fields) = &self.options.fields {
+    pub async fn answer<T>(&self, call: Call<T>) -> Result<Answer<Value>, Failure> {
+        self.answer_with(call, self.fields()).await
+    }
+
+    async fn answer_with<T>(
+        &self,
+        mut call: Call<T>,
+        fields: Option<&str>,
+    ) -> Result<Answer<Value>, Failure> {
+        if let Some(fields) = fields {
             call = call.query(&json!({ "fields": fields }));
         }
         let writes = call.method != Method::Get;
@@ -207,25 +241,31 @@ impl ApiSession {
     /// Prints what the command made itself, which no answer of the server has picked `fields` of.
     pub fn say<T: Serialize + DeserializeOwned + Text>(&self, value: &T) {
         let mut value = json!(value);
-        if let Some(fields) = self.fields() {
-            let names: Vec<_> = fields.split(',').map(str::trim).collect();
-            let keep = |object: &mut serde_json::Map<String, Value>| {
-                object.retain(|name, _| names.contains(&name.as_str()));
-            };
-            match value.get_mut("items").and_then(Value::as_array_mut) {
-                Some(items) => items
-                    .iter_mut()
-                    .filter_map(Value::as_object_mut)
-                    .for_each(keep),
-                None => value.as_object_mut().into_iter().for_each(keep),
-            }
-        }
+        self.pick(&mut value);
         let answer = Answer {
             value,
             seq: None,
             replayed: false,
         };
         self.print(answer, T::text);
+    }
+
+    /// Keeps the `fields` that the person asked for, as the server does.
+    fn pick(&self, value: &mut Value) {
+        let Some(fields) = self.fields() else {
+            return;
+        };
+        let names: Vec<_> = fields.split(',').map(str::trim).collect();
+        let keep = |object: &mut serde_json::Map<String, Value>| {
+            object.retain(|name, _| names.contains(&name.as_str()));
+        };
+        match value.get_mut("items").and_then(Value::as_array_mut) {
+            Some(items) => items
+                .iter_mut()
+                .filter_map(Value::as_object_mut)
+                .for_each(keep),
+            None => value.as_object_mut().into_iter().for_each(keep),
+        }
     }
 
     pub fn print<T: DeserializeOwned>(&self, answer: Answer<Value>, text: impl Fn(&T) -> String) {
@@ -261,16 +301,30 @@ impl ApiSession {
             let key = retry_key::of_create(&mut call, []);
             call.key = self.key().or(Some(key));
         }
-        let mut answer = self.answer(call).await?;
+        // A replay is read again by its key. The server still judges the names that were asked for.
+        let fields = self.fields().map(|fields| match read {
+            Some(_) => format!("{fields},key,id"),
+            None => fields.to_owned(),
+        });
+        let mut answer = self.answer_with(call, fields.as_deref()).await?;
         if answer.replayed {
             if !self.json() {
                 note("This was created before, within a day. Add --new to make another.");
             }
-            // Stored replay answers include `id` unless `--fields` omitted it.
-            if let (Some(read), Some(id)) = (read, answer.value["id"].as_str()) {
-                answer.value = self.answer(read(&id.into())).await?.value;
+            // The key of an issue that was merged leads to the one that has its text now. The id
+            // is gone with it.
+            let value = &answer.value;
+            let made = value["key"].as_str().or_else(|| value["id"].as_str());
+            if let Some((read, made)) = read.zip(made) {
+                match self.answer(read(&made.into())).await {
+                    Ok(now) => answer.value = now.value,
+                    // Erased since: what it was when it was made is all that there is.
+                    Err(failure) if failure.is(Exit::NotFound) => {}
+                    Err(failure) => return Err(failure),
+                }
             }
         }
+        self.pick(&mut answer.value);
         self.print(answer, T::text);
         Ok(())
     }

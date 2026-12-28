@@ -20,7 +20,7 @@ use web_sys::{
 };
 
 use crate::shell::PAGE;
-pub use events::{online, use_hidden, use_keys, use_leave_warning, use_offline};
+pub use events::{Held, online, use_hidden, use_keys, use_leave_warning, use_offline};
 
 pub const ICON: Asset = asset!("/assets/favicon.svg");
 const UNREAD_ICON: Asset = asset!("/assets/favicon-unread.svg");
@@ -30,6 +30,8 @@ thread_local! {
     static TITLE: RefCell<(String, usize)> = const { RefCell::new((String::new(), 0)) };
     /// How many parts of the page hold work that leaving would lose.
     static HELD: Cell<usize> = const { Cell::new(0) };
+    /// How many modal dialogs are open.
+    static DIALOGS: Cell<usize> = const { Cell::new(0) };
 }
 
 fn window() -> Window {
@@ -143,6 +145,11 @@ pub fn focus(id: &str) {
     }
 }
 
+/// Whether a dialog covers the page. The focus does not say so: it can fall back to the page.
+pub fn has_open_dialog() -> bool {
+    DIALOGS.get() > 0
+}
+
 /// A dialog on the page, and where the focus was before it.
 pub struct OpenDialog {
     dialog: HtmlDialogElement,
@@ -160,6 +167,7 @@ impl OpenDialog {
         let dialog = dialog.dyn_into::<HtmlDialogElement>().ok()?;
         let opener = window().document()?.active_element();
         dialog.show_modal().ok()?;
+        DIALOGS.set(DIALOGS.get() + 1);
         Some(Self {
             dialog,
             opener: opener.and_then(|opener| opener.dyn_into().ok()),
@@ -168,9 +176,10 @@ impl OpenDialog {
     }
 
     /// Call it while the dialog is still on the page: then the browser gives the focus back.
-    /// The page itself gets the focus when the address has changed, or when the opener leaves the
-    /// page together with the dialog.
+    /// The dialog below it gets the focus, or else the page itself, when the address has changed, or
+    /// when the opener leaves the page together with the dialog.
     pub fn close(self) {
+        DIALOGS.set(DIALOGS.get() - 1);
         self.dialog.close();
         if self.address != address() {
             leave_field();
@@ -183,6 +192,10 @@ impl OpenDialog {
             if active.is_some_and(|active| active.tag_name() != "BODY") {
                 return;
             }
+            if let Some(below) = last_open_dialog(&page) {
+                _ = below.focus();
+                return;
+            }
             let has_lost_opener = self.opener.is_some_and(|opener| !opener.is_connected());
             let list = || {
                 let list = page.query_selector(".scroller").ok()?;
@@ -193,6 +206,15 @@ impl OpenDialog {
             }
         });
     }
+}
+
+/// The first control of the dialog that was opened last.
+fn last_open_dialog(page: &web_sys::Document) -> Option<HtmlElement> {
+    let open = page.query_selector_all("dialog[open]").ok()?;
+    let last = open.item(open.length().checked_sub(1)?)?;
+    let last = last.dyn_into::<Element>().ok()?;
+    let control = last.query_selector("input, textarea, button").ok()?;
+    control.unwrap_or(last).dyn_into().ok()
 }
 
 pub fn write_in(id: &str) {

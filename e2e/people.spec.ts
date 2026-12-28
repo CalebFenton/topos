@@ -66,6 +66,22 @@ test("a person makes a token for an agent, and sees it once", async ({ page, wor
   await expect(page.locator("body")).not.toContainText(secret);
 });
 
+test("a token whose answer is lost is not asked for again", async ({ page }) => {
+  await page.goto("settings/tokens");
+  await page.getByLabel("Name", { exact: true }).fill("codex@laptop");
+  let sent = 0;
+  await page.route("**/api/v1/tokens", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    sent += 1;
+    // Playwright's route.fetch() omits Sec-Fetch-Site, which the server's CSRF check requires.
+    await route.fetch({ headers: { ...route.request().headers(), "sec-fetch-site": "same-origin" } });
+    await route.abort();
+  });
+  await page.getByRole("button", { name: "Create token" }).click();
+  await expect(page.locator(".failure")).toContainText("No answer from");
+  expect(sent).toBe(1);
+});
+
 test("an address that nobody invited gets no further", async ({ workspace }) => {
   const eve = await workspace.visitor();
   await eve.goto("/");

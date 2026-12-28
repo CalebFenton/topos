@@ -23,7 +23,7 @@ pub fn Gate(children: Element) -> Element {
     use_future(move || async move {
         state.set(match api(client()).send(&Account::get()).await {
             Ok(account) => AuthState::SignedIn(account),
-            Err(RequestError::Refused(_)) => AuthState::SignedOut,
+            Err(RequestError::Refused(problem)) if problem.status == 401 => AuthState::SignedOut,
             Err(error) => AuthState::Unreachable(error.to_string()),
         });
     });

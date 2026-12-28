@@ -1,18 +1,25 @@
+use std::collections::VecDeque;
 use std::mem;
 
-use crate::{IssueId, IssuePatch, IssueRow, NotificationsPatch, SubIssues, View};
-use serde_json::{Map, Value};
+use crate::{
+    CycleId, CycleState, IssueId, IssuePatch, IssueRow, NotificationsPatch, SubIssues, View,
+};
+use rustc_hash::FxHashMap;
+use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
 use super::{Edit, EditKind, Replica};
 
 const PLACE: &str = "rankAfter";
+const RANK: &str = "rank";
 
 const KEPT: usize = 100;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Act {
     Edited(Vec<Changed>),
-    Trashed(Vec<IssueId>),
+    /// Each issue with the key of its edit.
+    Trashed(Vec<(Uuid, IssueId)>),
     DeletedView(View),
     /// Inverse patch to restore prior read state.
     MarkedRead(NotificationsPatch),
@@ -20,9 +27,29 @@ pub(crate) enum Act {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Changed {
+    /// Of the edit that made the change.
+    key: Uuid,
     issue: IssueId,
+    /// What a patch sets to take the change back.
     from: Map<String, Value>,
+    /// What the issue has as long as nobody else changes it.
     to: Map<String, Value>,
+}
+
+/// The server has the last word on the rank of the issues that the edit `key` moved: it also
+/// counts the issues in the trash.
+pub(crate) fn landed(acts: &mut VecDeque<Act>, key: Uuid, issues: &FxHashMap<IssueId, IssueRow>) {
+    let changes = acts.iter_mut().filter_map(|act| match act {
+        Act::Edited(changes) => Some(changes),
+        _ => None,
+    });
+    for changed in changes.flatten().filter(|changed| changed.key == key) {
+        if let Some(rank) = changed.to.get_mut(RANK)
+            && let Some(row) = issues.get(&changed.issue)
+        {
+            *rank = row.rank.into();
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -45,8 +72,24 @@ impl Replica {
         }
     }
 
+    /// Forgets what the edit `key` did, which the server refused.
+    pub(crate) fn forget(&mut self, key: Uuid) {
+        self.acts.retain_mut(|act| match act {
+            Act::Edited(changes) => {
+                changes.retain(|changed| changed.key != key);
+                !changes.is_empty()
+            }
+            Act::Trashed(issues) => {
+                issues.retain(|(edit, _)| *edit != key);
+                !issues.is_empty()
+            }
+            Act::DeletedView(_) | Act::MarkedRead(_) => true,
+        });
+    }
+
     pub(crate) fn difference(
         &self,
+        key: Uuid,
         patch: &IssuePatch,
         before: &IssueRow,
         after: &IssueRow,
@@ -61,9 +104,18 @@ impl Replica {
                 named.filter_map(|name| Some((name.to_owned(), fields.get(name)?.clone())));
             fields.collect::<Map<_, _>>()
         };
-        let (mut from, to) = (of(&from), of(&to));
-        from.extend(place.map(|place| (PLACE.to_owned(), place)));
+        let (mut from, mut to) = (of(&from), of(&to));
+        // A status takes the cycle along only when it reopens an issue of a completed one.
+        if !to.contains_key("team") && from.get("cycle") == to.get("cycle") {
+            from.remove("cycle");
+            to.remove("cycle");
+        }
+        if let Some(place) = place {
+            from.insert(PLACE.to_owned(), place);
+            to.insert(RANK.to_owned(), after.rank.into());
+        }
         (from != to).then_some(Changed {
+            key,
             issue: before.id,
             from,
             to,
@@ -87,15 +139,30 @@ impl Replica {
     }
 
     fn fields(&self, row: &IssueRow) -> Option<Map<String, Value>> {
-        let number = |id| self.issue(id).map(|other| (other.team_id, other.number));
-        let issue = row.shown(self.names(), number, SubIssues::default(), "")?;
+        let issue = row.shown(self.names(), |_| None, SubIssues::default(), "")?;
         let Ok(Value::Object(mut fields)) = serde_json::to_value(issue) else {
             return None;
         };
         // A description has its own history.
         fields.remove("description");
         fields.remove("descriptionVersion");
+        // By their ids: the key of a parent is unknown while it moves to another team, and the
+        // number of a cycle is one of its team.
+        fields.insert("parent".to_owned(), json!(row.parent_id));
+        fields.insert("cycle".to_owned(), json!(row.cycle_id));
         Some(fields)
+    }
+
+    /// Nothing goes back into a cycle that is over, so the issue has none then.
+    fn without_completed_cycle(&self, mut from: Map<String, Value>) -> Map<String, Value> {
+        if let Some(cycle) = from.get_mut("cycle") {
+            let id = cycle.as_str().and_then(|id| id.parse().ok()).map(CycleId);
+            let known = id.and_then(|id| self.names().cycle_of(id));
+            if known.is_none_or(|known| known.state == CycleState::Completed) {
+                *cycle = Value::Null;
+            }
+        }
+        from
     }
 
     pub fn undo(&mut self) -> Option<Undone> {
@@ -103,6 +170,7 @@ impl Replica {
             Act::DeletedView(view) => return Some(Undone::View(view)),
             Act::MarkedRead(back) => return Some(Undone::Notifications(back)),
             Act::Trashed(issues) => {
+                let issues: Vec<_> = issues.into_iter().map(|(_, issue)| issue).collect();
                 return Some(Undone::Edits {
                     edits: self.each(&issues, &EditKind::Restore),
                     issues,
@@ -113,12 +181,16 @@ impl Replica {
         };
         let all = changes.len();
         let mut groups: Vec<(Map<String, Value>, Vec<IssueId>)> = Vec::new();
-        for Changed { issue, from, to } in changes {
+        for Changed {
+            issue, from, to, ..
+        } in changes
+        {
             let now = self.issue(issue).and_then(|row| self.fields(row));
             let untouched = now.is_some_and(|now| to.iter().all(|(name, to)| &now[name] == to));
             if !untouched {
                 continue;
             }
+            let from = self.without_completed_cycle(from);
             match groups.iter_mut().find(|(old, _)| *old == from) {
                 Some((_, issues)) => issues.push(issue),
                 None => groups.push((from, vec![issue])),
@@ -167,6 +239,7 @@ fn fields_of(name: &str) -> impl Iterator<Item = &str> + Clone {
     let (name, with_it): (_, &[&str]) = match name {
         "addLabels" | "removeLabels" => ("labels", &[]),
         "project" => (name, &["milestone"]),
+        "status" => (name, &["cycle"]),
         "team" => (name, &["status", "cycle"]),
         _ => (name, &[]),
     };

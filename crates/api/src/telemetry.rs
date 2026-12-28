@@ -180,8 +180,9 @@ impl ClientEventKind {
     }
 
     pub fn properties(&self) -> Value {
-        let mut tagged = serde_json::to_value(self).expect("a client event serializes to JSON");
-        tagged["properties"].take()
+        serde_json::to_value(self)
+            .ok()
+            .map_or_default(|mut tagged| tagged["properties"].take())
     }
 }
 

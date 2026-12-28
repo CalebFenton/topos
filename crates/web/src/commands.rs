@@ -2,7 +2,7 @@
 
 use dioxus::prelude::*;
 use jiff::{SignedDuration, Timestamp};
-use topos_api::{Account, Favorite, IssueId, IssuePatch, SignOut};
+use topos_api::{Account, ClientEventKind, CommandTrigger, Favorite, IssueId, IssuePatch, SignOut};
 
 use crate::chooser::At;
 use crate::icons::{Glyph, Icon};
@@ -17,6 +17,7 @@ use crate::platform;
 use crate::relations::RelationKind;
 use crate::route::Route;
 use crate::session::Workspace;
+use crate::telemetry;
 
 /// Timeout for the second key of a `g <key>` chord.
 const PAIR: SignedDuration = SignedDuration::from_secs(2);
@@ -219,9 +220,10 @@ impl Commands {
 
     pub fn press(mut self, press: &Press) -> bool {
         let open = self.open.peek().clone();
+        let is_covered = open.is_some() || platform::has_open_dialog();
         let began = self.began.take();
         let after_first = began.is_some_and(|at| Timestamp::now().duration_since(at) < PAIR);
-        if open.is_none() && !after_first && keys::is_first(press) {
+        if !is_covered && !after_first && keys::is_first(press) {
             self.began.set(Some(Timestamp::now()));
             return true;
         }
@@ -229,18 +231,32 @@ impl Commands {
             return false;
         };
         match open {
-            None => self.run(command),
+            None if !is_covered => self.run(command, CommandTrigger::Key),
             Some(OpenDialog::Palette) if command == Command::Palette => {
                 self.close();
                 true
             }
             // Swallow keys while a dialog is open, including before it gains focus.
             Some(_) => true,
+            // The browser closes a dialog of the page itself.
+            None => press.key != Key::Escape,
         }
     }
 
     /// Returns false to leave the key to the browser.
-    pub fn run(self, command: Command) -> bool {
+    pub fn run(self, command: Command, trigger: CommandTrigger) -> bool {
+        let acted = self.act(command);
+        if !command.is_movement() {
+            telemetry::record(ClientEventKind::Command {
+                command: format!("{command:?}"),
+                trigger,
+                acted,
+            });
+        }
+        acted
+    }
+
+    fn act(self, command: Command) -> bool {
         if let Some(route) = leads_to(command, self.workspace) {
             navigator().push(route);
             return true;

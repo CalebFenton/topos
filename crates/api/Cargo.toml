@@ -26,19 +26,14 @@ uuid.workspace = true
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 jiff = { workspace = true, features = ["js"] }
 uuid = { workspace = true, features = ["js"] }
-gloo-timers = { version = "0.3.0", features = ["futures"], optional = true }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { workspace = true, features = ["time"], optional = true }
 
 # Features are strictly additive so any crate combination shares one cargo build.
 [features]
-client = ["dep:gloo-timers", "dep:reqwest", "dep:tokio"]
+client = ["dep:futures-timer", "dep:reqwest"]
 # The workspace that a browser holds; the server's tests follow it too.
 replica = [
   "client",
   "dep:futures-channel",
-  "dep:futures-timer",
   "dep:futures-util",
   "dep:rustc-hash",
 ]
@@ -49,7 +44,7 @@ sqlx = ["dep:sqlx"]
 
 [dev-dependencies]
 percent-encoding = "2.3.2"
-tokio = { workspace = true, features = ["io-util", "net"] }
+tokio = { workspace = true, features = ["io-util", "net", "time"] }
 
 [[test]]
 name = "replica"

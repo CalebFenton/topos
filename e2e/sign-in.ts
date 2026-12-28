@@ -4,7 +4,9 @@ import { type BrowserContext, type Page, expect } from "@playwright/test";
 
 /** Mail bodies logged for `to` (oldest first) from ../target/e2e/server.log. */
 export async function mails(to: string): Promise<string[]> {
-  const lines = (await readFile("../target/e2e/server.log", "utf8")).split("\n");
+  const log = await readFile("../target/e2e/server.log", "utf8");
+  // The server can be in the middle of its last line.
+  const lines = log.slice(0, log.lastIndexOf("\n") + 1).split("\n");
   const written = lines.filter((line) => line.startsWith("{") && line.includes('"subject"'));
   const all = written.map((line) => JSON.parse(line).fields);
   return all.filter((mail) => mail.to === to).map((mail) => mail.text);

@@ -76,12 +76,13 @@ pub fn use_leave_warning(
     });
 }
 
-struct Held;
+/// Work that leaving would lose, for as long as it lives: the page does not reload by itself.
+pub struct Held(());
 
 impl Held {
-    fn new() -> Self {
+    pub fn new() -> Self {
         HELD.set(HELD.get() + 1);
-        Self
+        Self(())
     }
 }
 

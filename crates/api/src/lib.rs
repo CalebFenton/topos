@@ -44,7 +44,7 @@ pub use actor::Actor;
 pub use call::{Call, Method, Request, percent_encoded};
 pub use change::{Change, Changes, ChangesQuery, ObjectKind, Op, Phrase, phrases};
 #[cfg(feature = "client")]
-pub use client::{Answer, Client, ClientError, Response};
+pub use client::{Answer, Client, ClientError, Response, TryError};
 pub use comment::{Comment, CommentBody, CommentPatch, CommentQuery, CommentVersion, NewComment};
 pub use cycle::{Cycle, CycleSchedule, CycleState};
 pub use expect::Expect;
