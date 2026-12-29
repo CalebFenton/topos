@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Proves deploy/quickstart.yaml with the image of the checked-out commit, which
+# scripts/build makes: a first `up`, a workspace, an issue through the toposctl
+# of the image, and a second `up` that keeps both.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+export TOPOS_IMAGE=${TOPOS_IMAGE:-topos:$(git rev-parse --short=12 HEAD)}
+export TOPOS_PORT=$((${TOPOS_PORT:-7310} + 30000))
+quickstart() {
+  docker --context default compose --project-name "topos-quickstart-check-$TOPOS_PORT" \
+    --file deploy/quickstart.yaml "$@"
+}
+toposctl() { quickstart exec -T --env TOPOS_TOKEN="$token" topos toposctl "$@"; }
+trap 'quickstart down --volumes' EXIT
+
+quickstart up --detach --wait
+token=$(quickstart run --rm --no-TTY operator create-workspace --slug acme --name Acme \
+  --email dev@example.com --username dev)
+toposctl team create ENG Engineering
+toposctl issue create --team ENG -t 'The quickstart works'
+quickstart up --detach --wait
+toposctl issue get ENG-1 >/dev/null
+echo "The quickstart works with $TOPOS_IMAGE."

@@ -1,0 +1,108 @@
+# For a version tag (v0.1.0): the image for amd64 and arm64, toposctl for Linux and macOS, and
+# the quickstart file, all in one GitHub release. Nothing is cached, so that no earlier run can
+# change what a release holds.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+env:
+  # A registry name is lowercase, and the owner of the repository is not.
+  IMAGE: ghcr.io/calebfenton/topos
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  TAG: ${{ github.ref_name }}
+  # GitHub's runners have no .cargo/sccache, and release builds do not run sqlx-prepare.
+  CARGO_BUILD_RUSTC_WRAPPER: ""
+  MISE_DISABLE_TOOLS: "cargo:sqlx-cli,sccache"
+
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Draft the release with the quickstart file
+        run: |
+          cp deploy/quickstart.yaml compose.yaml
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber compose.yaml
+          else
+            gh release create "$TAG" --draft --verify-tag --generate-notes compose.yaml
+          fi
+
+  linux:
+    needs: draft
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+      packages: write
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # scripts/migrations-append-only compares with origin/master.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          cache: false
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain
+      - name: Check, build, and make the image
+        run: scripts/build
+      - name: Start the quickstart with this image
+        run: scripts/check-quickstart
+      - name: Push the image and toposctl
+        run: |
+          image=$IMAGE:${TAG#v}-$ARCH
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          docker tag "topos:$(git rev-parse --short=12 HEAD)" "$image"
+          docker push "$image"
+          asset=toposctl-$(uname -s)-$(uname -m)
+          cp target/release/toposctl "$asset"
+          gh release upload "$TAG" --clobber "$asset"
+
+  macos:
+    needs: draft
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain
+      - name: Build and upload toposctl
+        run: |
+          cargo build --locked --release -p topos-cli
+          asset=toposctl-$(uname -s)-$(uname -m)
+          cp target/release/toposctl "$asset"
+          gh release upload "$TAG" --clobber "$asset"
+
+  publish:
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Join the two images under the version and publish the release
+        run: |
+          image=$IMAGE:${TAG#v}
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          docker buildx imagetools create --tag "$image" --tag "$IMAGE:latest" "$image-amd64" "$image-arm64"
+          gh release edit "$TAG" --draft=false

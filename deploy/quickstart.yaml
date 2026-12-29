@@ -1,0 +1,83 @@
+# Topos on one machine: the server and PostgreSQL, from the published image. No clone, no build.
+#   docker compose up --detach --wait
+#   docker compose run --rm operator create-workspace --slug acme --name Acme \
+#     --email you@example.com --username you
+# The data is in two Docker volumes: `docker compose down` keeps them, `down --volumes` deletes them.
+# For a server that other machines reach, with HTTPS, backups, and deploys that lose no request,
+# use deploy/compose.yaml with scripts/production.
+#
+# Settings, in the environment or in a `.env` file beside this file:
+#   TOPOS_PORT        port on 127.0.0.1 (7310)
+#   TOPOS_PUBLIC_URL  address that people type, when a proxy with HTTPS is in front
+#   TOPOS_MAIL_URL    smtp://... or smtps://...; without it, mail goes to the log of `topos`
+#   TOPOS_MAIL_FROM   sender of that mail
+#   TOPOS_IMAGE       another image, such as topos:COMMIT from scripts/build
+#
+# Not `topos`: that is the project of deploy/compose.yaml, and one host may run both.
+name: topos-quickstart
+
+x-topos: &topos
+  image: ${TOPOS_IMAGE:-ghcr.io/calebfenton/topos:latest}
+  read_only: true
+
+services:
+  # No port on the host: only these containers reach PostgreSQL, so the passwords are fixed.
+  # PostgreSQL reads them only when it creates the data.
+  postgres:
+    # Keep pinned to the same image as compose.yaml and deploy/compose.yaml.
+    image: pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: topos
+      POSTGRES_PASSWORD: topos # betterleaks:allow
+    volumes: ["postgres:/var/lib/postgresql"]
+    configs: [{ source: roles, target: /docker-entrypoint-initdb.d/roles.sql }]
+    stop_grace_period: 1m
+    # Check over TCP (-h 127.0.0.1) so health passes only after initdb finishes.
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 15s
+      timeout: 5s
+      start_period: 1m
+      start_interval: 500ms
+
+  # Each `up` runs the migrations of the image before the server starts. With other arguments it
+  # is `topos-server` as the owner of the tables: `docker compose run --rm operator --help`.
+  operator:
+    <<: *topos
+    command: [migrate]
+    environment:
+      TOPOS_OWNER_DATABASE_URL: postgres://postgres:topos@postgres/topos # betterleaks:allow
+    depends_on: { postgres: { condition: service_healthy } }
+
+  # Only this machine reaches the port. A browser keeps the session cookie over plain HTTP only
+  # on a loopback address, so another machine needs a proxy with HTTPS that sets X-Real-IP.
+  topos:
+    <<: *topos
+    restart: unless-stopped
+    ports: ["127.0.0.1:${TOPOS_PORT:-7310}:7310"]
+    environment:
+      TOPOS_DATABASE_URL: postgres://topos_app:topos@postgres/topos # betterleaks:allow
+      TOPOS_PUBLIC_URL: ${TOPOS_PUBLIC_URL:-http://127.0.0.1:${TOPOS_PORT:-7310}}
+      TOPOS_MAIL_URL: ${TOPOS_MAIL_URL:-log}
+      TOPOS_MAIL_FROM: ${TOPOS_MAIL_FROM:-topos@localhost}
+    volumes: ["files:/files"]
+    depends_on: { operator: { condition: service_completed_successfully } }
+    # Must exceed the server's 10 s DRAIN timeout.
+    stop_grace_period: 20s
+    healthcheck:
+      test: [CMD, curl, -fsS, "http://127.0.0.1:7310/ready"]
+      interval: 15s
+      timeout: 5s
+      start_period: 1m
+      start_interval: 500ms
+
+volumes:
+  postgres:
+  files:
+
+configs:
+  # Init script for an empty data dir: creates unprivileged topos_app (migrations grant privileges).
+  roles:
+    content: |
+      create role topos_app login password 'topos'; -- betterleaks:allow

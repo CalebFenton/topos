@@ -46,11 +46,72 @@ For the write path, the sync design, and the scale that Topos is designed for, s
 
 ## Quick start
 
-The commands in this section are for Linux.
+### Run Topos with Docker
 
-### Run Topos on your machine
+You need Docker with Compose (Docker Desktop on macOS, or Docker Engine 25 or later on Linux). The published image runs on Intel and ARM processors:
 
-Install [mise](https://mise.jdx.dev), Docker with Compose, Rust through [rustup](https://rustup.rs), and a C compiler. Then set up the repository and start the development server:
+```sh
+mkdir topos && cd topos
+curl -fsSLO https://github.com/CalebFenton/topos/releases/latest/download/compose.yaml
+docker compose up --detach --wait
+docker compose run --rm operator create-workspace --slug acme --name Acme \
+    --email you@example.com --username you
+```
+
+Replace the example workspace and the email address with your own. The last command prints an API token once; keep it for the next section.
+
+Open <http://127.0.0.1:7310> in Chrome, Firefox, or Safari 27 or later and sign in with that email address (use `127.0.0.1`, not `localhost`, because browsers treat them as separate cookie origins, and Safari before version 27 drops `Secure` session cookies on plain HTTP). Topos sends no email until you set `TOPOS_MAIL_URL`, so read the 8-digit sign-in code from the container log:
+
+```sh
+docker compose logs topos | grep -o '[0-9]\{8\} is your code' | tail -n 1
+```
+
+Your data lives in two Docker volumes (`docker compose down` keeps them; `down --volumes` deletes them). Topos binds to `127.0.0.1` only; to reach it from other machines, put an HTTPS reverse proxy in front and set `TOPOS_PUBLIC_URL` in `.env` beside `compose.yaml`. To upgrade cleanly, take a dump and stop the old version before starting the new one:
+
+```sh
+docker compose exec -T postgres pg_dump -U postgres --format=custom topos > topos.dump
+docker compose pull
+docker compose down
+docker compose up --detach --wait
+```
+
+### Connect your coding agents
+
+Download the prebuilt `toposctl` binary for Linux (`x86_64` or `aarch64`) or macOS (`arm64`), sign in with your token, and create a team and its first issue:
+
+```sh
+mkdir -p ~/.local/bin
+curl -fsSL "https://github.com/CalebFenton/topos/releases/latest/download/toposctl-$(uname -s)-$(uname -m)" \
+    -o ~/.local/bin/toposctl
+chmod +x ~/.local/bin/toposctl
+toposctl auth login http://127.0.0.1:7310
+toposctl team create ENG Engineering
+toposctl issue create --team ENG -t "Password reset link works only once"
+toposctl issue claim ENG-1
+```
+
+(If you prefer not to install a host binary, `toposctl` is also inside the container: pass `-e TOPOS_TOKEN=...` to `docker compose exec topos toposctl ...`.)
+
+The initial operator token has all of your permissions. For a coding agent, open **Settings**, select **Tokens**, and create an **Agent** token. Sign in with that token so that Topos marks its writes as agent activity.
+
+An agent that can run shell commands needs only a skill file, which `toposctl` prints. If your agent reads skills from another directory, change the path:
+
+```sh
+mkdir -p ~/.agents/skills/topos
+toposctl skill > ~/.agents/skills/topos/SKILL.md
+```
+
+For an MCP client, add `toposctl` as a server that uses standard input and output:
+
+```json
+{ "mcpServers": { "topos": { "command": "toposctl", "args": ["mcp"] } } }
+```
+
+Run `toposctl --help` to see the commands. To call the HTTP API directly, read the [API conventions](docs/api.md).
+
+### Build from source
+
+To run the development server from source on Linux, install [mise](https://mise.jdx.dev), Docker with Compose, Rust through [rustup](https://rustup.rs), and a C compiler:
 
 ```sh
 git clone https://github.com/CalebFenton/topos.git
@@ -67,35 +128,7 @@ mise run workspace
 mise run install
 ```
 
-The `mise run workspace` command prints an API token. Keep it for the next section. To use the web app, open <http://127.0.0.1:7310> and sign in as `dev@example.com`. The development server sends no mail, so read the sign-in code in the output of `mise run dev`.
-
-### Connect your coding agents
-
-Sign in with the token, and then create a team and its first issue:
-
-```sh
-toposctl auth login http://127.0.0.1:7310
-toposctl team create ENG Engineering
-toposctl issue create --team ENG -t "Password reset link works only once"
-toposctl issue claim ENG-1
-```
-
-The token from `mise run workspace` has all of your permissions. For a coding agent, open **Settings**, select **Tokens**, and create an **Agent** token. Sign in with that token so that Topos marks its writes as agent activity.
-
-An agent that can run shell commands needs only a skill file, which `toposctl` prints. If your agent reads skills from another directory, change the path:
-
-```sh
-mkdir -p ~/.agents/skills/topos
-toposctl skill > ~/.agents/skills/topos/SKILL.md
-```
-
-For an MCP client, add `toposctl` as a server that uses standard input and output:
-
-```json
-{ "mcpServers": { "topos": { "command": "toposctl", "args": ["mcp"] } } }
-```
-
-Run `toposctl --help` to see the commands. To call the HTTP API directly, read the [API conventions](docs/api.md).
+Open <http://127.0.0.1:7310>, sign in as `dev@example.com`, and read the sign-in code in the output of `mise run dev`.
 
 ### Deploy with Docker Compose
 

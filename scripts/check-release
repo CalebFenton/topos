@@ -13,3 +13,5 @@ fi
 export TOPOS_BIN=target/release
 scripts/check-size
 e2e/run
+# scripts/build makes no image of a checkout with changes that are in no commit.
+if [[ -z $(git status --porcelain) ]]; then scripts/check-quickstart; fi

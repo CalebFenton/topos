@@ -137,6 +137,23 @@ repos:
         types: [dockerfile]
         priority: 10
 
+      - id: actionlint
+        name: GitHub workflow lint
+        entry: actionlint
+        language: mise
+        additional_dependencies: ["actionlint@1.7.12", "shellcheck@0.12.0"]
+        files: '^\.github/workflows/'
+        priority: 10
+
+      # Offline: the online audits ask GitHub about each action on every run.
+      - id: zizmor
+        name: GitHub workflow security
+        entry: zizmor --offline
+        language: mise
+        additional_dependencies: ["zizmor@1.33.1"]
+        files: '^\.github/workflows/'
+        priority: 10
+
       - id: squawk
         name: SQL lint of new migrations
         entry: scripts/lint-squawk-new-migrations
