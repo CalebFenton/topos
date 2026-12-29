@@ -101,7 +101,7 @@ impl Default for Limits {
     info(
         title = "Topos",
         version = "1",
-        license(name = "Not licensed"),
+        license(name = "MIT", identifier = "MIT"),
         description = "An issue tracker for people and their coding agents. `docs/api.md` has \
             what all operations share: credentials, handles, errors, filters, and safe retries."
     ),

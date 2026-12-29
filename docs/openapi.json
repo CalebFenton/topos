@@ -4,7 +4,8 @@
     "title": "Topos",
     "description": "An issue tracker for people and their coding agents. `docs/api.md` has what all operations share: credentials, handles, errors, filters, and safe retries.",
     "license": {
-      "name": "Not licensed"
+      "name": "MIT",
+      "identifier": "MIT"
     },
     "version": "1"
   },
