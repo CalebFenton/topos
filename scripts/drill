@@ -44,7 +44,10 @@ git merge-base --is-ancestor "$old" HEAD || {
 }
 # Scope project name to the port so parallel drills in other checkouts do not collide.
 project=topos-drill-${TOPOS_PORT:-7310}
-dir=$(mktemp -d "${TOPOS_CACHE_DIR:-/mnt/cache/$USER/topos}/drill.XXXXXX") # check-private: allow a generic mount point
+cache=${TOPOS_CACHE_DIR:-/mnt/cache/$USER/topos} # check-private: allow a generic mount point
+mkdir -p "$cache" 2>/dev/null || cache=${XDG_CACHE_HOME:-$HOME/.cache}/topos
+mkdir -p "$cache"
+dir=$(mktemp -d "$cache/drill.XXXXXX")
 url=http://127.0.0.1:${TOPOS_PORT:-7310}
 export TOPOS_PRODUCTION=$dir/production.env
 mkdir "$dir/backups"
@@ -63,7 +66,7 @@ END
 
 production() { scripts/production "$@" >>"$dir/log" 2>&1; }
 psql() { scripts/production compose exec -T postgres psql -qtAU postgres -v ON_ERROR_STOP=1 topos "$@"; }
-# A version from before TOPOS-55 has its build at /healthz, and the web app at every other path.
+# Earlier builds served health at /healthz instead of /health.
 build() {
   local path
   for path in health healthz; do

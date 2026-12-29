@@ -55,6 +55,7 @@ Install [mise](https://mise.jdx.dev), Docker with Compose, Rust through [rustup]
 ```sh
 git clone https://github.com/CalebFenton/topos.git
 cd topos
+touch ~/.config/private-patterns
 scripts/setup
 mise run dev
 ```

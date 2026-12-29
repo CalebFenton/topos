@@ -2,7 +2,7 @@
 # Measures how well a search finds duplicates, through the real server: creates a set of issues
 # in a database of its own, waits until the model has read every text, and asks for each known
 # duplicate. Run it before and after a change to the model, the passages or the ranking.
-#   scripts/search-eval [DIR]
+#   scripts/search-eval DIR
 #   DIR   issues.jsonl  { number, title, body }, one issue on a line
 #         pairs.jsonl   { dup, canonical }, two of these numbers: a maintainer closed `dup` as a
 #                       duplicate of `canonical`
@@ -15,7 +15,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-dir=$(realpath "${1:-/mnt/cache/$USER/topos/second-opinion/bench}") # check-private: allow a generic mount point
+dir=$(realpath "${1:?usage: scripts/search-eval DIR}")
 bin=$(realpath "${TOPOS_BIN:-target/debug}")
 at=127.0.0.1:${TOPOS_POSTGRES_PORT:-54390}
 port=$((${TOPOS_PORT:-7310} + 22000))
